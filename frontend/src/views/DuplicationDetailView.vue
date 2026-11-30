@@ -105,6 +105,14 @@ const survivingEntry = computed<DuplicationMember | null>(() => {
   if (undecidedMembers.value.length !== 1) return null
   return undecidedMembers.value[0] ?? null
 })
+/** A multi-member group whose single undecided submission is the survivor. */
+const resolvedAdjudication = computed(
+  () =>
+    detail.value !== null &&
+    detail.value.status !== 'audited' &&
+    members.value.length > 1 &&
+    undecidedMembers.value.length === 1,
+)
 /** The member the Current column would bind to if it were clean. */
 const preferredMember = computed<DuplicationMember | null>(
   () => survivingEntry.value ?? flaggedMember.value,
@@ -156,9 +164,11 @@ const currentLocked = computed(
   () => detail.value?.current_locked === true,
 )
 const isDirty = computed(() => touched.value.size > 0 || pending.value.size > 0)
-/** The row can take a column write: it has a version and is not audited. */
+/** The row can take a column write: it has a version, the group still needs
+ *  adjudication, and the row is not audited. */
 const columnWritable = computed(
   () =>
+    !resolvedAdjudication.value &&
     boundMember.value?.row_version !== null &&
     boundMember.value?.row_version !== undefined &&
     !currentReadonly.value,
@@ -192,6 +202,8 @@ const releaseTitle = computed(() => {
 const auditHint = computed(() => {
   if (!detail.value) return ''
   if (undecidedMembers.value.length !== 1) return blockerMessage.value
+  if (resolvedAdjudication.value)
+    return 'Every other submission is decided. Marking resolved finalizes the surviving entry as stored; released entries are audited on their own pages.'
   if (isDirty.value)
     return 'Marks the group audited; you choose whether to save the unsaved changes first.'
   if (detail.value.status === 'audited')
@@ -201,6 +213,8 @@ const auditHint = computed(() => {
 const auditConfirmMessage = computed(() => {
   const fields = touched.value.size
   const decisions = pending.value.size
+  if (resolvedAdjudication.value)
+    return `This group has unsaved changes: ${decisions} member decision(s). The decisions are saved either way; marking resolved finalizes the surviving entry as stored.`
   return `This group has unsaved changes: ${fields} field(s) in the current column and ${decisions} member decision(s). The member decisions are saved either way; the current column's edits are kept only by 'Save and mark audited'.`
 })
 const currentBindingText = computed(() => {
@@ -657,10 +671,11 @@ async function performAudit(values?: Record<string, unknown>): Promise<void> {
   stale.value = false
   notice.value = null
   try {
+    const resolving = resolvedAdjudication.value
     const bound = boundMember.value
     const version = bound?.row_version
-    const sent: Record<string, unknown> = { ...(values ?? {}) }
-    if (isSponsorGroup.value && boundSponsorNumber.value !== null)
+    const sent: Record<string, unknown> = resolving ? {} : { ...(values ?? {}) }
+    if (!resolving && isSponsorGroup.value && boundSponsorNumber.value !== null)
       sent.sponsor_id = boundSponsorNumber.value
     const body: Record<string, unknown> = {}
     if (Object.keys(sent).length > 0) body.values = sent
@@ -675,7 +690,9 @@ async function performAudit(values?: Record<string, unknown>): Promise<void> {
     pending.value = new Map()
     resetDraft()
     resetChildrenDraft()
-    notice.value = 'Duplication marked audited.'
+    notice.value = resolving
+      ? 'Duplication resolved.'
+      : 'Duplication marked audited.'
   } catch (failure) {
     stale.value = failure instanceof ApiError && failure.status === 412
     submitError.value = messageOf(failure)
@@ -687,6 +704,7 @@ async function performAudit(values?: Record<string, unknown>): Promise<void> {
 /** Undo the group's audit (admin): the entry row returns to new. */
 async function performUndo(): Promise<void> {
   if (!detail.value || saving.value) return
+  const undoingResolve = detail.value.status === 'resolved'
   saving.value = true
   submitError.value = null
   stale.value = false
@@ -700,7 +718,7 @@ async function performUndo(): Promise<void> {
     pending.value = new Map()
     resetDraft()
     resetChildrenDraft()
-    notice.value = 'Audit undone.'
+    notice.value = undoingResolve ? 'Resolve undone.' : 'Audit undone.'
   } catch (failure) {
     submitError.value = messageOf(failure)
   } finally {
@@ -713,7 +731,8 @@ async function save(): Promise<void> {
   const member = boundMember.value
   const version = member?.row_version
   if (!member || version === null || version === undefined) return
-  const writesColumn = touched.value.size > 0 || mergeDiffers.value
+  const writesColumn =
+    columnWritable.value && (touched.value.size > 0 || mergeDiffers.value)
   if (!writesColumn && pending.value.size === 0) return
   saving.value = true
   submitError.value = null
@@ -863,6 +882,7 @@ onMounted(() => {
         </div>
         <div class="status-line">
           <button
+            v-if="detail.status !== 'resolved' || !detail.audited_at"
             type="button"
             :class="detail.status === 'audited' ? '' : 'primary'"
             :disabled="saving"
@@ -870,17 +890,30 @@ onMounted(() => {
             data-testid="mark-audited"
             @click="markAudited"
           >
-            {{ detail.status === 'audited' ? 'Re-audit' : 'Mark audited' }}
+            {{
+              detail.status === 'audited'
+                ? 'Re-audit'
+                : resolvedAdjudication
+                  ? 'Mark resolved'
+                  : 'Mark audited'
+            }}
           </button>
           <button
-            v-if="detail.status === 'audited' && isAdmin"
+            v-if="
+              (detail.status === 'audited' || detail.status === 'resolved') &&
+              isAdmin
+            "
             type="button"
             :disabled="saving || currentLocked"
-            title="Undo the audit: the entry returns to new so its values can change."
+            :title="
+              detail.status === 'resolved'
+                ? 'Undo the resolve: the entry returns to new and the group re-enters the queue.'
+                : 'Undo the audit: the entry returns to new so its values can change.'
+            "
             data-testid="undo-audit"
             @click="performUndo"
           >
-            Undo audit
+            {{ detail.status === 'resolved' ? 'Undo resolve' : 'Undo audit' }}
           </button>
         </div>
       </div>
@@ -913,8 +946,15 @@ onMounted(() => {
       </div>
       <p class="muted">
         {{ members.length }} submission(s). The columns are the raw
-        submissions; the last column is the group's merged entry and can be
-        edited.
+        <template v-if="resolvedAdjudication">
+          submissions; every submission but one is decided, so the surviving
+          entry is marked resolved as stored — released submissions are
+          audited on their own pages.
+        </template>
+        <template v-else>
+          submissions; the last column is the group's merged entry and can be
+          edited.
+        </template>
       </p>
 
       <p
@@ -939,7 +979,7 @@ onMounted(() => {
               :key="member.zite_record_id"
               style="width: 22%"
             />
-            <col style="width: 28%" />
+            <col v-if="!resolvedAdjudication" style="width: 28%" />
           </colgroup>
           <thead>
             <tr>
@@ -1046,7 +1086,7 @@ onMounted(() => {
                   </ul>
                 </div>
               </th>
-              <th>
+              <th v-if="!resolvedAdjudication">
                 <div>Current (editable)</div>
                 <div class="muted" data-testid="current-explainer">
                   <template v-if="currentLocked">
@@ -1089,7 +1129,7 @@ onMounted(() => {
               >
                 {{ sponsorNumberOf(member) ?? '—' }}
               </td>
-              <td>
+              <td v-if="!resolvedAdjudication">
                 <select
                   :value="boundMember?.row_key ?? ''"
                   aria-label="Sponsor number"
@@ -1153,7 +1193,7 @@ onMounted(() => {
               >
                 {{ show(member.raw?.[field]) }}
               </td>
-              <td>
+              <td v-if="!resolvedAdjudication">
                 <input
                   v-if="isEditable(field)"
                   :name="field"
@@ -1291,7 +1331,7 @@ onMounted(() => {
           data-testid="save"
           @click="save"
         >
-          Save current values
+          {{ resolvedAdjudication ? 'Save decisions' : 'Save current values' }}
         </button>
         <button type="button" :disabled="saving || !isDirty" @click="resetDraft">
           Reset local edits
@@ -1332,8 +1372,16 @@ onMounted(() => {
         :open="auditConfirm"
         title="Unsaved changes"
         :message="auditConfirmMessage"
-        confirm-label="Save and mark audited"
-        alternate-label="Mark audited without saving"
+        :confirm-label="
+          resolvedAdjudication
+            ? 'Save and mark resolved'
+            : 'Save and mark audited'
+        "
+        :alternate-label="
+          resolvedAdjudication
+            ? 'Mark resolved without saving'
+            : 'Mark audited without saving'
+        "
         @confirm="confirmAuditSave"
         @alternate="confirmAuditDiscard"
         @cancel="auditConfirm = false"

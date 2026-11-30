@@ -1623,7 +1623,7 @@ async def test_duplication_audit_twice_still_ok(
             headers=auditor.headers(),
         )
         assert audited.status_code == 200, audited.text
-        assert audited.json()["status"] == "audited"
+        assert audited.json()["status"] == "resolved"
 
 
 async def test_orphan_cannot_become_audited_409(app: Any) -> None:
@@ -2892,7 +2892,7 @@ async def test_duplication_mark_audited(app: Any, auditor: Client) -> None:
         headers=auditor.headers(),
     )
     assert audited.status_code == 200, audited.text
-    assert audited.json()["status"] == "audited"
+    assert audited.json()["status"] == "resolved"
     assert audited.json()["audited_at"]
 
     children = await auditor.client.get("/api/v1/seasons/2026/children")
@@ -2903,10 +2903,10 @@ async def test_duplication_mark_audited(app: Any, auditor: Client) -> None:
     assert rows["c1"]["status"] == "new"
 
 
-async def test_duplication_audit_carries_the_current_values(
+async def test_duplication_audit_refuses_values_for_a_resolved_group(
     app: Any, auditor: Client
 ) -> None:
-    """The audit writes the carried values into the surviving entry."""
+    """A resolved group's values are refused: the survivor is stored as is."""
     await _seed_duplicates(app)
     listing = await auditor.client.get("/api/v1/seasons/2026/duplications")
     group = listing.json()["items"][0]
@@ -2916,26 +2916,55 @@ async def test_duplication_audit_carries_the_current_values(
         headers=auditor.headers(),
     )
     assert decided.status_code == 200, decided.text
+
+    refused = await auditor.client.post(
+        f"/api/v1/seasons/2026/duplications/{group['id']}/audit",
+        json={"values": {"first_name": "Marcus"}},
+        headers=auditor.headers(),
+    )
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert detail["code"] == "conflict"
+    assert "one undecided submission left" in detail["message"]
+
+    stored = await auditor.client.get("/api/v1/seasons/2026/children/c1b")
+    assert stored.json()["row"]["first_name"] == "Kiddo"
+    assert stored.json()["status"] == "new"
+
+
+async def test_duplication_resolved_re_audit_refuses_values(
+    app: Any, auditor: Client
+) -> None:
+    """A recorded-resolved group refuses values on a re-audit."""
+    await _seed_duplicates(app)
+    listing = await auditor.client.get("/api/v1/seasons/2026/duplications")
+    group = listing.json()["items"][0]
+    decided = await auditor.client.post(
+        f"/api/v1/seasons/2026/duplications/{group['id']}/members/c1",
+        json={"decision": "not_duplicate", "confirm": True},
+        headers=auditor.headers(),
+    )
+    assert decided.status_code == 200, decided.text
+    first = await auditor.client.post(
+        f"/api/v1/seasons/2026/duplications/{group['id']}/audit",
+        headers=auditor.headers(),
+    )
+    assert first.status_code == 200, first.text
     current = await auditor.client.get("/api/v1/seasons/2026/children/c1b")
     version = current.json()["row_version"]
 
-    audited = await auditor.client.post(
+    refused = await auditor.client.post(
         f"/api/v1/seasons/2026/duplications/{group['id']}/audit",
-        json={
-            "values": {
-                "first_name": "Marcus",
-                "ai_screening_notes": "reviewed note",
-            },
-            "expected_version": version,
-        },
+        json={"values": {"first_name": "Marcus"}, "expected_version": version},
         headers=auditor.headers(),
     )
-    assert audited.status_code == 200, audited.text
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert detail["code"] == "conflict"
+    assert "one undecided submission left" in detail["message"]
 
     stored = await auditor.client.get("/api/v1/seasons/2026/children/c1b")
-    row = stored.json()["row"]
-    assert row["first_name"] == "Marcus"
-    assert row["ai_screening_notes"] == "reviewed note"
+    assert stored.json()["row"]["first_name"] == "Kiddo"
     assert stored.json()["status"] == "audited"
 
 
@@ -2983,13 +3012,32 @@ async def test_duplication_reaudit_of_an_audited_entry(
     assert decided.status_code == 200, decided.text
     audited = await auditor.client.post(
         f"/api/v1/seasons/2026/duplications/{group['id']}/audit",
-        json={"values": {"first_name": "Marcus"}},
         headers=auditor.headers(),
     )
     assert audited.status_code == 200, audited.text
+    cfg = app.state.cfg
+    engine = create_async_engine(cfg.storage.database_url)
+    try:
+        async with UnitOfWork(engine).store(cfg, "migration") as repo:
+            # Legacy groups recorded "audited"; their re-audit may carry
+            # values.
+            await repo.record_duplication_state(
+                group["sheet"],
+                group["group_key"],
+                "auditor",
+                entry_key="c1b",
+                status="audited",
+            )
+    finally:
+        await engine.dispose()
+    reaudited = await auditor.client.post(
+        f"/api/v1/seasons/2026/duplications/{group['id']}/audit",
+        json={"values": {"first_name": "Marcus"}},
+        headers=auditor.headers(),
+    )
+    assert reaudited.status_code == 200, reaudited.text
 
     # Now give the audited child a dispatched sponsor.
-    cfg = app.state.cfg
     engine = create_async_engine(cfg.storage.database_url)
     try:
         async with UnitOfWork(engine).store(cfg, "migration") as repo:
@@ -3007,6 +3055,15 @@ async def test_duplication_reaudit_of_an_audited_entry(
                     row["packets_dispatched_at"] = "2026-11-01T09:00:00+00:00"
             await repo.commit_finals(
                 "migrate", "sponsor", sponsors, "migration"
+            )
+            # The dispatched entry belongs to a legacy audited group;
+            # carried values must hit the row-level lock.
+            await repo.record_duplication_state(
+                group["sheet"],
+                group["group_key"],
+                "auditor",
+                entry_key="c1b",
+                status="audited",
             )
     finally:
         await engine.dispose()
@@ -3064,7 +3121,7 @@ async def test_duplication_unaudit_is_admin_only(
         headers=admin.headers(),
     )
     assert again.status_code == 200, again.text
-    assert again.json()["status"] == "audited"
+    assert again.json()["status"] == "resolved"
 
 
 async def test_duplication_reports_survivor_state(
@@ -3386,5 +3443,26 @@ async def test_overview_reports_duplication_counts(
     assert duplication["by_status"] == {
         "pending": 1,
         "resolved": 0,
+        "audited": 0,
+    }
+
+    listing = await auditor.client.get("/api/v1/seasons/2026/duplications")
+    group = listing.json()["items"][0]
+    decided = await auditor.client.post(
+        f"/api/v1/seasons/2026/duplications/{group['id']}/members/c1",
+        json={"decision": "not_duplicate", "confirm": True},
+        headers=auditor.headers(),
+    )
+    assert decided.status_code == 200, decided.text
+    audited = await auditor.client.post(
+        f"/api/v1/seasons/2026/duplications/{group['id']}/audit",
+        headers=auditor.headers(),
+    )
+    assert audited.status_code == 200, audited.text
+    response = await auditor.client.get("/api/v1/seasons/2026/overview")
+    duplication = response.json()["entities"]["duplication"]
+    assert duplication["by_status"] == {
+        "pending": 0,
+        "resolved": 1,
         "audited": 0,
     }

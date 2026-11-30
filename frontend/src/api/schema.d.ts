@@ -915,7 +915,7 @@ export interface paths {
         };
         /**
          * Entity Checks
-         * @description The check rows behind one family/sponsor row's validation badges.
+         * @description Serve the check rows behind one row's validation badges.
          *
          *     The row's CURRENT values decide the selection — email checks by
          *     normalized address, the family's address check by exact query, and
@@ -1421,10 +1421,16 @@ export interface paths {
          * @description Mark a resolved duplication audited (auditor).
          *
          *     The group's surviving entry (its single undecided submission) is
-         *     audited with the carried ``Current (editable)`` values, and every
-         *     member's row status is overridden by the group's adjudication.  The
-         *     body is optional: without it the surviving entry's stored row is
-         *     finalized as it stands.
+         *     audited, and every member's row status is overridden by the group's
+         *     adjudication.  The group's state is recorded ``resolved`` when every
+         *     member but the survivor is decided, and ``audited`` otherwise.
+         *     When every member but one is decided (Ignore / Not duplicate), the
+         *     surviving entry is finalized as its stored row stands and carried
+         *     values or a sponsor pick are refused with 409.  Carried ``Current
+         *     (editable)`` values remain available for groups with two or more
+         *     undecided submissions and for re-audits of an already-audited group
+         *     whose entry is not dispatched.  The body is optional: without it the
+         *     surviving entry's stored row is finalized as it stands.
          *
          *     Args:
          *         group_id: The group's id.
@@ -1444,9 +1450,10 @@ export interface paths {
          *
          *     Raises:
          *         ApiError: 404 for an unknown group; 409 when the group has zero
-         *             or more than one surviving entry; 409 when the surviving
-         *             entry is already audited and values were carried; 412 when a
-         *             stored row changed since the read.
+         *             or more than one surviving entry; 409 when a first audit
+         *             carries values while every other member is decided; 409 when
+         *             the surviving entry is already audited and values were
+         *             carried; 412 when a stored row changed since the read.
          */
         post: operations["audit_duplication_api_v1_seasons__season__duplications__group_id__audit_post"];
         delete?: never;
@@ -1545,9 +1552,9 @@ export interface paths {
         put?: never;
         /**
          * Unaudit Duplication
-         * @description Undo a duplication audit (admin).
+         * @description Undo a duplication audit or resolve (admin).
          *
-         *     The bound entry row returns to ``new`` and the group's audited
+         *     The bound entry row returns to ``new`` and the group's recorded
          *     state row is removed, so the group is pending again and can be
          *     changed and re-audited — mirroring the individual audit pages'
          *     undo.  An entry whose sponsor's packet is dispatched refuses.

@@ -3,6 +3,15 @@
 Status: implemented. Branch `feature/duplication-merge-current`, off `main`
 (`9e14478`), in the main worktree (no separate worktree).
 
+Update (`feature/duplication-resolve-single-survivor`): when every
+member but one is decided (*Ignore* / *Not duplicate*), the merged
+column no longer carries values — the page hides the column and reads
+**Mark resolved**, the surviving entry is finalized as its stored row
+stands, and a first audit that still carries values or a sponsor pick
+is refused with `409`. See `duplication_resolve_plan.md`. The merge
+below remains in force for groups with two or more undecided
+submissions and for single-member groups.
+
 ## 1. The problem
 
 The Duplications section's **Current (editable)** column shows one

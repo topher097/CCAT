@@ -65,6 +65,7 @@ from ccat.audit.store import (
     SPONSOR_COMPUTED_COLUMNS,
     SPONSOR_DISPATCH_COLUMNS,
     SPONSOR_EDITABLE_COLUMNS,
+    STATUS_AUDITED,
     _as_int,
     _as_text,
     as_bool,
@@ -1742,8 +1743,9 @@ class SeasonStoreRepository:
         group_key: str,
         actor: str,
         entry_key: str | None = None,
+        status: str = STATUS_AUDITED,
     ) -> None:
-        """Record a duplicate group's audited state.
+        """Record a duplicate group's final state.
 
         The state is the flag that the affected ``final_*`` tables were
         reconciled with the group's adjudication.  Recording it again
@@ -1756,6 +1758,9 @@ class SeasonStoreRepository:
             entry_key: The key of the row carrying the group's merged
                 entry; it is recorded so a later read of the group knows
                 which row the adjudication landed on.
+            status: The recorded group status: "audited" for a lone
+                submission or a legacy audit, "resolved" when every
+                member but the survivor is decided.
         """
         now = datetime.now(UTC)
         async with self._transaction():
@@ -1772,7 +1777,7 @@ class SeasonStoreRepository:
                         season_id=self._season_id,
                         sheet=sheet,
                         group_key=group_key,
-                        status="audited",
+                        status=status,
                         audited_at=now,
                         audited_by=actor,
                         entry_key=entry_key,
@@ -1780,7 +1785,7 @@ class SeasonStoreRepository:
                     )
                 )
             else:
-                row.status = "audited"
+                row.status = status
                 row.audited_at = now
                 row.audited_by = actor
                 if entry_key is not None:

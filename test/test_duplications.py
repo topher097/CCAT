@@ -794,7 +794,7 @@ def test_clear_one_of_two_released_sponsors_then_audit(tmp_path: Path) -> None:
                 )
                 sponsors = await _rows(repo, "sponsor")
                 states = await repo.duplication_state_rows()
-            assert detail["status"] == "audited"
+            assert detail["status"] == "resolved"
             states_by_member = {
                 member["zite_record_id"]: member["state"]
                 for member in detail["members"]
@@ -806,6 +806,7 @@ def test_clear_one_of_two_released_sponsors_then_audit(tmp_path: Path) -> None:
             assert sponsors[2]["status"] == "audited"
             assert sponsors[1]["status"] == "new"
             assert states[0]["entry_key"] == "2"
+            assert states[0]["status"] == "resolved"
         finally:
             await uow.engine.dispose()
 
@@ -878,7 +879,10 @@ def test_mark_audited_updates_the_group_state_in_the_list(
                     repo, cfg, group["id"], "auditor"
                 )
                 child_group = await _group(repo, "child")
-            assert child_group["status"] == "audited"
+                counts = await db_duplications.status_counts(repo)
+            assert child_group["status"] == "resolved"
+            assert counts["resolved"] == 1
+            assert counts["audited"] == 0
         finally:
             await uow.engine.dispose()
 
@@ -912,7 +916,7 @@ def test_mark_audited_finalizes_the_undecided_surviving_entry(
                 )
                 children = await _rows(repo, "child")
                 states = await repo.duplication_state_rows()
-            assert detail["status"] == "audited"
+            assert detail["status"] == "resolved"
             assert detail["members"][0]["state"] == "discarded"
             assert detail["members"][1]["state"] == "surviving"
             assert children["c1b"]["status"] == "audited"
@@ -920,6 +924,132 @@ def test_mark_audited_finalizes_the_undecided_surviving_entry(
             assert children["c1"]["ignore"] is True
             assert children["c1"]["status"] == "ignored"
             assert states[0]["audited_by"] == "auditor"
+            assert states[0]["status"] == "resolved"
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
+def test_mark_audited_refuses_values_when_one_submission_is_undecided(
+    tmp_path: Path,
+) -> None:
+    """A resolved group finalizes its survivor as stored; values are refused."""
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed(repo)
+                group = await _group(repo, "child")
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "c1",
+                    db_duplications.DECISION_NOT_DUPLICATE,
+                    "auditor",
+                    confirm=True,
+                )
+                with pytest.raises(
+                    AuditError, match="one undecided submission left"
+                ):
+                    await db_duplications.mark_audited(
+                        repo,
+                        cfg,
+                        group["id"],
+                        "auditor",
+                        values={"first_name": "Marcus"},
+                    )
+                children = await _rows(repo, "child")
+                states = await repo.duplication_state_rows()
+            assert children["c1b"]["status"] == "new"
+            assert children["c1"]["status"] == "new"
+            assert states == []
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
+def test_mark_audited_finalizes_a_resolved_group_without_values(
+    tmp_path: Path,
+) -> None:
+    """Without values the surviving row is audited exactly as it stands."""
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed(repo)
+                group = await _group(repo, "child")
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "c1",
+                    db_duplications.DECISION_NOT_DUPLICATE,
+                    "auditor",
+                    confirm=True,
+                )
+                await db_duplications.mark_audited(
+                    repo, cfg, group["id"], "auditor"
+                )
+                children = await _rows(repo, "child")
+            assert children["c1b"]["first_name"] == "Kiddo"
+            assert children["c1b"]["dob"] == "2018-05-10"
+            assert children["c1b"]["status"] == "audited"
+            assert children["c1"]["status"] == "new"
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
+def test_mark_audited_still_carries_values_for_a_single_member_group(
+    tmp_path: Path,
+) -> None:
+    """A lone submission's fold is its own data, so values still apply."""
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed(repo)
+                await repo.replace_screen_diagnostics(
+                    [
+                        _log_row(
+                            "sponsor_submissions",
+                            "sponsor1@example.com",
+                            "rec_s1",
+                            "2026-01-01T10:00:00Z",
+                            True,
+                            _raw_sponsor("rec_s1"),
+                        )
+                    ],
+                    [],
+                    "screen",
+                )
+                group = await _group(repo, "sponsor")
+                detail = await db_duplications.mark_audited(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "auditor",
+                    values={"first_name": "Marcus"},
+                )
+                sponsors = await _rows(repo, "sponsor")
+                states = await repo.duplication_state_rows()
+            assert detail["status"] == "audited"
+            assert sponsors[1]["first_name"] == "Marcus"
+            assert sponsors[1]["status"] == "audited"
+            assert states[0]["status"] == "audited"
         finally:
             await uow.engine.dispose()
 
@@ -1035,8 +1165,10 @@ def test_discarding_the_flagged_survivor_promotes_the_other_member(
     _run(main())
 
 
-def test_mark_audited_carries_the_reviewed_values(tmp_path: Path) -> None:
-    """The surviving entry's values and audited status land in one save."""
+def test_mark_audited_refuses_values_on_a_resolved_re_audit(
+    tmp_path: Path,
+) -> None:
+    """A recorded-resolved group refuses carried values on every audit."""
     cfg = _cfg(tmp_path)
     run_migrations(cfg.storage.database_url)
 
@@ -1055,20 +1187,24 @@ def test_mark_audited_carries_the_reviewed_values(tmp_path: Path) -> None:
                     "auditor",
                     confirm=True,
                 )
-                version = (await _rows(repo, "child"))["c1b"]["_row_version"]
                 await db_duplications.mark_audited(
-                    repo,
-                    cfg,
-                    group["id"],
-                    "auditor",
-                    values={"first_name": "Marcus", "dob": "2018-06-01"},
+                    repo, cfg, group["id"], "auditor"
                 )
+                with pytest.raises(
+                    AuditError, match="one undecided submission left"
+                ):
+                    await db_duplications.mark_audited(
+                        repo,
+                        cfg,
+                        group["id"],
+                        "auditor",
+                        values={"first_name": "Marcus"},
+                    )
                 children = await _rows(repo, "child")
-            assert children["c1b"]["first_name"] == "Marcus"
-            assert children["c1b"]["dob"] == "2018-06-01"
+                states = await repo.duplication_state_rows()
+            assert children["c1b"]["first_name"] == "Kiddo"
             assert children["c1b"]["status"] == "audited"
-            # two writes: the audited save + the duplicate-flag clear
-            assert children["c1b"]["_row_version"] == version + 2
+            assert states[0]["status"] == "resolved"
         finally:
             await uow.engine.dispose()
 
@@ -1142,7 +1278,6 @@ def test_mark_audited_refuses_a_stale_expected_version(
                         cfg,
                         group["id"],
                         "auditor",
-                        values={"first_name": "Marcus"},
                         expected_version=999,
                     )
                 children = await _rows(repo, "child")
@@ -1205,14 +1340,19 @@ def test_audited_surviving_entry_is_reaffirmed_but_values_are_final(
                     confirm=True,
                 )
                 await db_duplications.mark_audited(
-                    repo,
-                    cfg,
-                    group["id"],
-                    "auditor",
-                    values={"first_name": "Marcus"},
+                    repo, cfg, group["id"], "auditor"
                 )
                 detail = await db_duplications.mark_audited(
                     repo, cfg, group["id"], "auditor"
+                )
+                # Legacy groups recorded "audited"; their carried values
+                # still reach the row-level dispatch lock.
+                await repo.record_duplication_state(
+                    group["sheet"],
+                    group["group_key"],
+                    "auditor",
+                    entry_key="c1b",
+                    status="audited",
                 )
                 with pytest.raises(RowAuditedError):
                     await db_duplications.mark_audited(
@@ -1223,8 +1363,8 @@ def test_audited_surviving_entry_is_reaffirmed_but_values_are_final(
                         values={"first_name": "Other"},
                     )
                 children = await _rows(repo, "child")
-            assert detail["status"] == "audited"
-            assert children["c1b"]["first_name"] == "Marcus"
+            assert detail["status"] == "resolved"
+            assert children["c1b"]["first_name"] == "Kiddo"
         finally:
             await uow.engine.dispose()
 
@@ -1332,6 +1472,15 @@ def test_new_submission_never_overwrites_audited_sponsored_child(
                     "auditor",
                     confirm=True,
                 )
+                # Legacy groups recorded "audited"; the carried value
+                # still meets the row-level dispatch lock.
+                await repo.record_duplication_state(
+                    group["sheet"],
+                    group["group_key"],
+                    "auditor",
+                    entry_key="c1b",
+                    status="audited",
+                )
                 with pytest.raises(RowAuditedError):
                     await db_duplications.mark_audited(
                         repo,
@@ -1354,6 +1503,7 @@ def test_new_submission_never_overwrites_audited_sponsored_child(
             assert children["c1c"]["first_name"] == "Maxine"
             assert children["c1c"]["status"] == "ignored"
             assert states and states[0]["entry_key"] == "c1b"
+            assert states[0]["status"] == "resolved"
         finally:
             await uow.engine.dispose()
 
@@ -1363,48 +1513,10 @@ def test_new_submission_never_overwrites_audited_sponsored_child(
 def test_audited_unsponsored_child_still_accepts_the_merge(
     tmp_path: Path,
 ) -> None:
-    """The exception: an audited child with no sponsor may absorb values."""
-    cfg = _cfg(tmp_path)
-    run_migrations(cfg.storage.database_url)
+    """The exception: a legacy audited entry may still absorb values.
 
-    async def main() -> None:
-        uow = _store(cfg)
-        try:
-            async with uow.store(cfg, "migration") as repo:
-                await _seed(repo)
-                group = await _group(repo, "child")
-                await db_duplications.decide(
-                    repo,
-                    cfg,
-                    group["id"],
-                    "c1",
-                    db_duplications.DECISION_IGNORE,
-                    "auditor",
-                    confirm=True,
-                )
-                detail = await db_duplications.mark_audited(
-                    repo,
-                    cfg,
-                    group["id"],
-                    "auditor",
-                    values={"first_name": "Marcus"},
-                )
-                children = await _rows(repo, "child")
-            assert detail["current_locked"] is False
-            assert children["c1b"]["first_name"] == "Marcus"
-            assert children["c1b"]["status"] == "audited"
-        finally:
-            await uow.engine.dispose()
-
-    _run(main())
-
-
-def test_unaudit_reopens_an_audited_group(tmp_path: Path) -> None:
-    """Admin undo: the entry row returns to new and the group to pending.
-
-    The Current column showed the fold instead of the saved values; the
-    undo lets the auditor change values and re-audit, like the
-    individual audit pages.  A dispatched entry refuses.
+    A group recorded ``audited`` keeps the merge flow until its next
+    audit; a recorded ``resolved`` group refuses carried values.
     """
     cfg = _cfg(tmp_path)
     run_migrations(cfg.storage.database_url)
@@ -1425,6 +1537,18 @@ def test_unaudit_reopens_an_audited_group(tmp_path: Path) -> None:
                     confirm=True,
                 )
                 await db_duplications.mark_audited(
+                    repo, cfg, group["id"], "auditor"
+                )
+                # Legacy groups recorded "audited"; their next audit may
+                # still carry values.
+                await repo.record_duplication_state(
+                    group["sheet"],
+                    group["group_key"],
+                    "auditor",
+                    entry_key="c1b",
+                    status="audited",
+                )
+                detail = await db_duplications.mark_audited(
                     repo,
                     cfg,
                     group["id"],
@@ -1432,37 +1556,82 @@ def test_unaudit_reopens_an_audited_group(tmp_path: Path) -> None:
                     values={"first_name": "Marcus"},
                 )
                 children = await _rows(repo, "child")
-                assert children["c1b"]["first_name"] == "Marcus"
+                states = await repo.duplication_state_rows()
+            assert detail["current_locked"] is False
+            assert detail["status"] == "resolved"
+            assert children["c1b"]["first_name"] == "Marcus"
+            assert children["c1b"]["status"] == "audited"
+            assert states[0]["status"] == "resolved"
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
+def test_unaudit_reopens_an_audited_group(tmp_path: Path) -> None:
+    """Admin undo: the entry row returns to new and the group to resolved.
+
+    The decisions stay recorded, the pre-audit Current column returns,
+    and the group can be resolved again.  A dispatched entry refuses.
+    """
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed(repo)
+                group = await _group(repo, "child")
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "c1",
+                    db_duplications.DECISION_IGNORE,
+                    "auditor",
+                    confirm=True,
+                )
+                await db_duplications.mark_audited(
+                    repo, cfg, group["id"], "auditor"
+                )
+                children = await _rows(repo, "child")
                 assert children["c1b"]["status"] == "audited"
 
-                # While audited, the Current column shows what the audit
-                # saved onto the entry row (the user's report: saved
-                # values never propagated back to the page).
-                audited_detail = await db_duplications.group_detail(
+                # While recorded resolved, the Current column shows the
+                # surviving row's stored values.
+                resolved_detail = await db_duplications.group_detail(
                     repo, group["id"]
                 )
-                assert audited_detail is not None
-                assert audited_detail["current"]["first_name"] == "Marcus"
-                assert audited_detail["current_row_key"] == "c1b"
+                assert resolved_detail is not None
+                assert resolved_detail["status"] == "resolved"
+                assert resolved_detail["current"]["first_name"] == "Kiddo"
+                assert resolved_detail["current_row_key"] == "c1b"
 
                 detail = await db_duplications.unaudit(
                     repo, cfg, group["id"], "admin"
                 )
                 children = await _rows(repo, "child")
                 states = await repo.duplication_state_rows()
+                trail = await repo.duplication_audit_rows()
 
-            # The entry row is un-audited and the group is auditable
-            # again ("resolved" = one undecided survivor, the pre-audit
-            # state).
+            # The entry row is un-audited and the group is resolvable
+            # again; the member decision is still recorded.
             assert children["c1b"]["status"] == "new"
-            assert children["c1b"]["first_name"] == "Marcus"
             assert states == []
             assert detail["status"] == "resolved"
             assert detail["current"]["first_name"] == "Kiddo"
+            assert [row["decision"] for row in trail] == ["ignore"]
 
             # Idempotent: undoing again changes nothing.
             detail = await db_duplications.unaudit(
                 repo, cfg, group["id"], "admin"
+            )
+            assert detail["status"] == "resolved"
+
+            # Re-resolving works after the undo.
+            detail = await db_duplications.mark_audited(
+                repo, cfg, group["id"], "auditor"
             )
             assert detail["status"] == "resolved"
         finally:
@@ -1706,8 +1875,9 @@ def test_mark_audited_is_idempotent(tmp_path: Path) -> None:
                         repo, cfg, group["id"], "auditor"
                     )
                 states = await repo.duplication_state_rows()
-            assert detail["status"] == "audited"
+            assert detail["status"] == "resolved"
             assert len(states) == 1
+            assert states[0]["status"] == "resolved"
         finally:
             await uow.engine.dispose()
 
@@ -1739,7 +1909,18 @@ def test_two_member_family_group_audits_its_shared_row_once(
                 )
                 families = await _rows(repo, "family")
                 assert set(families) == {1, 2}
-                version = families[1]["_row_version"]
+                await db_duplications.mark_audited(
+                    repo, cfg, group["id"], "auditor"
+                )
+                # Legacy groups recorded "audited"; their next audit may
+                # still save the shared row once.
+                await repo.record_duplication_state(
+                    group["sheet"],
+                    group["group_key"],
+                    "auditor",
+                    entry_key="1",
+                    status="audited",
+                )
                 detail = await db_duplications.mark_audited(
                     repo,
                     cfg,
@@ -1748,13 +1929,13 @@ def test_two_member_family_group_audits_its_shared_row_once(
                     values={"first_name": "Marcus"},
                 )
                 families = await _rows(repo, "family")
-            assert detail["status"] == "audited"
+                states = await repo.duplication_state_rows()
+            assert detail["status"] == "resolved"
             assert families[1]["first_name"] == "Marcus"
             assert families[1]["status"] == "audited"
-            # two writes: the audited save + the duplicate-flag clear
-            assert families[1]["_row_version"] == version + 2
             assert families[1]["zite_record_id"] == "rec_f1"
             assert families[2]["status"] == "new"
+            assert states[0]["status"] == "resolved"
         finally:
             await uow.engine.dispose()
 
@@ -2137,6 +2318,18 @@ def test_family_audit_after_a_discard_carries_the_values(
                     "auditor",
                     confirm=True,
                 )
+                await db_duplications.mark_audited(
+                    repo, cfg, group["id"], "auditor"
+                )
+                # Legacy groups recorded "audited"; their next audit may
+                # still carry values.
+                await repo.record_duplication_state(
+                    group["sheet"],
+                    group["group_key"],
+                    "auditor",
+                    entry_key="1",
+                    status="audited",
+                )
                 detail = await db_duplications.mark_audited(
                     repo,
                     cfg,
@@ -2145,10 +2338,12 @@ def test_family_audit_after_a_discard_carries_the_values(
                     values={"first_name": "Marcus", "city": "Springfield"},
                 )
                 families = await _rows(repo, "family")
-            assert detail["status"] == "audited"
+                states = await repo.duplication_state_rows()
+            assert detail["status"] == "resolved"
             assert families[1]["first_name"] == "Marcus"
             assert families[1]["city"] == "Springfield"
             assert families[1]["status"] == "audited"
+            assert states[0]["status"] == "resolved"
         finally:
             await uow.engine.dispose()
 
@@ -2180,6 +2375,10 @@ def test_mark_audited_clears_the_survivor_duplicate_flag(
                     "auditor",
                     confirm=True,
                 )
+                before = await db_duplications.pending_groups_by_row(repo)
+                # A derived "resolved" (no recorded state) still blocks
+                # the individual PATCH audit.
+                assert before["child"]["c1b"]["status"] == "resolved"
                 await db_duplications.mark_audited(
                     repo, cfg, group["id"], "auditor"
                 )
@@ -2191,6 +2390,7 @@ def test_mark_audited_clears_the_survivor_duplicate_flag(
             assert children["c1b"]["status"] == "audited"
             assert children["c1b"]["potential_duplicate"] is False
             assert "c1b" not in pending["child"]
+            assert "c1" not in pending["child"]
         finally:
             await uow.engine.dispose()
 
@@ -2865,7 +3065,7 @@ def test_children_on_a_tombstoned_family_block_the_family_audit(
                 )
             # The cleared release leaves the child on the ignored family.
             assert placed["family_id"] == 2
-            assert detail["status"] == "audited"
+            assert detail["status"] == "resolved"
         finally:
             await uow.engine.dispose()
 
