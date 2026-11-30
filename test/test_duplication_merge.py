@@ -297,10 +297,10 @@ async def _resolve_group(repo: Any, cfg: Config) -> str:
     return group_id
 
 
-def test_the_pick_writes_the_merged_entry_onto_that_row(
+def test_a_resolved_group_refuses_a_sponsor_pick(
     tmp_path: Path,
 ) -> None:
-    """Choosing a sponsor number writes the merged row onto that row."""
+    """A fully resolved group finalizes the survivor; no pick is carried."""
     cfg = _cfg(tmp_path)
     run_migrations(cfg.storage.database_url)
 
@@ -310,27 +310,30 @@ def test_the_pick_writes_the_merged_entry_onto_that_row(
             async with uow.store(cfg, "migration") as repo:
                 await _seed_group(repo)
                 group_id = await _resolve_group(repo, cfg)
-                await db_duplications.mark_audited(
-                    repo,
-                    cfg,
-                    group_id,
-                    "auditor",
-                    values={"sponsor_id": 2, "first_name": "Merged"},
-                )
+                with pytest.raises(
+                    AuditError, match="one undecided submission left"
+                ):
+                    await db_duplications.mark_audited(
+                        repo,
+                        cfg,
+                        group_id,
+                        "auditor",
+                        values={"sponsor_id": 2, "first_name": "Merged"},
+                    )
                 sponsors = await _sponsors(repo)
-            assert sponsors[2]["first_name"] == "Merged"
-            assert sponsors[2]["status"] == "audited"
-            # The merge reaches the row through the auditor's payload; the
-            # server writes what it is given, not the fold.
-            assert sponsors[2]["email"] == "sponsor2@example.com"
+            assert sponsors[1]["first_name"] == "Mary"
+            assert sponsors[1]["status"] == "new"
+            assert sponsors[2]["status"] == "new"
         finally:
             await uow.engine.dispose()
 
     _run(main())
 
 
-def test_the_pick_closes_the_previous_survivor_out(tmp_path: Path) -> None:
-    """The entry the pick left behind awaits its own audit."""
+def test_resolved_group_finalizes_the_surviving_sponsor(
+    tmp_path: Path,
+) -> None:
+    """The surviving entry keeps its stored values; the others are closed."""
     cfg = _cfg(tmp_path)
     run_migrations(cfg.storage.database_url)
 
@@ -341,16 +344,13 @@ def test_the_pick_closes_the_previous_survivor_out(tmp_path: Path) -> None:
                 await _seed_group(repo)
                 group_id = await _resolve_group(repo, cfg)
                 await db_duplications.mark_audited(
-                    repo,
-                    cfg,
-                    group_id,
-                    "auditor",
-                    values={"sponsor_id": 2},
+                    repo, cfg, group_id, "auditor"
                 )
                 sponsors = await _sponsors(repo)
-            assert sponsors[2]["status"] == "audited"
-            assert sponsors[1]["status"] == "new"
-            assert sponsors[1]["ignore"] is False
+            assert sponsors[1]["first_name"] == "Mary"
+            assert sponsors[1]["status"] == "audited"
+            assert sponsors[2]["status"] == "new"
+            assert sponsors[2]["ignore"] is False
             assert sponsors[3]["ignore"] is True
             assert sponsors[3]["status"] == "ignored"
         finally:
@@ -382,32 +382,7 @@ def test_the_default_pick_keeps_the_surviving_entry(tmp_path: Path) -> None:
     _run(main())
 
 
-def test_the_pick_refuses_an_ignored_member(tmp_path: Path) -> None:
-    """An ignored row is an identity skeleton; it cannot be the entry."""
-    cfg = _cfg(tmp_path)
-    run_migrations(cfg.storage.database_url)
-
-    async def main() -> None:
-        uow = _store(cfg)
-        try:
-            async with uow.store(cfg, "migration") as repo:
-                await _seed_group(repo)
-                group_id = await _resolve_group(repo, cfg)
-                with pytest.raises(AuditError, match="is ignored"):
-                    await db_duplications.mark_audited(
-                        repo,
-                        cfg,
-                        group_id,
-                        "auditor",
-                        values={"sponsor_id": 3},
-                    )
-        finally:
-            await uow.engine.dispose()
-
-    _run(main())
-
-
-def test_the_pick_refuses_a_number_outside_the_group(tmp_path: Path) -> None:
+def test_a_pick_outside_the_group_is_refused(tmp_path: Path) -> None:
     """A sponsor id the group does not hold is refused."""
     cfg = _cfg(tmp_path)
     run_migrations(cfg.storage.database_url)
@@ -416,8 +391,27 @@ def test_the_pick_refuses_a_number_outside_the_group(tmp_path: Path) -> None:
         uow = _store(cfg)
         try:
             async with uow.store(cfg, "migration") as repo:
-                await _seed_group(repo)
-                group_id = await _resolve_group(repo, cfg)
+                raw = [raw_sponsor(1)]
+                await repo.replace_raw_snapshot(
+                    "migrate", {"sponsor": raw}, "migration"
+                )
+                await repo.commit_finals(
+                    "migrate", "sponsor", [sponsor_row(1)], "migration"
+                )
+                await repo.replace_screen_diagnostics(
+                    [
+                        _log_row(
+                            "same@example.com",
+                            "rec_s1",
+                            "2026-01-01T10:00:00Z",
+                            True,
+                            raw[0],
+                        )
+                    ],
+                    [],
+                    "screen",
+                )
+                group_id = await _group_id(repo)
                 with pytest.raises(AuditError, match="not one of this group"):
                     await db_duplications.mark_audited(
                         repo,
@@ -432,8 +426,8 @@ def test_the_pick_refuses_a_number_outside_the_group(tmp_path: Path) -> None:
     _run(main())
 
 
-def test_the_pick_never_renumbers_a_sponsor(tmp_path: Path) -> None:
-    """The pick moves the data onto a row; no row's number changes."""
+def test_resolved_group_never_renumbers_a_sponsor(tmp_path: Path) -> None:
+    """Finalizing the survivor keeps every sponsor number unchanged."""
     cfg = _cfg(tmp_path)
     run_migrations(cfg.storage.database_url)
 
@@ -444,11 +438,7 @@ def test_the_pick_never_renumbers_a_sponsor(tmp_path: Path) -> None:
                 await _seed_group(repo)
                 group_id = await _resolve_group(repo, cfg)
                 await db_duplications.mark_audited(
-                    repo,
-                    cfg,
-                    group_id,
-                    "auditor",
-                    values={"sponsor_id": 2},
+                    repo, cfg, group_id, "auditor"
                 )
                 sponsors = await _sponsors(repo)
             assert sorted(sponsors) == [1, 2, 3]
@@ -461,8 +451,8 @@ def test_the_pick_never_renumbers_a_sponsor(tmp_path: Path) -> None:
     _run(main())
 
 
-def test_the_audited_entry_is_recorded(tmp_path: Path) -> None:
-    """The group remembers the row its adjudication landed on."""
+def test_the_surviving_entry_is_recorded(tmp_path: Path) -> None:
+    """The group remembers the surviving row its audit landed on."""
     cfg = _cfg(tmp_path)
     run_migrations(cfg.storage.database_url)
 
@@ -473,16 +463,14 @@ def test_the_audited_entry_is_recorded(tmp_path: Path) -> None:
                 await _seed_group(repo)
                 group_id = await _resolve_group(repo, cfg)
                 await db_duplications.mark_audited(
-                    repo,
-                    cfg,
-                    group_id,
-                    "auditor",
-                    values={"sponsor_id": 2},
+                    repo, cfg, group_id, "auditor"
                 )
                 detail = await db_duplications.group_detail(repo, group_id)
+                states = await repo.duplication_state_rows()
             assert detail is not None
-            assert detail["current_row_key"] == "2"
-            assert detail["status"] == "audited"
+            assert detail["current_row_key"] == "1"
+            assert detail["status"] == "resolved"
+            assert states[0]["status"] == "resolved"
         finally:
             await uow.engine.dispose()
 
@@ -501,19 +489,15 @@ def test_re_auditing_re_affirms_the_recorded_entry(tmp_path: Path) -> None:
                 await _seed_group(repo)
                 group_id = await _resolve_group(repo, cfg)
                 await db_duplications.mark_audited(
-                    repo,
-                    cfg,
-                    group_id,
-                    "auditor",
-                    values={"sponsor_id": 2},
+                    repo, cfg, group_id, "auditor"
                 )
                 detail = await db_duplications.mark_audited(
                     repo, cfg, group_id, "auditor"
                 )
                 sponsors = await _sponsors(repo)
-            assert detail["status"] == "audited"
-            assert sponsors[2]["status"] == "audited"
-            assert sponsors[1]["status"] == "new"
+            assert detail["status"] == "resolved"
+            assert sponsors[1]["status"] == "audited"
+            assert sponsors[2]["status"] == "new"
         finally:
             await uow.engine.dispose()
 
@@ -521,7 +505,7 @@ def test_re_auditing_re_affirms_the_recorded_entry(tmp_path: Path) -> None:
 
 
 def test_re_auditing_cannot_move_the_entry(tmp_path: Path) -> None:
-    """The audited entry's sponsor number is final."""
+    """A legacy audited entry's sponsor number is final."""
     cfg = _cfg(tmp_path)
     run_migrations(cfg.storage.database_url)
 
@@ -532,11 +516,16 @@ def test_re_auditing_cannot_move_the_entry(tmp_path: Path) -> None:
                 await _seed_group(repo)
                 group_id = await _resolve_group(repo, cfg)
                 await db_duplications.mark_audited(
-                    repo,
-                    cfg,
-                    group_id,
+                    repo, cfg, group_id, "auditor"
+                )
+                # Legacy groups recorded "audited"; a re-audit may carry
+                # values but cannot move the recorded entry.
+                await repo.record_duplication_state(
+                    "sponsor_submissions",
+                    "same@example.com",
                     "auditor",
-                    values={"sponsor_id": 2},
+                    entry_key="1",
+                    status="audited",
                 )
                 with pytest.raises(AuditError, match="cannot be changed"):
                     await db_duplications.mark_audited(
@@ -544,7 +533,7 @@ def test_re_auditing_cannot_move_the_entry(tmp_path: Path) -> None:
                         cfg,
                         group_id,
                         "auditor",
-                        values={"sponsor_id": 1},
+                        values={"sponsor_id": 2},
                     )
         finally:
             await uow.engine.dispose()

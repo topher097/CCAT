@@ -714,7 +714,7 @@ def test_marking_the_contest_audited_keeps_both_sponsor_ids(
                     repo, cfg, groups[0]["id"], "auditor"
                 )
                 sponsors = await _sponsors(repo)
-            assert detail["status"] == "audited"
+            assert detail["status"] == "resolved"
             assert sorted(sponsors) == [1, 2]
             assert sponsors[1]["ignore"] is True
             assert sponsors[2]["ignore"] is False

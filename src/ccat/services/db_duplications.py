@@ -35,6 +35,7 @@ from ccat.audit.store import (
     ENTITY_SPECS,
     STATUS_AUDITED,
     STATUS_NEW,
+    STATUS_RESOLVED,
     _as_int,
     _as_text,
     _default_row,
@@ -205,10 +206,10 @@ async def pending_groups_by_row(
 
     Returns:
         ``{entity: {row_key: {"id": ..., "group_key": ..., "status": ...}}}``
-        for every group whose status is not ``audited``.  The row key is
-        the entity's own audit key (``zite_record_id`` for children and
-        sponsors, ``family_id`` for families).  A member with no final
-        row contributes nothing.
+        for every group without an ``audited`` or ``resolved`` recorded
+        state.  The row key is the entity's own audit key
+        (``zite_record_id`` for children and sponsors, ``family_id`` for
+        families).  A member with no final row contributes nothing.
     """
     groups = await _groups(repo)
     decisions = await _decisions(repo)
@@ -219,6 +220,12 @@ async def pending_groups_by_row(
         entity: {} for entity in _ENTITIES
     }
     for group in groups:
+        state = states.get((group.sheet, group.group_key))
+        if state is not None and state.get("status") in (
+            STATUS_AUDITED,
+            STATUS_RESOLVED,
+        ):
+            continue
         status = _group_status(group, decisions, states)
         if status == STATUS_AUDITED:
             continue
@@ -716,10 +723,12 @@ async def mark_audited(
     The surviving entry is the one submission the auditor left
     undecided; every other member is closed out per its decision.
     The surviving entry is saved once, with the carried values and the
-    audited status, and it is saved last.  A released member's row is
-    forced back to ``new`` so it awaits its own audit; a discarded
+    audited row status, and it is saved last.  A released member's row
+    is forced back to ``new`` so it awaits its own audit; a discarded
     member's row stays ignored and untouched.  The affected angel
-    columns are re-derived, and the group's state row is recorded last.
+    columns are re-derived, and the group's state row is recorded last
+    as ``resolved`` when every member but the survivor is decided, or
+    ``audited`` otherwise.
 
     Args:
         repo: The season-bound repository.
@@ -736,7 +745,8 @@ async def mark_audited(
 
     Raises:
         AuditError: For an unknown group, a group without exactly one
-            surviving entry, an unknown field, or a missing stored row.
+            surviving entry, an unknown field, a missing stored row, or
+            carried values when every other member is decided.
         RowAuditedError: When values would change an already audited
             surviving entry.
         StaleRowVersionError: When the surviving row changed since the
@@ -762,6 +772,23 @@ async def mark_audited(
     spec = ENTITY_SPECS[entity]
     key_column = spec["key"]
     supplied = dict(values or {})
+    recorded_state = await _recorded_state(repo, group)
+    recorded = str((recorded_state or {}).get("entry_key") or "") or None
+    resolved_outcome = bool(classified["released"] or classified["discarded"])
+    if (
+        supplied
+        and resolved_outcome
+        and (
+            recorded_state is None
+            or recorded_state.get("status") == STATUS_RESOLVED
+        )
+    ):
+        raise AuditError(
+            "this group has one undecided submission left; its stored row"
+            ' is finalized as it stands, and the merged "Current (editable)"'
+            " column no longer carries values for a group whose other"
+            " members are all decided"
+        )
     picked = supplied.pop("sponsor_id", None) if entity == "sponsor" else None
     carried = {
         field: value for field, value in supplied.items() if field != "status"
@@ -808,7 +835,6 @@ async def mark_audited(
         )
     surviving_key = str(surviving_row.get(key_column))
     target_row = surviving_row
-    recorded = await _recorded_entry_key(repo, group)
     if recorded is not None and picked is not None and str(picked) != recorded:
         raise AuditError(
             f"this group's entry is already row {recorded}; its sponsor"
@@ -911,6 +937,7 @@ async def mark_audited(
         group.group_key,
         actor,
         entry_key=str(target_row.get(key_column)),
+        status=STATUS_RESOLVED if resolved_outcome else STATUS_AUDITED,
     )
     detail = await group_detail(repo, wanted_id)
     assert detail is not None
@@ -923,12 +950,12 @@ async def unaudit(
     wanted_id: str,
     actor: str,
 ) -> dict[str, Any]:
-    """Undo a duplication audit (admin): re-open the group for changes.
+    """Undo a duplication audit or resolve (admin): re-open the group.
 
     Mirrors the individual audit pages' undo: the bound entry row
-    returns to ``new`` so its values can change and the group's audited
-    state row is removed, making the group pending again.  An entry
-    whose packet is dispatched refuses — its values are final.
+    returns to ``new`` so its values can change and the group's state
+    row is removed, making the group pending again.  An entry whose
+    packet is dispatched refuses — its values are final.
 
     Args:
         repo: The season-bound repository.
@@ -1648,7 +1675,7 @@ async def repair_audited_groups(
     backfilled = 0
     child_rows: list[dict[str, Any]] | None = None
     for state in states.values():
-        if state.get("status") != "audited":
+        if state.get("status") not in (STATUS_AUDITED, STATUS_RESOLVED):
             continue
         sheet = str(state.get("sheet") or "")
         group_key = str(state.get("group_key") or "")
@@ -1848,6 +1875,23 @@ async def _states(
         (str(row.get("sheet") or ""), str(row.get("group_key") or "")): row
         for row in await repo.duplication_state_rows()
     }
+
+
+async def _recorded_state(
+    repo: SeasonStoreRepository,
+    group: _Group,
+) -> dict[str, Any] | None:
+    """Return one group's recorded state row, when it has one.
+
+    Args:
+        repo: The season-bound repository.
+        group: The duplicate group.
+
+    Returns:
+        The state row, or None when the group has not been finalized.
+    """
+    states = await _states(repo)
+    return states.get((group.sheet, group.group_key))
 
 
 def _classify_members(
@@ -2183,11 +2227,10 @@ async def _recorded_entry_key(
         group: The duplicate group.
 
     Returns:
-        The recorded entry key, or None when the group has no audited
+        The recorded entry key, or None when the group has no recorded
         entry yet.
     """
-    states = await _states(repo)
-    state = states.get((group.sheet, group.group_key))
+    state = await _recorded_state(repo, group)
     if state is None:
         return None
     key = str(state.get("entry_key") or "")

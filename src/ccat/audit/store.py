@@ -41,6 +41,7 @@ STATUS_IN_PROGRESS = "in_progress"
 STATUS_NEEDS_CLARIFICATION = "needs_clarification"
 STATUS_IGNORED = "ignored"
 STATUS_AUDITED = "audited"
+STATUS_RESOLVED = "resolved"
 STATUS_COLORS: dict[str, str] = {
     STATUS_NEW: "blue",
     STATUS_IN_PROGRESS: "yellow",
