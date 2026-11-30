@@ -31,6 +31,12 @@ const test = ref(false)
 const overwrite = ref(false)
 const skipEmail = ref(false)
 const skipAddress = ref(false)
+const skipPhone = ref(false)
+const reconcileEmail = ref(false)
+const reconcileAddress = ref(false)
+const reconcilePhone = ref(false)
+const recheckPhone = ref(false)
+const backfillPhone = ref(false)
 const redo = ref('')
 const sponsor = ref('')
 const maxWorkers = ref('')
@@ -130,6 +136,12 @@ const options = computed<Record<string, unknown>>(() => {
         overwrite: overwrite.value,
         skip_email_check: skipEmail.value,
         skip_address_check: skipAddress.value,
+        skip_phone_check: skipPhone.value,
+        reconcile_email: reconcileEmail.value,
+        reconcile_address: reconcileAddress.value,
+        reconcile_phone: reconcilePhone.value,
+        recheck_phone: recheckPhone.value,
+        backfill_phone: backfillPhone.value,
         ...(textOf(redo.value).trim() ? { redo: textOf(redo.value).trim() } : {}),
       }
     case 'generate':
@@ -280,6 +292,67 @@ async function enqueue(): Promise<void> {
         />
         Skip family address validation
       </label>
+      <label v-if="props.command === 'screen'" style="display: block">
+        <input
+          v-model="skipPhone"
+          type="checkbox"
+          name="skip_phone_check"
+        />
+        Skip phone number validation
+      </label>
+      <label v-if="props.command === 'screen'" style="display: block">
+        <input
+          v-model="reconcileEmail"
+          type="checkbox"
+          name="reconcile_email"
+        />
+        Reconcile unchecked emails
+      </label>
+      <label v-if="props.command === 'screen'" style="display: block">
+        <input
+          v-model="reconcileAddress"
+          type="checkbox"
+          name="reconcile_address"
+        />
+        Reconcile unchecked family addresses
+      </label>
+      <label v-if="props.command === 'screen'" style="display: block">
+        <input
+          v-model="reconcilePhone"
+          type="checkbox"
+          name="reconcile_phone"
+        />
+        Reconcile unchecked phone numbers
+      </label>
+      <label v-if="props.command === 'screen'" style="display: block">
+        <input
+          v-model="recheckPhone"
+          type="checkbox"
+          name="recheck_phone"
+        />
+        Re-check every phone number (paid)
+      </label>
+      <label v-if="props.command === 'screen'" style="display: block">
+        <input
+          v-model="backfillPhone"
+          type="checkbox"
+          name="backfill_phone"
+        />
+        Backfill phone line status (paid)
+      </label>
+      <p
+        v-if="props.command === 'screen'"
+        class="muted"
+        data-testid="reconcile-note"
+      >
+        Reconcile also checks the registry's current values that no
+        validation log entry covers (audit edits, split families).
+        Re-check phones replaces every stored Twilio result with a
+        fresh paid lookup; backfill re-runs only the numbers with no
+        stored line verdict (bills per re-run number). Skipped checks
+        stay skipped; otherwise already-checked values are never
+        re-checked.
+      </p>
       <label v-if="props.command === 'screen'" style="display: block">
         Re-screen one child (record id)
         <input v-model="redo" type="text" name="redo" />

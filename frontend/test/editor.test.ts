@@ -698,17 +698,28 @@ function sponsorDetail(overrides: Record<string, unknown> = {}) {
 }
 
 describe('ignore / unignore', () => {
-  it('shows the email and address validation status', async () => {
-    mockRoutes([
+  it('shows the email, address and phone validation status', async () => {
+    const fetchMock = mockRoutes([
       (url) =>
         url.includes('/sponsors/10')
           ? jsonResponse(
               200,
               sponsorDetail({
-                diagnostics: { email_status: 'valid', address_status: null },
+                diagnostics: {
+                  email_status: 'valid',
+                  address_status: null,
+                  phone_status: 'valid',
+                  phone_secondary_status: 'invalid',
+                },
               }),
             )
-          : undefined,
+          : url.includes('/diagnostics/checks/sponsor/10')
+            ? jsonResponse(200, {
+                email: [],
+                address: [],
+                phone: [],
+              })
+            : undefined,
     ])
     const wrapper = await mountEditor('sponsor', '10')
     await flushPromises()
@@ -716,6 +727,22 @@ describe('ignore / unignore', () => {
     const panel = wrapper.get('[data-testid="validation-status"]')
     expect(panel.text()).toContain('email: valid')
     expect(panel.text()).not.toContain('address:')
+    expect(panel.text()).toContain('phone: valid')
+    expect(panel.text()).toContain('phone 2: invalid')
+    const badges = panel.findAll('.badge')
+    expect(badges[1]!.classes()).toContain('check-ok')
+    expect(badges[2]!.classes()).toContain('check-bad')
+    // The badges are clickable and open the check-info popup.
+    await badges[1]!.trigger('click')
+    await flushPromises()
+    expect(
+      wrapper.get('[data-testid="checks-popup"]').text(),
+    ).toContain('Phone (Twilio)')
+    expect(
+      fetchMock.mock.calls.some(([url]) =>
+        String(url).includes('/diagnostics/checks/sponsor/10'),
+      ),
+    ).toBe(true)
   })
 
   it('requires an explicit destructive confirmation and sends expected_version', async () => {

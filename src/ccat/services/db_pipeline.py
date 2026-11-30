@@ -296,6 +296,33 @@ async def acquire(
 # ---------------------------------------------------------------------------
 
 
+def _reconcile_targets(
+    prepared: dict[str, list[dict[str, Any]]],
+    finals: dict[str, list[dict[str, Any]]],
+    tables: tuple[str, ...],
+) -> dict[str, list[dict[str, Any]]]:
+    """Add the finals' current values for ``tables`` to the prepared rows.
+
+    Used by the screen reconcile flags: final rows carry values the raw
+    snapshot does not hold (human audit edits, split-family rows), so
+    their unchecked emails/addresses/phones never reach the checks
+    otherwise.  Replay in the check functions and the log appends keeps
+    already-checked values free.
+
+    Args:
+        prepared: Prepared raw rows keyed by table.
+        finals: Reconciled final rows keyed by entity.
+        tables: Tables whose finals join the targets.
+
+    Returns:
+        A new mapping; the given lists are not mutated.
+    """
+    return {
+        name: [*rows, *finals[name]] if name in tables else [*rows]
+        for name, rows in prepared.items()
+    }
+
+
 async def _check_emails_db(
     repo: "SeasonStoreRepository",
     cfg: "Config",
@@ -493,6 +520,157 @@ async def _check_addresses_db(
     return log_rows
 
 
+async def _check_phones_db(
+    repo: "SeasonStoreRepository",
+    cfg: "Config",
+    rows_by_table: dict[str, list[dict[str, Any]]],
+    recheck: bool = False,
+    backfill: bool = False,
+) -> list[dict[str, Any]]:
+    """Twilio check over new phone numbers only; appends to the DB log.
+
+    Mirrors :func:`_check_emails_db`: replay by normalized number
+    (a number is never looked up twice in a season), threaded lookups
+    (I/O-bound, threads scale), and the ENTIRE Twilio response stored
+    in ``response_json``.  A missing engine import or one failed lookup
+    stays non-fatal; the affected number is left unchecked for the
+    next run.
+
+    Args:
+        repo: Season repository (replay read + log append).
+        cfg: Pipeline configuration.
+        rows_by_table: Prepared rows keyed by sponsor/family/child.
+        recheck: Ignore replay and look up every target number
+            (the paid re-check); the caller must replace the stored
+            checks with the result.
+        backfill: Replay keeps every stored check EXCEPT numbers whose
+            stored check carries no line status (never requested, or
+            requested without a verdict): those re-look-up with the
+            enabled packages, and the caller must replace them
+            per-number.  No effect without ``line_status`` enabled.
+
+    Returns:
+        The new ``phone_validation_log`` rows (possibly empty).
+    """
+    try:
+        from ccat.domain import normalize_phone
+        from ccat.engines.twilio_phone_check import (
+            credentials_available,
+            lookup_phone,
+        )
+    except ImportError as error:
+        logger.error(
+            "phone check: could not import the Twilio engine"
+            f" (ccat/engines/twilio_phone_check.py): {error}; set"
+            " config.phone_check.enabled = false or install twilio"
+        )
+        return []
+    if not credentials_available():
+        logger.info("phone check: no Twilio credentials configured; skipped")
+        return []
+    targets: list[tuple[str, str, str, str]] = []
+    fields: dict[str, tuple[str, ...]] = {
+        "sponsor": ("phone",),
+        "family": ("phone", "secondary_phone"),
+    }
+    for table_name, table_fields in fields.items():
+        sheet = f"{table_name}_submissions"
+        for row in rows_by_table.get(table_name, []):
+            record_id = str(row.get("zite_record_id") or "")
+            for field in table_fields:
+                phone = row.get(field)
+                if phone is None or not str(phone).strip():
+                    continue
+                targets.append((sheet, record_id, field, str(phone).strip()))
+    existing = [] if recheck else await repo.phone_log_rows()
+    stored = {
+        normalize_phone(str(row.get("phone"))): row
+        for row in existing
+        if row.get("phone")
+    }
+    pending: list[tuple[str, str, str, str, str]] = []
+    for sheet, record_id, field, phone in targets:
+        normalized = normalize_phone(phone)
+        if normalized in stored:
+            # Replay keeps every stored check; the backfill re-runs
+            # only numbers whose stored check lacks a line verdict.
+            if not (
+                backfill
+                and cfg.phone_check.line_status
+                and stored[normalized].get("line_status") is None
+            ):
+                continue
+        pending.append((sheet, record_id, field, phone, normalized))
+    if not pending:
+        logger.info("phone check: nothing new to check")
+        return []
+    unique_numbers = list(dict.fromkeys(t[4] for t in pending))
+    logger.info(
+        "phone check: %d new number(s) of %d target(s) via Twilio",
+        len(unique_numbers),
+        len(pending),
+    )
+    checked_at = datetime.now(UTC).isoformat(timespec="seconds")
+
+    def _threaded() -> dict[str, dict[str, Any] | None]:
+        """Threaded lookups (I/O-bound, threads scale)."""
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        from time import sleep
+
+        def _lookup(number: str) -> dict[str, Any] | None:
+            """One paced Twilio lookup."""
+            sleep(cfg.phone_check.delay)
+            return lookup_phone(
+                number,
+                line_type_intelligence=cfg.phone_check.line_type_intelligence,
+                caller_name=cfg.phone_check.caller_name,
+                line_status=cfg.phone_check.line_status,
+                timeout=cfg.phone_check.timeout,
+            )
+
+        results: dict[str, dict[str, Any] | None] = {}
+        workers = max(1, min(cfg.phone_check.workers, len(unique_numbers)))
+        pool = ThreadPoolExecutor(max_workers=workers)
+        try:
+            futures = {
+                pool.submit(_lookup, number): number
+                for number in unique_numbers
+            }
+            for future in as_completed(futures):
+                number = futures[future]
+                try:
+                    results[number] = future.result()
+                except Exception as error:  # noqa: BLE001 - keep checking
+                    logger.error("Twilio error for %s: %s", number, error)
+                    results[number] = None
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        return results
+
+    results = await asyncio.to_thread(_threaded)
+    log_rows: list[dict[str, Any]] = []
+    for sheet, record_id, field, phone, normalized in pending:
+        result = results.get(normalized)
+        if result is None:
+            continue  # unchecked; retried next run
+        log_rows.append(
+            {
+                "source_sheet": sheet,
+                "zite_record_id": record_id,
+                "field": field,
+                "phone": phone,
+                "status": str(result.get("status", "")),
+                "validation_errors": str(result.get("validation_errors", "")),
+                "line_type": str(result.get("line_type", "")),
+                "caller_name": str(result.get("caller_name", "")),
+                "line_status": str(result.get("line_status", "")),
+                "response_json": str(result.get("raw_response", "")),
+                "checked_at": checked_at,
+            }
+        )
+    return log_rows
+
+
 # ---------------------------------------------------------------------------
 # Screen (§9.2).
 # ---------------------------------------------------------------------------
@@ -509,16 +687,27 @@ async def screen(
 
     Stages: prepare raw against finals → redo validation → reconcile
     finals (one commit per entity) → replace diagnostics → email check
-    → address check → AI candidate selection with marker reset →
-    per-child AI commits.  Completed children stay committed through a
-    cancellation (§6.2); ``redo``/``overwrite`` marker resets persist
-    before any AI work so failures remain retryable.
+    → address check → phone check → AI candidate selection with marker
+    reset → per-child AI commits.  Completed children stay committed
+    through a cancellation (§6.2); ``redo``/``overwrite`` marker resets
+    persist before any AI work so failures remain retryable.
 
     Args:
         cfg: Pipeline configuration.
         actor: Requesting user/job identity.
         options: ``redo`` / ``test`` / ``overwrite`` /
-            ``skip_email_check`` / ``skip_address_check``.
+            ``skip_email_check`` / ``skip_address_check`` /
+            ``skip_phone_check`` / ``reconcile_email`` /
+            ``reconcile_address`` / ``reconcile_phone`` /
+            ``recheck_phone`` / ``backfill_phone``.  A reconcile flag
+            adds the final registry rows' current values to that
+            check's targets (values already in the validation log are
+            still never re-checked); the skip flags suppress the whole
+            phase, reconcile included.  ``recheck_phone`` ignores the
+            phone replay and replaces every stored check with a fresh
+            paid lookup; ``backfill_phone`` re-runs only the numbers
+            whose stored check lacks a line verdict and replaces those
+            per-number.
         progress: Progress reporter.
         cancel: Cooperative cancel check.
 
@@ -535,6 +724,12 @@ async def screen(
     overwrite = bool(options.get("overwrite"))
     skip_email = bool(options.get("skip_email_check"))
     skip_address = bool(options.get("skip_address_check"))
+    skip_phone = bool(options.get("skip_phone_check"))
+    reconcile_email = bool(options.get("reconcile_email"))
+    reconcile_address = bool(options.get("reconcile_address"))
+    reconcile_phone = bool(options.get("reconcile_phone"))
+    recheck_phone = bool(options.get("recheck_phone"))
+    backfill_phone = bool(options.get("backfill_phone"))
 
     async with _store(cfg, actor) as repo:
         raw = {table: await repo.raw_rows(table) for table in _ENTITIES}
@@ -589,7 +784,15 @@ async def screen(
             logger.info("email check: disabled (config.email_check.enabled)")
         else:
             cancel()
-            email_rows = await _check_emails_db(repo, cfg, preparation.rows)
+            email_rows = await _check_emails_db(
+                repo,
+                cfg,
+                _reconcile_targets(
+                    preparation.rows, reconciled, ("sponsor", "family")
+                )
+                if reconcile_email
+                else preparation.rows,
+            )
             email_checked = await repo.append_email_log(email_rows, actor)
         cancel()
         address_checked = 0
@@ -602,9 +805,43 @@ async def screen(
         else:
             cancel()
             address_rows = await _check_addresses_db(
-                repo, cfg, preparation.rows["family"]
+                repo,
+                cfg,
+                _reconcile_targets(preparation.rows, reconciled, ("family",))[
+                    "family"
+                ]
+                if reconcile_address
+                else preparation.rows["family"],
             )
             address_checked = await repo.append_address_log(address_rows, actor)
+        phone_checked = 0
+        if skip_phone:
+            logger.info("phone check: skipped (--skip-phone-check)")
+        elif not cfg.phone_check.enabled:
+            logger.info("phone check: disabled (config.phone_check.enabled)")
+        else:
+            cancel()
+            phone_rows = await _check_phones_db(
+                repo,
+                cfg,
+                _reconcile_targets(
+                    preparation.rows, reconciled, ("sponsor", "family")
+                )
+                if reconcile_phone
+                else preparation.rows,
+                recheck=recheck_phone,
+                backfill=backfill_phone,
+            )
+            if recheck_phone and phone_rows:
+                # The paid re-check replaces every stored basic lookup.
+                phone_checked = await repo.replace_phone_log(phone_rows, actor)
+            elif backfill_phone and phone_rows:
+                # The backfill replaces only the numbers it re-ran.
+                phone_checked = await repo.recheck_phones(phone_rows, actor)
+            else:
+                if recheck_phone:
+                    logger.info("phone re-check: nothing to check")
+                phone_checked = await repo.append_phone_log(phone_rows, actor)
         cancel()
 
         final_rows = reconciled["child"]
@@ -750,6 +987,7 @@ async def screen(
         counts=entity_count_changes(before, after),
         email_checked=email_checked,
         address_checked=address_checked,
+        phone_checked=phone_checked,
         ai_targets=target_ids,
         ai_succeeded=succeeded,
         ai_failed=[

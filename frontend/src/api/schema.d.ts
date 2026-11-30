@@ -906,6 +906,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/seasons/{season}/diagnostics/checks/{entity}/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Entity Checks
+         * @description The check rows behind one family/sponsor row's validation badges.
+         *
+         *     The row's CURRENT values decide the selection — email checks by
+         *     normalized address, the family's address check by exact query, and
+         *     phone checks by normalized number — matching how
+         *     :func:`ccat.services.db_audit.validation_statuses` computes the
+         *     badge statuses.  Payloads are role-gated like the other
+         *     diagnostics reads (plan §5.2).
+         *
+         *     Args:
+         *         request: The current request.
+         *         entity: "family" or "sponsor".
+         *         key: The entity key (family_id / sponsor_id) as text.
+         *         repo: The season-bound repository.
+         *         include_payload: Include the full provider response JSON.
+         *         user: Authenticated identity (payload gate).
+         *
+         *     Returns:
+         *         ``{"email": [...], "address": [...], "phone": [...]}`` check
+         *         rows; sections may be empty (unchecked values).
+         *
+         *     Raises:
+         *         ApiError: 404 on an unknown entity/key; 403 when payloads are
+         *             requested without auditor/admin.
+         */
+        get: operations["entity_checks_api_v1_seasons__season__diagnostics_checks__entity___key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/seasons/{season}/diagnostics/dob": {
         parameters: {
             query?: never;
@@ -1016,6 +1059,35 @@ export interface paths {
          *         ApiError: 404 when no match run exists.
          */
         get: operations["match_report_api_v1_seasons__season__diagnostics_match_report_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/seasons/{season}/diagnostics/phones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Phones
+         * @description Phone-validation log; payloads role-gated (§5.2).
+         *
+         *     Args:
+         *         request: The current request.
+         *         repo: The season-bound repository.
+         *         include_payload: Include the full Twilio response JSON.
+         *         user: Authenticated identity (payload gate).
+         *
+         *     Returns:
+         *         The phone-validation rows.
+         */
+        get: operations["phones_api_v1_seasons__season__diagnostics_phones_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2984,16 +3056,22 @@ export interface components {
          *         dob: The child's date of birth.
          *         family_id: The family the child currently belongs to.
          *         angel_id: The child's current angel letter.
+         *         status: The child's stored audit status.
+         *         assigned_sponsor_id: The sponsor the child is matched to, when any.
          */
         DuplicationChild: {
             /** Angel Id */
             angel_id?: string | null;
+            /** Assigned Sponsor Id */
+            assigned_sponsor_id?: number | null;
             /** Dob */
             dob?: string | null;
             /** Family Id */
             family_id?: number | null;
             /** First Name */
             first_name?: string | null;
+            /** Status */
+            status?: string | null;
             /** Zite Record Id */
             zite_record_id: string;
         } & {
@@ -5427,6 +5505,45 @@ export interface operations {
             };
         };
     };
+    entity_checks_api_v1_seasons__season__diagnostics_checks__entity___key__get: {
+        parameters: {
+            query?: {
+                include_payload?: boolean;
+            };
+            header?: never;
+            path: {
+                entity: string;
+                key: string;
+                season: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: {
+                            [key: string]: unknown;
+                        }[];
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     dob_api_v1_seasons__season__diagnostics_dob_get: {
         parameters: {
             query?: never;
@@ -5531,6 +5648,41 @@ export interface operations {
     match_report_api_v1_seasons__season__diagnostics_match_report_get: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                season: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    phones_api_v1_seasons__season__diagnostics_phones_get: {
+        parameters: {
+            query?: {
+                include_payload?: boolean;
+            };
             header?: never;
             path: {
                 season: string;

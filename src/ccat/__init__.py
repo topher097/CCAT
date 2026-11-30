@@ -172,6 +172,7 @@ def _screen_cmd(
     overwrite: bool = False,
     skip_email_check: bool = False,
     skip_address_check: bool = False,
+    skip_phone_check: bool = False,
 ) -> None:
     """Run module 2: pre-audit screening (§6).
 
@@ -185,6 +186,7 @@ def _screen_cmd(
         skip_email_check: Skip the ZeroBounce email deliverability
             validation.
         skip_address_check: Skip the Nominatim family-address validation.
+        skip_phone_check: Skip the Twilio phone-number validation.
     """
     _dispatch(
         "screen",
@@ -196,6 +198,7 @@ def _screen_cmd(
         overwrite=overwrite,
         skip_email_check=skip_email_check,
         skip_address_check=skip_address_check,
+        skip_phone_check=skip_phone_check,
     )
 
 

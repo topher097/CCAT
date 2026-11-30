@@ -47,6 +47,7 @@ const submitError = ref<string | null>(null)
 const notice = ref<string | null>(null)
 const stale = ref(false)
 const ignoreTarget = ref<DuplicationMember | null>(null)
+const releaseTarget = ref<DuplicationMember | null>(null)
 const auditConfirm = ref(false)
 const blockerOpen = ref(false)
 
@@ -97,7 +98,7 @@ const flaggedMember = computed<DuplicationMember | null>(
 )
 /** Members with no effective decision are candidates to survive. */
 const undecidedMembers = computed<DuplicationMember[]>(() =>
-  members.value.filter((member) => decisionOf(member) === null),
+  members.value.filter((member) => effectiveDecisionOf(member) === null),
 )
 /** The single surviving entry, when the group is resolved. */
 const survivingEntry = computed<DuplicationMember | null>(() => {
@@ -175,6 +176,19 @@ const ignoreMessage = computed(() => {
   }
   return "Ignoring destroys this row's adjudicated data — it is reduced to its identity skeleton. Un-ignore later restores the raw baseline values and loses the edits. The decision is applied when you save."
 })
+/** What a not-duplicate release does differs by entity. */
+const releaseMessage = computed(() => {
+  if (entity.value === 'child')
+    return 'Not duplicate gives this submission its own angel letter in the family — a new angel with its own sheet and its own sponsor assignment. The decision is applied when you save.'
+  if (entity.value === 'sponsor')
+    return 'Not duplicate only clears the duplicate flag; this submission already owns its own sponsor id, and both submissions stay separate sponsors. The decision is applied when you save.'
+  return 'Not duplicate gives this submission a new family with a new family number. Its children stay where they are until you reassign them, and the decision is applied when you save.'
+})
+const releaseTitle = computed(() => {
+  if (entity.value === 'child') return 'Give this submission its own angel?'
+  if (entity.value === 'sponsor') return 'Keep both sponsors?'
+  return 'Give this submission a new family?'
+})
 const auditHint = computed(() => {
   if (!detail.value) return ''
   if (undecidedMembers.value.length !== 1) return blockerMessage.value
@@ -247,7 +261,7 @@ const entityHint = computed(() => {
   if (entity.value === 'sponsor') {
     return 'Not duplicate only clears the duplicate flag; this submission already owns its own sponsor id. Ignore destroys this row.'
   }
-  return "This group's submissions share one family row. Ignore drops this registration and keeps the family — destroy the family from the family's own row. Not duplicate creates a new family, and the group's children need a decision about which family they belong to."
+  return "This group's submissions share one family row. Ignore drops this registration and keeps the family — destroy the family from the family's own row. Not duplicate creates a new family with a new number (you will be asked to confirm); its children stay where they are until you reassign them."
 })
 
 /** A sponsor's claimed angel ids, as submitted. */
@@ -462,11 +476,20 @@ function storedDecisionOf(member: DuplicationMember): DuplicationDecision | null
   return stored === 'not_duplicate' || stored === 'ignore' ? stored : null
 }
 
+/** The member's effective decision: a pending "clear" is undecided again,
+ *  not a decision — otherwise a queued un-check would count as decided. */
+function effectiveDecisionOf(
+  member: DuplicationMember,
+): DuplicationDecision | null {
+  if (pending.value.get(member.zite_record_id) === 'clear') return null
+  return decisionOf(member)
+}
+
 /** The effective state of a member from its effective decision. */
 function effectiveState(
   member: DuplicationMember,
 ): 'surviving' | 'released' | 'discarded' {
-  const decision = decisionOf(member)
+  const decision = effectiveDecisionOf(member)
   if (decision === 'not_duplicate') return 'released'
   if (decision === 'ignore') return 'discarded'
   return 'surviving'
@@ -492,6 +515,16 @@ function memberStateClass(member: DuplicationMember): string {
 function memberSponsored(member: DuplicationMember): number | null {
   const id = member.screened?.assigned_sponsor_id
   return id === null || id === undefined ? null : Number(id)
+}
+
+/** A child matched to a sponsor cannot be discarded (unassign it first). */
+function ignoreBlocked(member: DuplicationMember): boolean {
+  return entity.value === 'child' && memberSponsored(member) !== null
+}
+
+/** A child with no family cannot be released (audit it first to attach one). */
+function releaseBlocked(member: DuplicationMember): boolean {
+  return entity.value === 'child' && member.screened?.family_id == null
 }
 
 /** Link to a released member's own row page. */
@@ -533,8 +566,28 @@ function toggleDecision(
   notice.value = null
 }
 
+/** The browser toggles these boxes natively; @change is the single state
+ * driver and then snaps the visual to decisionOf. Replaces @click.prevent:
+ * a prevented click makes Chromium revert checkedness after dispatch
+ * (legacy canceled activation), which stomped Vue's patch. */
+function onNotDuplicateChange(event: Event, member: DuplicationMember): void {
+  askNotDuplicate(member)
+  const box = event.target as HTMLInputElement
+  box.checked = decisionOf(member) === 'not_duplicate'
+}
+
+function onIgnoreChange(event: Event, member: DuplicationMember): void {
+  askIgnore(member)
+  const box = event.target as HTMLInputElement
+  box.checked = decisionOf(member) === 'ignore'
+}
+
 function askIgnore(member: DuplicationMember): void {
-  if (decisionOf(member) === 'ignore') return
+  // Already ignored (stored or pending): the click un-ignores, so no dialog.
+  if (decisionOf(member) === 'ignore') {
+    toggleDecision(member, 'ignore')
+    return
+  }
   ignoreTarget.value = member
 }
 
@@ -543,6 +596,23 @@ function confirmIgnore(): void {
   const target = ignoreTarget.value
   ignoreTarget.value = null
   if (target) toggleDecision(target, 'ignore')
+}
+
+/** Confirm a release before the decision; applied when saving.
+
+    Un-toggling an already-released member stays a direct click. */
+function askNotDuplicate(member: DuplicationMember): void {
+  if (decisionOf(member) === 'not_duplicate') {
+    toggleDecision(member, 'not_duplicate')
+    return
+  }
+  releaseTarget.value = member
+}
+
+function confirmRelease(): void {
+  const target = releaseTarget.value
+  releaseTarget.value = null
+  if (target) toggleDecision(target, 'not_duplicate')
 }
 
 /** Ask what to do with unsaved changes, then mark the group audited. */
@@ -913,8 +983,13 @@ onMounted(() => {
                       data-testid="not-duplicate"
                       :aria-label="`Not duplicate for ${member.zite_record_id}`"
                       :checked="decisionOf(member) === 'not_duplicate'"
-                      :disabled="saving"
-                      @click.prevent="toggleDecision(member, 'not_duplicate')"
+                      :disabled="saving || releaseBlocked(member)"
+                      :title="
+                        releaseBlocked(member)
+                          ? 'no family yet — audit this child first to attach it to a family'
+                          : undefined
+                      "
+                      @change="onNotDuplicateChange($event, member)"
                     />
                     Not duplicate
                   </label>
@@ -924,8 +999,13 @@ onMounted(() => {
                       data-testid="ignore"
                       :aria-label="`Ignore for ${member.zite_record_id}`"
                       :checked="decisionOf(member) === 'ignore'"
-                      :disabled="saving"
-                      @click.prevent="askIgnore(member)"
+                      :disabled="saving || ignoreBlocked(member)"
+                      :title="
+                        ignoreBlocked(member)
+                          ? `matched to sponsor ${memberSponsored(member)} — unassign it before ignoring`
+                          : undefined
+                      "
+                      @change="onIgnoreChange($event, member)"
                     />
                     Ignore
                   </label>
@@ -1116,6 +1196,8 @@ onMounted(() => {
               <th>Date of birth</th>
               <th>Submitted with</th>
               <th>Current family</th>
+              <th>Audit</th>
+              <th>Sponsor</th>
               <th>Assign to</th>
             </tr>
           </thead>
@@ -1129,6 +1211,18 @@ onMounted(() => {
               <td>{{ child.dob ?? '—' }}</td>
               <td>{{ submittedWith(child.zite_record_id) }}</td>
               <td>{{ child.family_id ?? '—' }}</td>
+              <td data-testid="child-status">
+                <StatusBadge :status="child.status" />
+              </td>
+              <td data-testid="child-sponsor">
+                <span
+                  v-if="child.assigned_sponsor_id"
+                  class="badge check-ok"
+                >
+                  sponsor {{ child.assigned_sponsor_id }}
+                </span>
+                <template v-else>—</template>
+              </td>
               <td>
                 <select
                   :value="childrenDraft[child.zite_record_id] ?? ''"
@@ -1223,6 +1317,15 @@ onMounted(() => {
         dangerous
         @confirm="confirmIgnore"
         @cancel="ignoreTarget = null"
+      />
+
+      <ConfirmDialog
+        :open="releaseTarget !== null"
+        :title="releaseTitle"
+        :message="releaseMessage"
+        confirm-label="Not duplicate on save"
+        @confirm="confirmRelease"
+        @cancel="releaseTarget = null"
       />
 
       <ConfirmDialog

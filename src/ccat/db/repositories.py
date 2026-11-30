@@ -97,6 +97,8 @@ from ccat.db.models import (
     MatchAssignmentSnapshot,
     MatchReportRow,
     MatchRun,
+    PhoneCheck,
+    PhoneCheckTarget,
     RawChild,
     RawFamily,
     RawSponsor,
@@ -106,7 +108,11 @@ from ccat.db.models import (
     SponsorDraft,
     SponsorSendAttempt,
 )
-from ccat.domain import AGE_PREF_BOUNDS, compute_age_at_xmas
+from ccat.domain import (
+    AGE_PREF_BOUNDS,
+    compute_age_at_xmas,
+    normalize_phone,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Iterable, Mapping
@@ -2061,6 +2067,265 @@ class SeasonStoreRepository:
                 inserted += 1
         return inserted
 
+    async def phone_log_rows(self) -> list[dict[str, Any]]:
+        """Read every phone-validation row for the season.
+
+        Returns:
+            One dict per (record, field) target joined with its check,
+            under the legacy ``phone_validation_log`` names.
+        """
+        result = await self._session.execute(
+            select(PhoneCheckTarget, PhoneCheck)
+            .join(PhoneCheck, PhoneCheckTarget.phone_check_id == PhoneCheck.id)
+            .where(PhoneCheck.season_id == self._season_id)
+            .order_by(PhoneCheckTarget.id)
+        )
+        return [
+            {
+                "source_sheet": target.source_sheet,
+                "zite_record_id": target.zite_record_id,
+                "field": target.field,
+                "phone": target.phone,
+                "status": check.status,
+                "validation_errors": check.validation_errors,
+                "line_type": check.line_type,
+                "caller_name": check.caller_name,
+                "line_status": check.line_status,
+                "response_json": check.response_json,
+                "checked_at": check.checked_at,
+            }
+            for target, check in result
+        ]
+
+    async def phone_statuses(self) -> dict[str, str]:
+        """Read the season's phone-validation status per normalized number.
+
+        The stored ``status`` is the numbering-plan verdict ("a carrier
+        can assign the range"), which says nothing about the line being
+        live; the stored ``line_status`` refines it.  A valid number
+        folds to ``line_inactive`` when the paid Line Status package
+        reported a non-active line, and to ``line_unknown`` when no
+        line data exists -- both distinct from a confirmed-active
+        ``valid`` (§6.4).
+
+        Returns:
+            ``normalized phone -> status`` (``valid`` / ``invalid`` /
+            ``line_inactive`` / ``line_unknown``).
+        """
+        result = await self._session.execute(
+            select(
+                PhoneCheck.normalized_phone,
+                PhoneCheck.status,
+                PhoneCheck.line_status,
+            ).where(PhoneCheck.season_id == self._season_id)
+        )
+        statuses: dict[str, str] = {}
+        for phone, status, line_status in result:
+            if not phone or not status:
+                continue
+            if str(status).strip().lower() != "valid":
+                statuses[str(phone)] = str(status)
+                continue
+            line = str(line_status or "").strip().lower()
+            if line == "active":
+                statuses[str(phone)] = "valid"
+            elif line:
+                statuses[str(phone)] = "line_inactive"
+            else:
+                statuses[str(phone)] = "line_unknown"
+        return statuses
+
+    async def append_phone_log(
+        self, rows: list[dict[str, Any]], actor: str | None = None
+    ) -> int:
+        """Append phone-check results with normalized-phone replay.
+
+        Any row whose normalized phone already exists in the season's
+        checks is skipped — replay is by phone, not by record/field.
+        Each new row inserts one ``phone_checks`` plus its
+        ``phone_check_target``.
+
+        Args:
+            rows: Legacy ``phone_validation_log`` row dicts.
+            actor: Requesting user/job identity; checks carry only
+                their legacy ``checked_at`` timestamps.
+
+        Returns:
+            The number of newly inserted checks.
+        """
+        async with self._transaction():
+            existing = set(
+                await self._session.scalars(
+                    select(PhoneCheck.normalized_phone).where(
+                        PhoneCheck.season_id == self._season_id
+                    )
+                )
+            )
+            inserted = 0
+            for row in rows:
+                phone = _as_text(row.get("phone"))
+                normalized = normalize_phone(phone) if phone else ""
+                if not normalized or normalized in existing:
+                    continue
+                check = PhoneCheck(
+                    season_id=self._season_id,
+                    normalized_phone=normalized,
+                    status=_as_text(row.get("status")),
+                    validation_errors=_as_text(row.get("validation_errors")),
+                    line_type=_as_text(row.get("line_type")),
+                    caller_name=_as_text(row.get("caller_name")),
+                    line_status=_as_text(row.get("line_status")),
+                    response_json=_as_text(row.get("response_json")),
+                    checked_at=_as_text(row.get("checked_at")),
+                )
+                self._session.add(check)
+                await self._session.flush()
+                self._session.add(
+                    PhoneCheckTarget(
+                        phone_check_id=check.id,
+                        source_sheet=_as_text(row.get("source_sheet")),
+                        zite_record_id=_as_text(row.get("zite_record_id")),
+                        field=_as_text(row.get("field")),
+                        phone=phone,
+                    )
+                )
+                existing.add(normalized)
+                inserted += 1
+        return inserted
+
+    async def replace_phone_log(
+        self, rows: list[dict[str, Any]], actor: str | None = None
+    ) -> int:
+        """Replace every phone check for the season with ``rows``.
+
+        The paid Line Type Intelligence re-check must overwrite the
+        stored basic lookups: the unique (season_id, normalized_phone)
+        key admits one row per number, so the re-check deletes the
+        stored checks (with their targets) before inserting the new
+        ones.  History is not kept — the newest paid result is the
+        verdict the audit pages show.
+
+        Args:
+            rows: Legacy ``phone_validation_log`` row dicts.
+            actor: Requesting user/job identity; checks carry only
+                their legacy ``checked_at`` timestamps.
+
+        Returns:
+            The number of newly inserted checks.
+        """
+        async with self._transaction():
+            check_ids = select(PhoneCheck.id).where(
+                PhoneCheck.season_id == self._season_id
+            )
+            await self._session.execute(
+                delete(PhoneCheckTarget).where(
+                    PhoneCheckTarget.phone_check_id.in_(check_ids)
+                )
+            )
+            await self._session.execute(
+                delete(PhoneCheck).where(
+                    PhoneCheck.season_id == self._season_id
+                )
+            )
+            await self._session.flush()
+            inserted = 0
+            seen: set[str] = set()
+            for row in rows:
+                phone = _as_text(row.get("phone"))
+                normalized = normalize_phone(phone) if phone else ""
+                if not normalized or normalized in seen:
+                    continue
+                check = PhoneCheck(
+                    season_id=self._season_id,
+                    normalized_phone=normalized,
+                    status=_as_text(row.get("status")),
+                    validation_errors=_as_text(row.get("validation_errors")),
+                    line_type=_as_text(row.get("line_type")),
+                    caller_name=_as_text(row.get("caller_name")),
+                    line_status=_as_text(row.get("line_status")),
+                    response_json=_as_text(row.get("response_json")),
+                    checked_at=_as_text(row.get("checked_at")),
+                )
+                self._session.add(check)
+                await self._session.flush()
+                self._session.add(
+                    PhoneCheckTarget(
+                        phone_check_id=check.id,
+                        source_sheet=_as_text(row.get("source_sheet")),
+                        zite_record_id=_as_text(row.get("zite_record_id")),
+                        field=_as_text(row.get("field")),
+                        phone=phone,
+                    )
+                )
+                seen.add(normalized)
+                inserted += 1
+        return inserted
+
+    async def recheck_phones(
+        self, rows: list[dict[str, Any]], actor: str | None = None
+    ) -> int:
+        """Replace the stored check for each row's number; keep the rest.
+
+        The line-status backfill re-looks-up only the numbers whose
+        stored check carries no line data; each fresh result replaces
+        its own number's check (targets included) and every other
+        stored check is untouched.
+
+        Args:
+            rows: Legacy ``phone_validation_log`` row dicts.
+            actor: Requesting user/job identity; checks carry only
+                their legacy ``checked_at`` timestamps.
+
+        Returns:
+            The number of replaced checks.
+        """
+        async with self._transaction():
+            replaced = 0
+            seen: set[str] = set()
+            for row in rows:
+                phone = _as_text(row.get("phone"))
+                normalized = normalize_phone(phone) if phone else ""
+                if not normalized or normalized in seen:
+                    continue
+                seen.add(normalized)
+                for check in await self._session.scalars(
+                    select(PhoneCheck).where(
+                        PhoneCheck.season_id == self._season_id,
+                        PhoneCheck.normalized_phone == normalized,
+                    )
+                ):
+                    await self._session.execute(
+                        delete(PhoneCheckTarget).where(
+                            PhoneCheckTarget.phone_check_id == check.id
+                        )
+                    )
+                    await self._session.delete(check)
+                    await self._session.flush()
+                check = PhoneCheck(
+                    season_id=self._season_id,
+                    normalized_phone=normalized,
+                    status=_as_text(row.get("status")),
+                    validation_errors=_as_text(row.get("validation_errors")),
+                    line_type=_as_text(row.get("line_type")),
+                    caller_name=_as_text(row.get("caller_name")),
+                    line_status=_as_text(row.get("line_status")),
+                    response_json=_as_text(row.get("response_json")),
+                    checked_at=_as_text(row.get("checked_at")),
+                )
+                self._session.add(check)
+                await self._session.flush()
+                self._session.add(
+                    PhoneCheckTarget(
+                        phone_check_id=check.id,
+                        source_sheet=_as_text(row.get("source_sheet")),
+                        zite_record_id=_as_text(row.get("zite_record_id")),
+                        field=_as_text(row.get("field")),
+                        phone=phone,
+                    )
+                )
+                replaced += 1
+        return replaced
+
     # ------------------------------------------------------------------
     # Match.
     # ------------------------------------------------------------------
@@ -2530,8 +2795,8 @@ class SeasonStoreRepository:
 
         Args:
             sheet: "duplicate_log", "dob_conflict_log",
-                "email_validation_log", "address_validation_log", or
-                "match_report".
+                "email_validation_log", "address_validation_log",
+                "phone_validation_log", or "match_report".
 
         Returns:
             The sheet's rows; an absent match report reads as empty.
@@ -2547,6 +2812,8 @@ class SeasonStoreRepository:
             return await self.email_log_rows()
         if sheet == "address_validation_log":
             return await self.address_log_rows()
+        if sheet == "phone_validation_log":
+            return await self.phone_log_rows()
         if sheet == "match_report":
             report = await self.match_report_rows()
             return report if report is not None else []
@@ -2577,6 +2844,7 @@ class SeasonStoreRepository:
                 "dob_conflict_log",
                 "email_validation_log",
                 "address_validation_log",
+                "phone_validation_log",
             ]
         )
         if (

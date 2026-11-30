@@ -280,6 +280,20 @@ Structure:
     "timeout": 30.0
   },
 
+  // Twilio Lookup v2 phone-number validation (module 2, §6.9).
+  // Credentials come from the environment, not from here:
+  // TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN, or
+  // TWILIO_API_KEY + TWILIO_API_CLIENT_SECRET.
+  // `line_type_intelligence` adds the PAID line-type package; off by
+  // default because every lookup is then billed.
+  "phone_check": {
+    "enabled": true,
+    "workers": 4,
+    "delay": 0.25,
+    "line_type_intelligence": false,
+    "timeout": 30.0
+  },
+
   // Matchmaking (module 4). Weights are lexicographic tiers, not additive.
   "matchmaking": {
     "location_weight": 1000,

@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from ccat.api.auth import AuthUser, current_user
 from ccat.api.deps import season_repo
 from ccat.api.dto import Overview, SeasonView
-from ccat.db.models import AddressCheck, EmailCheck, Job, Season
+from ccat.db.models import AddressCheck, EmailCheck, Job, PhoneCheck, Season
 from ccat.db.repositories import SeasonStoreRepository
 from ccat.services import db_duplications
 
@@ -180,6 +180,9 @@ async def overview(
         address_count = await session.scalar(
             select(func.count()).where(AddressCheck.season_id == season_id_row)
         )
+        phone_count = await session.scalar(
+            select(func.count()).where(PhoneCheck.season_id == season_id_row)
+        )
     artifacts: dict[str, int] = {}
     for artifact in await repo.artifact_rows():
         kind = str(artifact.get("kind") or "other")
@@ -219,6 +222,7 @@ async def overview(
             "dob_conflicts": len(dob_rows),
             "email_checks": int(email_count or 0),
             "address_checks": int(address_count or 0),
+            "phone_checks": int(phone_count or 0),
         },
         artifacts=artifacts,
         last_jobs=last_jobs,

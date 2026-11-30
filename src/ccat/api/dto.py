@@ -259,6 +259,8 @@ class DuplicationChild(StrictModel):
         dob: The child's date of birth.
         family_id: The family the child currently belongs to.
         angel_id: The child's current angel letter.
+        status: The child's stored audit status.
+        assigned_sponsor_id: The sponsor the child is matched to, when any.
     """
 
     zite_record_id: str
@@ -266,6 +268,8 @@ class DuplicationChild(StrictModel):
     dob: str | None = None
     family_id: int | None = None
     angel_id: str | None = None
+    status: str | None = None
+    assigned_sponsor_id: int | None = None
 
 
 class DuplicationMember(StrictModel):

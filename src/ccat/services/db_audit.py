@@ -480,12 +480,15 @@ async def validation_statuses(
     entity: str,
     rows: list[dict[str, Any]],
 ) -> dict[str, dict[str, str | None]]:
-    """Email/address validation status per entity key (families, sponsors).
+    """Email/address/phone validation status per entity key.
 
     The email status is the ZeroBounce check for the row's own email;
     the address status is the Nominatim check whose query matches the
-    family's address parts.  Sponsors carry no address, so theirs is
-    always ``None``.
+    family's address parts.  The phone status is the Twilio check for
+    the row's own ``phone``, keyed by normalized number; families also
+    carry ``phone_secondary`` for their ``secondary_phone``.  Sponsors
+    carry no address and no second number, so theirs is always
+    ``None``.
 
     Args:
         repo: Season repository supplying the validation logs.
@@ -493,15 +496,18 @@ async def validation_statuses(
         rows: The final rows to annotate.
 
     Returns:
-        ``entity key -> {"email": status, "address": status}``; the
-        statuses are ``None`` when the row was never checked.
+        ``entity key -> {"email": status, "address": status,
+        "phone": status, "phone_secondary": status}``; the statuses are
+        ``None`` when the row was never checked.
     """
     if entity not in {"family", "sponsor"}:
         return {}
+    from ccat.domain import normalize_phone
     from ccat.engines.nominatim_address_check import build_query
 
     email_statuses = await repo.email_statuses()
     address_statuses = await repo.address_statuses()
+    phone_statuses = await repo.phone_statuses()
     statuses: dict[str, dict[str, str | None]] = {}
     for row in rows:
         email = (
@@ -509,6 +515,8 @@ async def validation_statuses(
         )
         normalized = str(email).strip().lower() if email else ""
         address_status: str | None = None
+        phone_status: str | None = None
+        phone_secondary_status: str | None = None
         if entity == "family":
             query = build_query(
                 row.get("street_address"),
@@ -518,9 +526,20 @@ async def validation_statuses(
                 row.get("zip_code"),
             )
             address_status = address_statuses.get(query)
+        phone = row.get("phone")
+        if phone is not None and str(phone).strip():
+            phone_status = phone_statuses.get(normalize_phone(str(phone)))
+        if entity == "family":
+            secondary = row.get("secondary_phone")
+            if secondary is not None and str(secondary).strip():
+                phone_secondary_status = phone_statuses.get(
+                    normalize_phone(str(secondary))
+                )
         statuses[_stored_key(row, entity)] = {
             "email": email_statuses.get(normalized) if normalized else None,
             "address": address_status,
+            "phone": phone_status,
+            "phone_secondary": phone_secondary_status,
         }
     return statuses
 

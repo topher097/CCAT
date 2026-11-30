@@ -8,6 +8,7 @@ import { useSessionStore } from '../stores/session'
 import { STATUSES, checkClass, checkLabel } from '../utils/status'
 import { formatTime } from '../utils/format'
 import AuditBackLink from '../components/AuditBackLink.vue'
+import CheckInfoPopup from '../components/CheckInfoPopup.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 
 const props = defineProps<{
@@ -72,6 +73,22 @@ function displayName(row: Record<string, unknown>): string {
 
 function emailOf(row: Record<string, unknown>): string {
   return String(row.primary_email ?? row.email ?? '')
+}
+
+/** The check-info popup's target row (family/sponsor only). */
+const checksOpen = ref(false)
+const checksTarget = ref<{ entity: 'family' | 'sponsor'; key: string } | null>(
+  null,
+)
+
+/** Open the check-info popup from one of the row's validation badges. */
+function openChecks(row: Record<string, unknown>): void {
+  if (entity.value === 'child') return
+  checksTarget.value = {
+    entity: entity.value as 'family' | 'sponsor',
+    key: keyOf(row),
+  }
+  checksOpen.value = true
 }
 
 function detailTo(row: Record<string, unknown>): string {
@@ -333,16 +350,44 @@ onMounted(() => {
             {{ Number(row.child_count ?? 0) }}
           </td>
           <td v-if="entity !== 'child'" data-testid="validation">
-            <span class="badge" :class="checkClass(row.email_status)">
+            <button
+              type="button"
+              class="badge"
+              :class="checkClass(row.email_status)"
+              title="Show email check details"
+              @click="openChecks(row)"
+            >
               email: {{ checkLabel(row.email_status) }}
-            </span>
-            <span
+            </button>
+            <button
               v-if="entity === 'family'"
+              type="button"
               class="badge"
               :class="checkClass(row.address_status)"
+              title="Show address check details"
+              @click="openChecks(row)"
             >
               address: {{ checkLabel(row.address_status) }}
-            </span>
+            </button>
+            <button
+              type="button"
+              class="badge"
+              :class="checkClass(row.phone_status)"
+              title="Show phone check details"
+              @click="openChecks(row)"
+            >
+              phone: {{ checkLabel(row.phone_status) }}
+            </button>
+            <button
+              v-if="entity === 'family' && row.phone_secondary_status"
+              type="button"
+              class="badge"
+              :class="checkClass(row.phone_secondary_status)"
+              title="Show phone check details"
+              @click="openChecks(row)"
+            >
+              phone 2: {{ checkLabel(row.phone_secondary_status) }}
+            </button>
           </td>
           <td>
             <span v-if="row.ignore === true" class="badge status-ignored">ignored</span>
@@ -422,5 +467,12 @@ onMounted(() => {
       Ignored, orphaned and raw-missing rows stay visible. A “raw missing”
       badge marks a row whose source record is absent from the current raw snapshot.
     </p>
+
+    <CheckInfoPopup
+      :open="checksOpen"
+      :entity="checksTarget?.entity ?? 'family'"
+      :entity-key="checksTarget?.key ?? ''"
+      @close="checksOpen = false"
+    />
   </section>
 </template>

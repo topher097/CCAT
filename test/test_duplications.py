@@ -695,7 +695,11 @@ def test_screen_run_leaves_one_letter_for_a_pending_duplicate(
             await db_pipeline.screen(
                 cfg,
                 "topher",
-                {"skip_email_check": True, "skip_address_check": True},
+                {
+                    "skip_email_check": True,
+                    "skip_address_check": True,
+                    "skip_phone_check": True,
+                },
                 lambda *args, **kwargs: None,
                 lambda: None,
             )
@@ -711,6 +715,97 @@ def test_screen_run_leaves_one_letter_for_a_pending_duplicate(
             }
             assert children["c1"]["angel_id"] is not None
             assert children["c1"]["angel_id"] == children["c1b"]["angel_id"]
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
+def test_clear_one_of_two_released_sponsors_then_audit(tmp_path: Path) -> None:
+    """The reported flow: both members released, one un-checked, then audited.
+
+    The clear makes its member the surviving entry again, so the group
+    audits onto that member's row instead of refusing with "no
+    submission is left to survive".
+    """
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed(repo)
+                await repo.commit_finals(
+                    "migrate",
+                    "sponsor",
+                    [
+                        sponsor_row(1, pref_age_min=0, pref_age_max=18),
+                        sponsor_row(2, pref_age_min=0, pref_age_max=18),
+                    ],
+                    "migration",
+                )
+                await repo.replace_screen_diagnostics(
+                    [
+                        _log_row(
+                            "sponsor_submissions",
+                            "sponsor1@example.com",
+                            "rec_s1",
+                            "2026-01-01T10:00:00Z",
+                            True,
+                            _raw_sponsor("rec_s1"),
+                        ),
+                        _log_row(
+                            "sponsor_submissions",
+                            "sponsor1@example.com",
+                            "rec_s2",
+                            "2026-01-02T10:00:00Z",
+                            False,
+                            _raw_sponsor("rec_s2"),
+                        ),
+                    ],
+                    [],
+                    "screen",
+                )
+                group = await _group(repo, "sponsor")
+                for record_id in ("rec_s1", "rec_s2"):
+                    await db_duplications.decide(
+                        repo,
+                        cfg,
+                        group["id"],
+                        record_id,
+                        db_duplications.DECISION_NOT_DUPLICATE,
+                        "auditor",
+                        confirm=True,
+                    )
+                # The auditor un-checks the second member: the standing
+                # release is cleared, the member is undecided again.
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "rec_s2",
+                    db_duplications.DECISION_CLEAR,
+                    "auditor",
+                    confirm=True,
+                )
+                detail = await db_duplications.mark_audited(
+                    repo, cfg, group["id"], "auditor"
+                )
+                sponsors = await _rows(repo, "sponsor")
+                states = await repo.duplication_state_rows()
+            assert detail["status"] == "audited"
+            states_by_member = {
+                member["zite_record_id"]: member["state"]
+                for member in detail["members"]
+            }
+            assert states_by_member == {
+                "rec_s1": "released",
+                "rec_s2": "surviving",
+            }
+            assert sponsors[2]["status"] == "audited"
+            assert sponsors[1]["status"] == "new"
+            assert states[0]["entry_key"] == "2"
         finally:
             await uow.engine.dispose()
 
@@ -1217,6 +1312,7 @@ def test_new_submission_never_overwrites_audited_sponsored_child(
                 )
 
                 detail = await db_duplications.group_detail(repo, group["id"])
+                assert detail is not None
                 assert detail["current_locked"] is True
                 assert detail["current_row_key"] == "c1b"
                 assert detail["current"]["first_name"] == "Kiddo"
@@ -1345,6 +1441,7 @@ def test_unaudit_reopens_an_audited_group(tmp_path: Path) -> None:
                 audited_detail = await db_duplications.group_detail(
                     repo, group["id"]
                 )
+                assert audited_detail is not None
                 assert audited_detail["current"]["first_name"] == "Marcus"
                 assert audited_detail["current_row_key"] == "c1b"
 
@@ -1974,7 +2071,7 @@ def test_discarding_a_sponsor_leaves_the_other_member_untouched(
 def test_family_children_are_attributed_by_submission_time(
     tmp_path: Path,
 ) -> None:
-    """A child belongs to the entry in force when it was submitted."""
+    """A child belongs to the entry submitted right after it."""
     cfg = _cfg(tmp_path)
     run_migrations(cfg.storage.database_url)
 
@@ -2006,8 +2103,10 @@ def test_family_children_are_attributed_by_submission_time(
                 ]
                 for member in detail["members"]
             }
-            assert "c_between" in by_entry["rec_f1"]
+            # A child is submitted just before its entry: it belongs to
+            # the first member at or after its stamp.
             assert "c_before" in by_entry["rec_f1"]
+            assert "c_between" in by_entry["rec_f2"]
             assert "c_after" in by_entry["rec_f2"]
             assert len(detail["children"]) == 5
         finally:
@@ -2151,6 +2250,175 @@ def test_clear_decision_undoes_a_release(tmp_path: Path) -> None:
     _run(main())
 
 
+def test_clear_of_a_released_child_matched_to_a_sponsor_keeps_its_letter(
+    tmp_path: Path,
+) -> None:
+    """A released child later sponsor-matched keeps its letter on clear."""
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed(repo)
+                await db_duplications.sync_pending_angel_letters(repo, "screen")
+                group = await _group(repo, "child")
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "c1",
+                    db_duplications.DECISION_NOT_DUPLICATE,
+                    "auditor",
+                    confirm=True,
+                )
+                children = await repo.final_rows("child")
+                for row in children:
+                    if row["zite_record_id"] == "c1":
+                        row["assigned_sponsor_id"] = 1
+                        row["assignment_source"] = "manual"
+                await repo.commit_finals(
+                    "manual_match", "child", children, "coordinator"
+                )
+                detail = await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "c1",
+                    db_duplications.DECISION_CLEAR,
+                    "auditor",
+                    confirm=True,
+                )
+                children = await _rows(repo, "child")
+                trail = await repo.duplication_audit_rows()
+            assert detail["status"] == "pending"
+            # The matched row's letter is its own: the re-flow must not
+            # claim it.
+            assert children["c1"]["angel_id"] == "1B"
+            assert children["c1"]["potential_duplicate"] is True
+            assert children["c1b"]["angel_id"] == "1A"
+            assert [row["decision"] for row in trail] == [
+                "not_duplicate",
+                "clear",
+            ]
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
+def test_clear_removes_the_groups_audited_state(tmp_path: Path) -> None:
+    """A clear of a released, matched child un-audits the group."""
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed(repo)
+                await db_duplications.sync_pending_angel_letters(repo, "screen")
+                group = await _group(repo, "child")
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "c1",
+                    db_duplications.DECISION_NOT_DUPLICATE,
+                    "auditor",
+                    confirm=True,
+                )
+                children = await repo.final_rows("child")
+                for row in children:
+                    if row["zite_record_id"] == "c1":
+                        row["assigned_sponsor_id"] = 1
+                        row["assignment_source"] = "manual"
+                await repo.commit_finals(
+                    "manual_match", "child", children, "coordinator"
+                )
+                await repo.record_duplication_state(
+                    group["sheet"],
+                    group["group_key"],
+                    "auditor",
+                    entry_key="c2",
+                )
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "c1",
+                    db_duplications.DECISION_CLEAR,
+                    "auditor",
+                    confirm=True,
+                )
+                states = await repo.duplication_state_rows()
+                children = await _rows(repo, "child")
+            # The clear runs after the un-audit: the state row goes and
+            # the matched row keeps its own letter.
+            assert states == []
+            assert children["c1"]["angel_id"] == "1B"
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
+def test_clear_of_a_released_child_audited_on_its_row_keeps_its_letter(
+    tmp_path: Path,
+) -> None:
+    """A released child later audited keeps its letter on clear."""
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed(repo)
+                await db_duplications.sync_pending_angel_letters(repo, "screen")
+                group = await _group(repo, "child")
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "c1",
+                    db_duplications.DECISION_NOT_DUPLICATE,
+                    "auditor",
+                    confirm=True,
+                )
+                children = await repo.final_rows("child")
+                for row in children:
+                    if row["zite_record_id"] == "c1":
+                        row["status"] = "audited"
+                await repo.commit_finals("audit", "child", children, "auditor")
+                detail = await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "c1",
+                    db_duplications.DECISION_CLEAR,
+                    "auditor",
+                    confirm=True,
+                )
+                children = await _rows(repo, "child")
+                trail = await repo.duplication_audit_rows()
+            assert detail["status"] == "pending"
+            # The audited row's letter is its own: the re-flow must not
+            # claim it.
+            assert children["c1"]["angel_id"] == "1B"
+            assert children["c1"]["status"] == "audited"
+            assert children["c1"]["potential_duplicate"] is True
+            assert [row["decision"] for row in trail] == [
+                "not_duplicate",
+                "clear",
+            ]
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
 def test_clear_decision_undoes_an_ignore(tmp_path: Path) -> None:
     """Clearing a discarded member un-ignores its row."""
     cfg = _cfg(tmp_path)
@@ -2190,6 +2458,203 @@ def test_clear_decision_undoes_an_ignore(tmp_path: Path) -> None:
             assert children["c1"]["ignore"] is False
             assert children["c1"]["status"] == "new"
             assert children["c1"]["potential_duplicate"] is True
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
+def test_release_unignores_an_ignored_row_first(tmp_path: Path) -> None:
+    """Not-duplicate on a discarded member un-ignores its row."""
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed(repo)
+                group = await _group(repo, "child")
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "c1",
+                    db_duplications.DECISION_IGNORE,
+                    "auditor",
+                    confirm=True,
+                )
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "c1",
+                    db_duplications.DECISION_NOT_DUPLICATE,
+                    "auditor",
+                    confirm=True,
+                )
+                children = await _rows(repo, "child")
+                trail = await repo.duplication_audit_rows()
+                # The sponsor group: same ignore -> release round trip.
+                await repo.commit_finals(
+                    "migrate",
+                    "sponsor",
+                    [
+                        sponsor_row(1, pref_age_min=0, pref_age_max=18),
+                        sponsor_row(2, pref_age_min=0, pref_age_max=18),
+                    ],
+                    "migration",
+                )
+                await repo.replace_screen_diagnostics(
+                    [
+                        _log_row(
+                            "sponsor_submissions",
+                            "sponsor1@example.com",
+                            "rec_s1",
+                            "2026-01-01T10:00:00Z",
+                            True,
+                            _raw_sponsor("rec_s1"),
+                        ),
+                        _log_row(
+                            "sponsor_submissions",
+                            "sponsor1@example.com",
+                            "rec_s2",
+                            "2026-01-02T10:00:00Z",
+                            False,
+                            _raw_sponsor("rec_s2"),
+                        ),
+                    ],
+                    [],
+                    "screen",
+                )
+                group = await _group(repo, "sponsor")
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "rec_s1",
+                    db_duplications.DECISION_IGNORE,
+                    "auditor",
+                    confirm=True,
+                )
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "rec_s1",
+                    db_duplications.DECISION_NOT_DUPLICATE,
+                    "auditor",
+                    confirm=True,
+                )
+                sponsors = await _rows(repo, "sponsor")
+                trail = await repo.duplication_audit_rows()
+            assert children["c1"]["ignore"] is False
+            assert children["c1"]["angel_id"] is not None
+            assert children["c1"]["potential_duplicate"] is False
+            assert trail[-1]["zite_record_id"] == "rec_s1"
+            assert trail[-1]["decision"] == "not_duplicate"
+            assert sponsors[1]["ignore"] is False
+            assert sponsors[1]["potential_duplicate"] is False
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
+def test_detail_reports_a_cleared_member_as_undecided(
+    tmp_path: Path,
+) -> None:
+    """After a clear, the detail payload carries no standing decision.
+
+    The duplication page's checkboxes bind to this field, so the wire
+    must report a cleared member as undecided for every entity.
+    """
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed(repo)
+                child = await _group(repo, "child")
+                for decision in (
+                    db_duplications.DECISION_NOT_DUPLICATE,
+                    db_duplications.DECISION_CLEAR,
+                ):
+                    await db_duplications.decide(
+                        repo,
+                        cfg,
+                        child["id"],
+                        "c1",
+                        decision,
+                        "auditor",
+                        confirm=True,
+                    )
+                detail = await db_duplications.group_detail(repo, child["id"])
+                assert detail is not None
+                member = next(
+                    item
+                    for item in detail["members"]
+                    if item["zite_record_id"] == "c1"
+                )
+                child_decision = member["decision"]
+                # The sponsor group: same release -> clear round trip.
+                await repo.commit_finals(
+                    "migrate",
+                    "sponsor",
+                    [
+                        sponsor_row(1, pref_age_min=0, pref_age_max=18),
+                        sponsor_row(2, pref_age_min=0, pref_age_max=18),
+                    ],
+                    "migration",
+                )
+                await repo.replace_screen_diagnostics(
+                    [
+                        _log_row(
+                            "sponsor_submissions",
+                            "sponsor1@example.com",
+                            "rec_s1",
+                            "2026-01-01T10:00:00Z",
+                            True,
+                            _raw_sponsor("rec_s1"),
+                        ),
+                        _log_row(
+                            "sponsor_submissions",
+                            "sponsor1@example.com",
+                            "rec_s2",
+                            "2026-01-02T10:00:00Z",
+                            False,
+                            _raw_sponsor("rec_s2"),
+                        ),
+                    ],
+                    [],
+                    "screen",
+                )
+                sponsor = await _group(repo, "sponsor")
+                for decision in (
+                    db_duplications.DECISION_NOT_DUPLICATE,
+                    db_duplications.DECISION_CLEAR,
+                ):
+                    await db_duplications.decide(
+                        repo,
+                        cfg,
+                        sponsor["id"],
+                        "rec_s1",
+                        decision,
+                        "auditor",
+                        confirm=True,
+                    )
+                detail = await db_duplications.group_detail(repo, sponsor["id"])
+                assert detail is not None
+                member = next(
+                    item
+                    for item in detail["members"]
+                    if item["zite_record_id"] == "rec_s1"
+                )
+                sponsor_decision = member["decision"]
+            assert child_decision is None
+            assert sponsor_decision is None
         finally:
             await uow.engine.dispose()
 
@@ -2280,6 +2745,166 @@ def test_manual_duplicate_refuses_pending_members(tmp_path: Path) -> None:
                     await db_duplications.mark_manual_duplicate(
                         repo, "child", "c1", "c1b", "auditor"
                     )
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
+def test_clear_tombstones_the_family_row_a_release_created(
+    tmp_path: Path,
+) -> None:
+    """Clearing a released family member ignores its created row."""
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed(repo)
+                group = await _group(repo, "family")
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "rec_f1",
+                    db_duplications.DECISION_NOT_DUPLICATE,
+                    "auditor",
+                    confirm=True,
+                )
+                detail = await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "rec_f1",
+                    db_duplications.DECISION_CLEAR,
+                    "auditor",
+                    confirm=True,
+                )
+                families = await _rows(repo, "family")
+                trail = await repo.duplication_audit_rows()
+            assert detail["status"] == "pending"
+            assert set(families) == {1, 2}
+            assert families[2]["ignore"] is True
+            # The tombstone is never the group's shared row again.
+            member = next(
+                item
+                for item in detail["members"]
+                if item["zite_record_id"] == "rec_f1"
+            )
+            assert member["row_key"] == "1"
+            assert member["decision"] is None
+            assert [row["decision"] for row in trail] == [
+                "not_duplicate",
+                "clear",
+            ]
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
+def test_children_on_a_tombstoned_family_block_the_family_audit(
+    tmp_path: Path,
+) -> None:
+    """A child left on a dropped family must be reassigned before auditing."""
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed(repo)
+                group = await _group(repo, "family")
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "rec_f1",
+                    db_duplications.DECISION_NOT_DUPLICATE,
+                    "auditor",
+                    confirm=True,
+                )
+                await db_duplications.assign_group_children(
+                    repo, group["id"], "auditor", {"c1": 2}
+                )
+                detail = await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "rec_f1",
+                    db_duplications.DECISION_CLEAR,
+                    "auditor",
+                    confirm=True,
+                )
+                placed = next(
+                    child
+                    for child in detail["children"]
+                    if child["zite_record_id"] == "c1"
+                )
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "rec_f2",
+                    db_duplications.DECISION_IGNORE,
+                    "auditor",
+                    confirm=True,
+                )
+                with pytest.raises(AuditError, match="assign them"):
+                    await db_duplications.mark_audited(
+                        repo, cfg, group["id"], "auditor"
+                    )
+                await db_duplications.assign_group_children(
+                    repo, group["id"], "auditor", {"c1": 1}
+                )
+                detail = await db_duplications.mark_audited(
+                    repo, cfg, group["id"], "auditor"
+                )
+            # The cleared release leaves the child on the ignored family.
+            assert placed["family_id"] == 2
+            assert detail["status"] == "audited"
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
+def test_ignore_refuses_a_sponsor_matched_child(tmp_path: Path) -> None:
+    """A child already matched to a sponsor cannot be discarded."""
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed(repo)
+                children = await repo.final_rows("child")
+                for row in children:
+                    if row["zite_record_id"] == "c1":
+                        row["assigned_sponsor_id"] = 1
+                        row["assignment_source"] = "manual"
+                await repo.commit_finals(
+                    "manual_match", "child", children, "coordinator"
+                )
+                group = await _group(repo, "child")
+                with pytest.raises(AuditError, match="matched to sponsor 1"):
+                    await db_duplications.decide(
+                        repo,
+                        cfg,
+                        group["id"],
+                        "c1",
+                        db_duplications.DECISION_IGNORE,
+                        "auditor",
+                        confirm=True,
+                    )
+                rows = await _rows(repo, "child")
+                trail = await repo.duplication_audit_rows()
+            assert rows["c1"]["ignore"] is False
+            assert trail == []
         finally:
             await uow.engine.dispose()
 

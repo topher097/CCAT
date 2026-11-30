@@ -54,6 +54,7 @@ function member(overrides: Record<string, unknown> = {}) {
       first_name: 'Ann',
       status: 'new',
       row_version: 3,
+      family_id: 5,
     },
     decision: null,
     assigned_id: null,
@@ -252,7 +253,8 @@ describe('duplication detail', () => {
     })
     await flushPromises()
 
-    await wrapper.get('[data-testid="not-duplicate"]').trigger('click')
+    await wrapper.get('[data-testid="not-duplicate"]').setValue(true)
+    await wrapper.get('[data-testid="confirm"]').trigger('click')
     await flushPromises()
 
     // The toggle is a pending edit: nothing is posted yet.
@@ -314,7 +316,7 @@ describe('duplication detail', () => {
 
     // The checkbox reflects the stored decision and starts unchecked-pending.
     const box = wrapper.get('[data-testid="not-duplicate"]')
-    await box.trigger('click')
+    await box.setValue(false)
     await flushPromises()
 
     // Clicking the stored decision queues a clear (checked -> unchecked).
@@ -335,6 +337,341 @@ describe('duplication detail', () => {
     })
   })
 
+  it('confirms before giving a family member a new family, and holds it pending', async () => {
+    const fetchMock = mockRoutes([
+      (url) =>
+        url.includes('/duplications/g1')
+          ? jsonResponse(
+              200,
+              detail([member({ zite_record_id: 'f1', row_key: '10' })], {
+                entity: 'family',
+              }),
+            )
+          : undefined,
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/audit/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    // The family split asks first; nothing is pending until it is confirmed.
+    await wrapper.get('[data-testid="not-duplicate"]').setValue(true)
+    expect(wrapper.find('[data-testid="confirm"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="pending-decision"]').exists()).toBe(false)
+
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.text()).toContain('new family number')
+    await dialog.findAll('button')[0]!.trigger('click') // Cancel
+    expect(wrapper.find('[data-testid="confirm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="pending-decision"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="not-duplicate"]').setValue(true)
+    await wrapper.get('[data-testid="confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="pending-decision"]').exists()).toBe(true)
+    expect(
+      (wrapper.get('[data-testid="not-duplicate"]').element as HTMLInputElement)
+        .checked,
+    ).toBe(true)
+    expect(
+      fetchMock.mock.calls.some(
+        (call) => (call[1] as RequestInit).method === 'POST',
+      ),
+    ).toBe(false)
+  })
+
+  it('un-ignores a stored ignore without a dialog and posts clear', async () => {
+    const fetchMock = mockRoutes([
+      (url, init) => {
+        if (init.method === 'POST' && url.endsWith('/members/r1'))
+          return jsonResponse(200, detail([member({ decision: null })]))
+        if (url.includes('/duplications/g1'))
+          return jsonResponse(200, detail([member({ decision: 'ignore' })]))
+        return undefined
+      },
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/audit/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="ignore"]').setValue(false)
+    await flushPromises()
+
+    // No dialog: the click clears the stored ignore straight away.
+    expect(wrapper.find('[data-testid="confirm"]').exists()).toBe(false)
+    expect(
+      (wrapper.get('[data-testid="ignore"]').element as HTMLInputElement)
+        .checked,
+    ).toBe(false)
+    expect(wrapper.find('[data-testid="pending-decision"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    const post = fetchMock.mock.calls.find(
+      (call) => (call[1] as RequestInit).method === 'POST',
+    )
+    expect(bodyOf(post as unknown[])).toEqual({
+      decision: 'clear',
+      confirm: true,
+      expected_version: 3,
+    })
+  })
+
+  it('un-checks a stored not_duplicate on a two-member family group and posts clear', async () => {
+    const fetchMock = mockRoutes([
+      (url, init) => {
+        if (init.method === 'POST' && url.endsWith('/members/f2'))
+          return jsonResponse(
+            200,
+            detail([
+              member({ zite_record_id: 'f1', row_key: '10' }),
+              member({
+                zite_record_id: 'f2',
+                survivor: false,
+                row_key: '20',
+                decision: null,
+              }),
+            ], { entity: 'family' }),
+          )
+        if (url.includes('/duplications/g1'))
+          return jsonResponse(
+            200,
+            detail(
+              [
+                member({ zite_record_id: 'f1', row_key: '10' }),
+                member({
+                  zite_record_id: 'f2',
+                  survivor: false,
+                  decision: 'not_duplicate',
+                  assigned_id: '20',
+                  row_key: '20',
+                }),
+              ],
+              { entity: 'family' },
+            ),
+          )
+        return undefined
+      },
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/audit/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    const f2 = wrapper.get('th[data-member="f2"]')
+    expect(
+      (f2.get('[data-testid="not-duplicate"]').element as HTMLInputElement)
+        .checked,
+    ).toBe(true)
+
+    await f2.get('[data-testid="not-duplicate"]').setValue(false)
+    await flushPromises()
+
+    // A stored decision un-checks directly, without the split dialog.
+    expect(wrapper.find('[data-testid="confirm"]').exists()).toBe(false)
+    expect(
+      (f2.get('[data-testid="not-duplicate"]').element as HTMLInputElement)
+        .checked,
+    ).toBe(false)
+    expect(f2.find('[data-testid="pending-decision"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    const post = fetchMock.mock.calls.find(
+      (call) => (call[1] as RequestInit).method === 'POST',
+    )
+    expect(String(post![0])).toBe(
+      '/api/v1/seasons/2026/duplications/g1/members/f2',
+    )
+    expect(bodyOf(post as unknown[])).toEqual({
+      decision: 'clear',
+      confirm: true,
+      expected_version: 3,
+    })
+  })
+
+  it('confirms before giving a child member its own angel, and holds it pending', async () => {
+    const fetchMock = mockRoutes([
+      (url) =>
+        url.includes('/duplications/g1')
+          ? jsonResponse(200, detail([member({ zite_record_id: 'c1' })]))
+          : undefined,
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/audit/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    // The child release asks first; nothing is pending until it is confirmed.
+    await wrapper.get('[data-testid="not-duplicate"]').setValue(true)
+    expect(wrapper.find('[data-testid="confirm"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="pending-decision"]').exists()).toBe(false)
+
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.text()).toContain('angel letter')
+    await dialog.findAll('button')[0]!.trigger('click') // Cancel
+    expect(wrapper.find('[data-testid="confirm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="pending-decision"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="not-duplicate"]').setValue(true)
+    await wrapper.get('[data-testid="confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="pending-decision"]').exists()).toBe(true)
+    expect(
+      fetchMock.mock.calls.some(
+        (call) => (call[1] as RequestInit).method === 'POST',
+      ),
+    ).toBe(false)
+  })
+
+  it('confirms before releasing a sponsor member, and holds it pending', async () => {
+    mockRoutes([
+      (url) =>
+        url.includes('/duplications/g1')
+          ? jsonResponse(
+              200,
+              detail(
+                [
+                  member({
+                    zite_record_id: 's1',
+                    row_key: '10',
+                    screened: {
+                      zite_record_id: 's1',
+                      sponsor_id: 10,
+                      first_name: 'Ann',
+                      status: 'new',
+                    },
+                  }),
+                ],
+                {
+                  entity: 'sponsor',
+                  current_row_key: '10',
+                  current: { first_name: 'Ann' },
+                },
+              ),
+            )
+          : undefined,
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/audit/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="not-duplicate"]').setValue(true)
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.text()).toContain('sponsor id')
+    expect(wrapper.find('[data-testid="pending-decision"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="pending-decision"]').exists()).toBe(true)
+  })
+
+  it('un-checks a stored not_duplicate on a child member without a dialog and posts clear', async () => {
+    const fetchMock = mockRoutes([
+      (url, init) => {
+        if (init.method === 'POST' && url.endsWith('/members/c1'))
+          return jsonResponse(
+            200,
+            detail([member({ zite_record_id: 'c1', decision: null })]),
+          )
+        if (url.includes('/duplications/g1'))
+          return jsonResponse(
+            200,
+            detail([
+              member({
+                zite_record_id: 'c1',
+                decision: 'not_duplicate',
+                assigned_id: '1A',
+              }),
+            ]),
+          )
+        return undefined
+      },
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/audit/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    const box = wrapper.get('[data-testid="not-duplicate"]')
+    expect((box.element as HTMLInputElement).checked).toBe(true)
+
+    await box.setValue(false)
+    await flushPromises()
+
+    // A stored decision un-checks directly, without the release dialog.
+    expect(wrapper.find('[data-testid="confirm"]').exists()).toBe(false)
+    expect(
+      (wrapper.get('[data-testid="not-duplicate"]').element as HTMLInputElement)
+        .checked,
+    ).toBe(false)
+    expect(wrapper.find('[data-testid="pending-decision"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    const post = fetchMock.mock.calls.find(
+      (call) => (call[1] as RequestInit).method === 'POST',
+    )
+    expect(String(post![0])).toBe(
+      '/api/v1/seasons/2026/duplications/g1/members/c1',
+    )
+    expect(bodyOf(post as unknown[])).toEqual({
+      decision: 'clear',
+      confirm: true,
+      expected_version: 3,
+    })
+  })
+
+  it('disables ignore for a child already matched to a sponsor', async () => {
+    mockRoutes([
+      (url) =>
+        url.includes('/duplications/g1')
+          ? jsonResponse(
+              200,
+              detail([
+                member(),
+                member({
+                  zite_record_id: 'r2',
+                  survivor: false,
+                  screened: {
+                    zite_record_id: 'r2',
+                    first_name: 'Anne',
+                    status: 'new',
+                    assigned_sponsor_id: 7,
+                  },
+                }),
+              ]),
+            )
+          : undefined,
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/audit/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    const unmatched = wrapper.get('th[data-member="r1"] [data-testid="ignore"]')
+    expect(unmatched.attributes('disabled')).toBeUndefined()
+
+    const matched = wrapper.get('th[data-member="r2"] [data-testid="ignore"]')
+    expect(matched.attributes('disabled')).toBeDefined()
+    expect(matched.attributes('title')).toContain('sponsor 7')
+  })
+
   it('confirms ignore before holding it, and saves nothing on cancel', async () => {
     const fetchMock = mockRoutes([
       (url, init) => {
@@ -350,7 +687,7 @@ describe('duplication detail', () => {
     })
     await flushPromises()
 
-    await wrapper.get('[data-testid="ignore"]').trigger('click')
+    await wrapper.get('[data-testid="ignore"]').setValue(true)
     expect(wrapper.find('[data-testid="confirm"]').exists()).toBe(true)
 
     const dialog = wrapper.get('[role="dialog"]')
@@ -363,7 +700,7 @@ describe('duplication detail', () => {
       ),
     ).toBe(false)
 
-    await wrapper.get('[data-testid="ignore"]').trigger('click')
+    await wrapper.get('[data-testid="ignore"]').setValue(true)
     await wrapper.get('[data-testid="confirm"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="pending-decision"]').exists()).toBe(true)
@@ -578,7 +915,7 @@ describe('duplication detail', () => {
     expect(r1Header!.find('[data-testid="not-duplicate"]').exists()).toBe(true)
     expect(r1Header!.find('[data-testid="ignore"]').exists()).toBe(true)
 
-    await r1Header!.find('[data-testid="ignore"]').trigger('click')
+    await r1Header!.find('[data-testid="ignore"]').setValue(true)
     await wrapper.get('[data-testid="confirm"]').trigger('click')
     await flushPromises()
 
@@ -657,7 +994,8 @@ describe('duplication detail', () => {
 
     // r2 starts discarded; toggle it to released so there is still one survivor.
     const r2Header = wrapper.find('th[data-member="r2"]')
-    await r2Header!.find('[data-testid="not-duplicate"]').trigger('click')
+    await r2Header!.find('[data-testid="not-duplicate"]').setValue(true)
+    await wrapper.get('[data-testid="confirm"]').trigger('click')
     await flushPromises()
 
     await wrapper.get('input[name="first_name"]').setValue('Annie')
@@ -751,7 +1089,8 @@ describe('duplication detail', () => {
     await flushPromises()
 
     const r2Header = wrapper.find('th[data-member="r2"]')
-    await r2Header!.find('[data-testid="not-duplicate"]').trigger('click')
+    await r2Header!.find('[data-testid="not-duplicate"]').setValue(true)
+    await wrapper.get('[data-testid="confirm"]').trigger('click')
     await wrapper.get('input[name="first_name"]').setValue('Annie')
 
     await wrapper.get('[data-testid="mark-audited"]').trigger('click')
@@ -868,7 +1207,8 @@ describe('duplication detail', () => {
     await flushPromises()
 
     const r2Header = wrapper.find('th[data-member="r2"]')
-    await r2Header!.find('[data-testid="not-duplicate"]').trigger('click')
+    await r2Header!.find('[data-testid="not-duplicate"]').setValue(true)
+    await wrapper.get('[data-testid="confirm"]').trigger('click')
     expect(
       wrapper.get('[data-testid="mark-audited"]').attributes('disabled'),
     ).toBeUndefined()
@@ -1426,6 +1766,251 @@ describe('duplication detail', () => {
     expect(wrapper.get('tr[data-child="c1"]').text()).toContain('f1')
     expect(wrapper.get('tr[data-child="c2"]').text()).toContain('f2')
   })
+
+  it('shows each child’s audit status and sponsor match in the children table', async () => {
+    mockRoutes([
+      (url) =>
+        url.includes('/duplications/g1')
+          ? jsonResponse(
+              200,
+              detail(
+                [member({ zite_record_id: 'f1', row_key: '10' })],
+                {
+                  entity: 'family',
+                  status: 'resolved',
+                  children: [
+                    {
+                      zite_record_id: 'c1',
+                      first_name: 'Ann',
+                      dob: '2018-01-01',
+                      family_id: 10,
+                      angel_id: '10A',
+                      status: 'audited',
+                      assigned_sponsor_id: 7,
+                    },
+                    {
+                      zite_record_id: 'c2',
+                      first_name: 'Anne',
+                      dob: '2019-02-02',
+                      family_id: 10,
+                      angel_id: '10B',
+                      status: 'new',
+                      assigned_sponsor_id: null,
+                    },
+                  ],
+                },
+              ),
+            )
+          : undefined,
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/audit/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    const matched = wrapper.get('tr[data-child="c1"]')
+    expect(matched.get('[data-testid="child-status"]').text()).toBe('audited')
+    expect(matched.get('[data-testid="child-sponsor"]').text()).toBe(
+      'sponsor 7',
+    )
+
+    const unmatched = wrapper.get('tr[data-child="c2"]')
+    expect(unmatched.get('[data-testid="child-status"]').text()).toBe('new')
+    expect(unmatched.get('[data-testid="child-sponsor"]').text()).toBe('—')
+  })
+})
+
+/** A stateful mock server for a two-member group: decisions round-trip
+ * through `stored`, so every save renders back what the server kept. */
+function statefulGroup(entity: 'child' | 'family' | 'sponsor') {
+  const stored: Record<string, string | null> = { m1: null, m2: null }
+  const familyChild = {
+    zite_record_id: 'c1',
+    first_name: 'Ann',
+    dob: '2018-01-01',
+    family_id: 10,
+    angel_id: '10A',
+    status: 'new',
+    assigned_sponsor_id: null,
+  }
+  const memberOf = (id: string) =>
+    member({
+      zite_record_id: id,
+      survivor: id === 'm1',
+      row_key: entity === 'sponsor' ? (id === 'm1' ? '10' : '11') : id,
+      raw: { first_name: id === 'm1' ? 'Ann' : 'Anne' },
+      screened:
+        entity === 'sponsor'
+          ? {
+              zite_record_id: id,
+              sponsor_id: id === 'm1' ? 10 : 11,
+              first_name: id === 'm1' ? 'Ann' : 'Anne',
+              status: 'new',
+            }
+          : {
+              zite_record_id: id,
+              first_name: id === 'm1' ? 'Ann' : 'Anne',
+              status: 'new',
+              // A child needs a family attached before it can be released.
+              family_id: 5,
+            },
+      decision: stored[id] as string | null,
+      ...(entity === 'family' ? { children: [familyChild] } : {}),
+    })
+  const currentDetail = () =>
+    detail([memberOf('m1'), memberOf('m2')], {
+      entity,
+      ...(entity === 'family' ? { children: [familyChild] } : {}),
+      ...(entity === 'sponsor'
+        ? { current_row_key: '10', current: { first_name: 'Ann' } }
+        : {}),
+    })
+  return {
+    stored,
+    fetchMock: mockRoutes([
+      (url, init) => {
+        const hit = /\/members\/(m1|m2)$/.exec(String(url))
+        if (init.method === 'POST' && hit) {
+          const body = bodyOf([url, init])
+          stored[hit[1]!] = body.decision === 'clear' ? null : (body.decision as string)
+          return jsonResponse(200, currentDetail())
+        }
+        // The audit / un-audit / children endpoints just return the group.
+        if (url.includes('/duplications/g1'))
+          return jsonResponse(200, currentDetail())
+        return undefined
+      },
+    ]),
+  }
+}
+
+/** The second member's checkbox of one kind, with its rendered state. */
+type MountedWrapper = Awaited<ReturnType<typeof mountRouted>>['wrapper']
+function memberBox(wrapper: MountedWrapper, testid: 'not-duplicate' | 'ignore') {
+  return wrapper.get(`th[data-member="m2"] [data-testid="${testid}"]`)
+}
+
+/** Confirm whatever dialog is open (the release/ignore prompt), if any. */
+async function confirmIfOpen(wrapper: MountedWrapper): Promise<void> {
+  const confirm = wrapper.find('[data-testid="confirm"]')
+  if (confirm.exists()) {
+    await confirm.trigger('click')
+    await flushPromises()
+  }
+}
+
+describe('duplication decision round trips', () => {
+  it.each(['child', 'family', 'sponsor'] as const)(
+    'round-trips not_duplicate on a %s group through the server',
+    async (entity) => {
+      const group = statefulGroup(entity)
+      const { wrapper } = await mountRouted(DuplicationDetailView, {
+        path: '/audit/duplications/g1',
+        setup: seedSeason,
+      })
+      await flushPromises()
+
+      const box = () => memberBox(wrapper, 'not-duplicate')
+      // Fresh release: the dialog asks first, then the decision is held pending.
+      await box().setValue(true)
+      await confirmIfOpen(wrapper)
+      expect((box().element as HTMLInputElement).checked).toBe(true)
+      expect(wrapper.find('[data-testid="pending-decision"]').exists()).toBe(true)
+
+      await wrapper.get('[data-testid="save"]').trigger('click')
+      await flushPromises()
+      expect((box().element as HTMLInputElement).checked).toBe(true)
+      expect(wrapper.find('[data-testid="pending-decision"]').exists()).toBe(false)
+      expect(group.stored.m2).toBe('not_duplicate')
+
+      // Un-checking a stored decision is a direct click (no dialog) queuing clear.
+      await box().setValue(false)
+      await confirmIfOpen(wrapper)
+      expect((box().element as HTMLInputElement).checked).toBe(false)
+
+      await wrapper.get('[data-testid="save"]').trigger('click')
+      await flushPromises()
+      expect((box().element as HTMLInputElement).checked).toBe(false)
+      expect(group.stored.m2).toBe(null)
+
+      // Re-release round-trips again: dialog, save, stored.
+      await box().setValue(true)
+      await confirmIfOpen(wrapper)
+      expect((box().element as HTMLInputElement).checked).toBe(true)
+
+      await wrapper.get('[data-testid="save"]').trigger('click')
+      await flushPromises()
+      expect(group.stored.m2).toBe('not_duplicate')
+    },
+  )
+
+  it.each(['child', 'family', 'sponsor'] as const)(
+    'round-trips ignore on a %s group through the server',
+    async (entity) => {
+      const group = statefulGroup(entity)
+      const { wrapper } = await mountRouted(DuplicationDetailView, {
+        path: '/audit/duplications/g1',
+        setup: seedSeason,
+      })
+      await flushPromises()
+
+      const box = () => memberBox(wrapper, 'ignore')
+      await box().setValue(true)
+      await confirmIfOpen(wrapper)
+      expect((box().element as HTMLInputElement).checked).toBe(true)
+
+      await wrapper.get('[data-testid="save"]').trigger('click')
+      await flushPromises()
+      expect((box().element as HTMLInputElement).checked).toBe(true)
+      expect(wrapper.find('[data-testid="pending-decision"]').exists()).toBe(false)
+      expect(group.stored.m2).toBe('ignore')
+
+      // Un-ignoring a stored ignore is a direct click (no dialog) queuing clear.
+      await box().setValue(false)
+      await confirmIfOpen(wrapper)
+      expect((box().element as HTMLInputElement).checked).toBe(false)
+
+      await wrapper.get('[data-testid="save"]').trigger('click')
+      await flushPromises()
+      expect((box().element as HTMLInputElement).checked).toBe(false)
+      expect(group.stored.m2).toBe(null)
+    },
+  )
+
+  it('disables not_duplicate on a child whose row has no family, with the hint', async () => {
+    mockRoutes([
+      (url) =>
+        url.includes('/duplications/g1')
+          ? jsonResponse(
+              200,
+              detail([
+                member({
+                  screened: {
+                    zite_record_id: 'r1',
+                    first_name: 'Ann',
+                    status: 'new',
+                    row_version: 3,
+                    // No family attached yet.
+                    family_id: null,
+                  },
+                }),
+              ]),
+            )
+          : undefined,
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/audit/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    const blocked = wrapper.get('[data-testid="not-duplicate"]')
+    expect(blocked.attributes('disabled')).toBeDefined()
+    expect(blocked.attributes('title')).toBe(
+      'no family yet — audit this child first to attach it to a family',
+    )
+  })
 })
 
 describe('duplication kind', () => {
@@ -1758,6 +2343,143 @@ describe('duplication merged current column', () => {
       current: { first_name: 'Ann' },
       ...overrides,
     })
+
+  it('counts a queued clear as undecided when auditing (both released)', async () => {
+    // Both members stand released; un-checking one queues a clear. The
+    // queued un-check must count as undecided again, so the audit is not
+    // blocked with "no submission is left to survive".
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = []
+    let stored: Record<string, string | null> = {
+      s1: 'not_duplicate',
+      s2: 'not_duplicate',
+    }
+    mockRoutes([
+      (url, init) => {
+        if (init.method === 'POST' && url.includes('/members/')) {
+          const id = String(url).split('/members/')[1]!
+          const body = bodyOf([url, init] as unknown[])
+          posts.push({ url: String(url), body })
+          stored = { ...stored, [id]: (body.decision as string) === 'clear' ? null : (body.decision as string) }
+          const rows = sponsorMembers().map((m) => ({
+            ...m,
+            decision: stored[m.zite_record_id] ?? null,
+          }))
+          return jsonResponse(200, sponsorDetail(rows))
+        }
+        if (init.method === 'POST' && url.endsWith('/audit')) {
+          posts.push({
+            url: String(url),
+            body: bodyOf([url, init] as unknown[]),
+          })
+          const rows = sponsorMembers().map((m) => ({
+            ...m,
+            decision: stored[m.zite_record_id] ?? null,
+            row_status: m.zite_record_id === 's1' ? 'new' : 'audited',
+          }))
+          return jsonResponse(
+            200,
+            sponsorDetail(rows, { status: 'audited', audited_at: '2026-11-20T10:00:00Z' }),
+          )
+        }
+        if (url.includes('/duplications/g1'))
+          return jsonResponse(
+            200,
+            sponsorDetail(
+              sponsorMembers().map((m) => ({
+                ...m,
+                decision: stored[m.zite_record_id] ?? null,
+              })),
+            ),
+          )
+        return undefined
+      },
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/audit/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    // Un-check the second member (sponsor 11's submission).
+    const header = wrapper.find('th[data-member="s2"]')
+    await header!.find('[data-testid="not-duplicate"]').setValue(false)
+    await flushPromises()
+
+    // Mark audited: the queued clear makes s2 the survivor, so the
+    // blocker must not open; the unsaved-changes dialog does.
+    await wrapper.get('[data-testid="mark-audited"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('No submission is left to survive')
+    expect(wrapper.find('[data-testid="confirm"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(posts.map((post) => post.url.split('/seasons/2026/')[1])).toEqual([
+      'duplications/g1/members/s2',
+      'duplications/g1/audit',
+    ])
+    expect(posts[0]!.body).toEqual({
+      decision: 'clear',
+      confirm: true,
+      expected_version: 4,
+    })
+    expect(wrapper.find('[data-testid="decision-notice"]').text()).toContain(
+      'marked audited',
+    )
+  })
+
+  it('un-checks a stored sponsor release via change alone and posts clear', async () => {
+    // Regression: the change handler drives the state and snaps the box, so
+    // un-checking can never leave a checked box over a cleared decision.
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = []
+    mockRoutes([
+      (url, init) => {
+        if (init.method === 'POST' && url.endsWith('/members/s2')) {
+          posts.push({
+            url: String(url),
+            body: bodyOf([url, init] as unknown[]),
+          })
+          return jsonResponse(200, sponsorDetail(sponsorMembers()))
+        }
+        if (url.includes('/duplications/g1'))
+          return jsonResponse(
+            200,
+            sponsorDetail(
+              sponsorMembers({ decision: 'not_duplicate', assigned_id: '11' }),
+            ),
+          )
+        return undefined
+      },
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/audit/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    const header = wrapper.get('th[data-member="s2"]')
+    const box = () => header.get('[data-testid="not-duplicate"]')
+    expect((box().element as HTMLInputElement).checked).toBe(true)
+
+    await box().setValue(false)
+    await flushPromises()
+
+    expect((box().element as HTMLInputElement).checked).toBe(false)
+    expect(header.find('[data-testid="pending-decision"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    expect(posts.map((post) => post.url.split('/seasons/2026/')[1])).toEqual([
+      'duplications/g1/members/s2',
+    ])
+    expect(posts[0]!.body).toEqual({
+      decision: 'clear',
+      confirm: true,
+      expected_version: 4,
+    })
+  })
 
   it('renders a sponsor number row with a select over the group numbers', async () => {
     mockRoutes([

@@ -54,6 +54,7 @@ class ScreenResult(StrictResult):
         counts: Appended/merged final-row changes per entity.
         email_checked: New email-validation log rows this run.
         address_checked: New address-validation log rows this run.
+        phone_checked: New phone-validation log rows this run.
         ai_targets: Child ids selected for AI screening (approximate;
             see :func:`ccat.services.pipeline.screen`).
         ai_succeeded: Target child ids with ``screened`` true after
@@ -66,6 +67,7 @@ class ScreenResult(StrictResult):
     counts: EntityCounts = Field(default_factory=EntityCounts)
     email_checked: int = 0
     address_checked: int = 0
+    phone_checked: int = 0
     ai_targets: list[str] = Field(default_factory=list)
     ai_succeeded: list[str] = Field(default_factory=list)
     ai_failed: list[str] = Field(default_factory=list)

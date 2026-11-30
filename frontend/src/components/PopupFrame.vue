@@ -79,6 +79,9 @@ function onKeydown(event: KeyboardEvent): void {
   flex-direction: column;
   width: min(76rem, 94vw);
   height: min(90vh, 64rem);
+  /* The height cap above is the layout: the shared dialog's
+     max-height/scroll must not clamp the iframe. */
+  max-height: none;
   max-width: none;
   min-height: 18rem;
   overflow: hidden;

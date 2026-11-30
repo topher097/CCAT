@@ -330,7 +330,10 @@ async def group_detail(
     }
     key_column = ENTITY_SPECS[group.entity]["key"]
     family_row = _group_family_row(group, finals["family"], decisions)
-    children_by_entry = _family_children_by_entry(group, decisions, finals)
+    trail_ids = await _released_family_ids(repo, group, finals["family"])
+    children_by_entry = _family_children_by_entry(
+        group, decisions, finals, trail_ids
+    )
     members: list[dict[str, Any]] = []
     for member in group.members:
         record_id = str(member.get("zite_record_id") or "")
@@ -418,7 +421,7 @@ async def group_detail(
         "survivor_count": len(classified["surviving"]),
         "audited_at": (state or {}).get("audited_at"),
         "members": members,
-        "children": _group_children(group, decisions, finals),
+        "children": _group_children(group, decisions, finals, trail_ids),
         "current": current,
         "current_locked": locked is not None,
         "current_row_key": current_row_key,
@@ -657,7 +660,9 @@ async def decide(
             return detail
         # A clear on an audited group first un-audits it: the entry row
         # returns to new and the state row goes, so the member can
-        # really be made undecided again (deselect).
+        # really be made undecided again (deselect).  Validation runs
+        # first: a refused clear must leave the group as it was.
+        await _validate_release_clear(repo, group, member, standing)
         states = await _states(repo)
         state = states.get((group.sheet, group.group_key))
         if state is not None:
@@ -768,6 +773,31 @@ async def mark_audited(
         raise AuditError(f"unknown {entity} fields: {unknown}")
     finals = await _final_rows(repo)
     family_row = _group_family_row(group, finals["family"], decisions)
+    if entity == "family":
+        span = _family_ids(
+            group,
+            decisions,
+            finals["family"],
+            await _released_family_ids(repo, group, finals["family"]),
+        )
+        dropped = {
+            _as_int(row.get("family_id"))
+            for row in finals["family"]
+            if _as_int(row.get("family_id")) in span
+            and as_bool(row.get("ignore"))
+        }
+        stranded = [
+            row
+            for row in finals["child"]
+            if _as_int(row.get("family_id")) in dropped
+            and not as_bool(row.get("ignore"))
+        ]
+        if stranded:
+            raise AuditError(
+                f"{len(stranded)} child(ren) sit on a family this group"
+                " dropped; assign them to a family of this group before"
+                " marking it audited"
+            )
     surviving_row = _member_row(
         group, surviving[0], finals, family_row, decisions
     )
@@ -990,8 +1020,8 @@ async def assign_group_children(
 
     Raises:
         AuditError: For an unknown group or child, a group that is not a
-            family, a target family outside the group, or a child that
-            is not in the group.
+            family, a target family outside the group (or dropped by it),
+            or a child that is not in the group.
     """
     group = next((g for g in await _groups(repo) if g.id == wanted_id), None)
     if group is None:
@@ -1001,11 +1031,19 @@ async def assign_group_children(
             f"duplication group {wanted_id!r} is not a family group"
         )
     decisions = await _decisions(repo)
-    family_ids = _family_ids(group, decisions, await repo.final_rows("family"))
+    family_rows = await repo.final_rows("family")
+    trail_ids = await _released_family_ids(repo, group, family_rows)
+    family_ids = _family_ids(group, decisions, family_rows, trail_ids)
     if not family_ids:
         raise AuditError(
             f"no stored family row for duplication group {group.group_key!r}"
         )
+    live = {
+        _as_int(row.get("family_id"))
+        for row in family_rows
+        if _as_int(row.get("family_id")) in family_ids
+        and not as_bool(row.get("ignore"))
+    }
     child_rows = await repo.final_rows("child")
     by_record = {
         str(row.get("zite_record_id") or ""): row for row in child_rows
@@ -1014,10 +1052,14 @@ async def assign_group_children(
         row = by_record.get(str(record_id))
         if row is None:
             raise AuditError(f"unknown child {record_id!r}")
-        if family_id not in family_ids:
+        if family_id not in live:
+            if family_id in family_ids:
+                raise AuditError(
+                    f"family {family_id!r} was dropped by this group"
+                )
             raise AuditError(f"family {family_id!r} is not part of this group")
         current = _as_int(row.get("family_id"))
-        if current not in family_ids:
+        if current is not None and current not in family_ids:
             raise AuditError(f"child {record_id!r} is not in this group")
         if current == family_id:
             continue
@@ -1133,7 +1175,8 @@ async def sync_pending_angel_letters(
 
     A duplicate group is one angel until the audit says otherwise, so
     every member of a pending group carries the same letter.  Members
-    the audit already resolved keep their own letter.
+    the audit already resolved, or whose row is sponsor-matched or
+    audited, keep their own letter.
 
     Args:
         repo: The season-bound repository.
@@ -1160,26 +1203,32 @@ async def sync_pending_angel_letters(
         if not pending:
             continue
         rows = [
-            by_record[str(member.get("zite_record_id") or "")]
+            by_record.get(str(member.get("zite_record_id") or ""))
             for member in pending
         ]
-        rows = [row for row in rows if row is not None]
-        if not rows:
+        flow = [
+            row
+            for row in rows
+            if row is not None
+            and _as_int(row.get("assigned_sponsor_id")) is None
+            and row.get("status") != STATUS_AUDITED
+        ]
+        if not flow:
             continue
         family_id = next(
             (
                 _as_int(row.get("family_id"))
-                for row in rows
+                for row in flow
                 if row.get("family_id")
             ),
             None,
         )
         if family_id is None:
             continue
-        letter = _group_letter(rows, family_id, child_rows)
+        letter = _group_letter(flow, family_id, child_rows)
         if letter is None:
             continue
-        for row in rows:
+        for row in flow:
             if row.get("angel_id") != letter:
                 row["angel_id"] = letter
                 changed += 1
@@ -1214,7 +1263,8 @@ async def _ignore_member(
         decisions: The member decisions.
 
     Raises:
-        AuditError: When the member has no stored row to ignore.
+        AuditError: When the member has no stored row to ignore, or when a
+            child is matched to a sponsor.
     """
     finals = await _final_rows(repo)
     family_row = _group_family_row(group, finals["family"], decisions)
@@ -1228,6 +1278,13 @@ async def _ignore_member(
         # The shared family row belongs to the surviving entry; a discarded
         # registration only records its decision.
         return
+    if group.entity == "child":
+        sponsor_id = _as_int(row.get("assigned_sponsor_id"))
+        if sponsor_id is not None:
+            raise AuditError(
+                f"child {member.get('zite_record_id')!r} is matched to"
+                f" sponsor {sponsor_id}; unassign it before ignoring"
+            )
     await db_audit.ignore_entity_db(
         repo,
         cfg,
@@ -1300,10 +1357,12 @@ async def _release_member(
     """
     if group.entity == "child":
         return await _release_child(
-            repo, group, member, actor, expected_version
+            repo, cfg, group, member, actor, expected_version
         )
     if group.entity == "sponsor":
-        return await _release_sponsor(repo, member, actor, expected_version)
+        return await _release_sponsor(
+            repo, cfg, member, actor, expected_version
+        )
     return await _release_family(
         repo, cfg, group, member, actor, expected_version, decisions
     )
@@ -1311,6 +1370,7 @@ async def _release_member(
 
 async def _release_child(
     repo: SeasonStoreRepository,
+    cfg: Config,
     group: _Group,
     member: dict[str, Any],
     actor: str,
@@ -1318,8 +1378,12 @@ async def _release_child(
 ) -> str:
     """Give a duplicate child its own angel letter.
 
+    An ignored row is un-ignored back to its raw baseline first so the
+    release operates on a live row.
+
     Args:
         repo: The season-bound repository.
+        cfg: Pipeline configuration.
         group: The member's duplicate group.
         member: The audited group member.
         actor: Requesting user identity.
@@ -1343,6 +1407,21 @@ async def _release_child(
     )
     if row is None:
         raise AuditError(f"no stored row for child {record_id!r}")
+    if as_bool(row.get("ignore")):
+        await db_audit.unignore_entity_db(
+            repo, cfg, "child", row["zite_record_id"], actor, confirm=True
+        )
+        child_rows = await repo.final_rows("child")
+        row = next(
+            (
+                item
+                for item in child_rows
+                if str(item.get("zite_record_id") or "") == record_id
+            ),
+            None,
+        )
+        if row is None:
+            raise AuditError(f"no stored row for child {record_id!r}")
     family_id = _as_int(row.get("family_id"))
     if family_id is None:
         raise AuditError(
@@ -1373,6 +1452,7 @@ async def _release_child(
 
 async def _release_sponsor(
     repo: SeasonStoreRepository,
+    cfg: Config,
     member: dict[str, Any],
     actor: str,
     expected_version: int | None,
@@ -1380,10 +1460,12 @@ async def _release_sponsor(
     """Release a duplicate sponsor submission as its own sponsor.
 
     Every sponsor submission already owns a unique ``sponsor_id``, so
-    only the duplicate flag changes.
+    only the duplicate flag changes.  An ignored row is un-ignored back
+    to its raw baseline first.
 
     Args:
         repo: The season-bound repository.
+        cfg: Pipeline configuration.
         member: The audited group member.
         actor: Requesting user identity.
         expected_version: The caller's expected ``row_version``.
@@ -1406,6 +1488,21 @@ async def _release_sponsor(
     )
     if row is None:
         raise AuditError(f"no stored row for sponsor {record_id!r}")
+    if as_bool(row.get("ignore")):
+        await db_audit.unignore_entity_db(
+            repo, cfg, "sponsor", row["sponsor_id"], actor, confirm=True
+        )
+        sponsor_rows = await repo.final_rows("sponsor")
+        row = next(
+            (
+                item
+                for item in sponsor_rows
+                if str(item.get("zite_record_id") or "") == record_id
+            ),
+            None,
+        )
+        if row is None:
+            raise AuditError(f"no stored row for sponsor {record_id!r}")
     row["potential_duplicate"] = False
     await repo.commit_finals(
         "duplication",
@@ -1835,6 +1932,55 @@ def _decision_for(
     return decision
 
 
+async def _validate_release_clear(
+    repo: SeasonStoreRepository,
+    group: _Group,
+    member: dict[str, Any],
+    standing: dict[str, Any],
+) -> None:
+    """Refuse a release-clear whose undo would corrupt a live row.
+
+    A released family carrying an audited child whose packet is
+    dispatched holds final values.  Read-only, so it can run before the
+    group's audited state is removed: a refusal leaves the group exactly
+    as it was.  A released child matched to a sponsor or audited on its
+    own row is fine to clear: the letter sync protects its row.
+
+    Args:
+        repo: The season-bound repository.
+        group: The member's duplicate group.
+        member: The group member whose decision is being cleared.
+        standing: The member's standing decision row.
+
+    Raises:
+        RowAuditedError: When a released family carries an audited child
+            whose sponsor's packet is dispatched.
+    """
+    if standing.get("decision") != DECISION_NOT_DUPLICATE:
+        return
+    if group.entity == "family":
+        assigned_id = standing.get("assigned_id")
+        if assigned_id is None:
+            return
+        finals = await _final_rows(repo)
+        attached = [
+            child
+            for child in finals["child"]
+            if str(child.get("family_id") or "") == str(assigned_id)
+            and not as_bool(child.get("ignore"))
+        ]
+        if any(
+            child.get("status") == STATUS_AUDITED
+            and _dispatched_sponsor_id("child", child, finals["sponsor"])
+            is not None
+            for child in attached
+        ):
+            raise RowAuditedError(
+                f"family {assigned_id} carries an audited child whose"
+                " sponsor's packet is dispatched; its values are final"
+            )
+
+
 async def _clear_member(
     repo: SeasonStoreRepository,
     cfg: Config,
@@ -1847,8 +1993,8 @@ async def _clear_member(
 
     A discarded member is un-ignored back to its raw baseline; a
     released member's pending-duplicate flag is restored (a released
-    family submission's created row is deleted when it is still
-    childless), and the group's audited-state row is removed so the
+    family submission's created row is tombstoned, its children staying
+    where they are), and the group's audited-state row is removed so the
     group re-enters the pending queue.  The angel letters follow
     through the shared sync after the clear decision is recorded.
 
@@ -1861,7 +2007,7 @@ async def _clear_member(
         actor: Requesting user identity.
 
     Raises:
-        AuditError: When a released family's created row has children.
+        AuditError: When the member has no stored row to restore.
     """
     entity = group.entity
     key_column = ENTITY_SPECS[entity]["key"]
@@ -1882,7 +2028,9 @@ async def _clear_member(
             repo, cfg, entity, row[key_column], actor, confirm=True
         )
     elif entity == "family" and standing.get("assigned_id") is not None:
-        await _undo_release_family(repo, str(standing["assigned_id"]))
+        await _undo_release_family(
+            repo, cfg, str(standing["assigned_id"]), actor
+        )
     # Restore the pending-duplicate flag on the member's own row (each
     # child and sponsor submission owns one; a family member owns a row
     # only when the pair is two distinct family rows).
@@ -1903,42 +2051,42 @@ async def _clear_member(
 
 async def _undo_release_family(
     repo: SeasonStoreRepository,
+    cfg: Config,
     assigned_id: str,
+    actor: str,
 ) -> None:
-    """Delete the family row a release created, when it is still childless.
+    """Tombstone the family row a release created.
+
+    The row is ignored rather than deleted: final stores are
+    append-and-merge, so its key must stay persisted.  Its children stay
+    on the ignored family and the auditor reassigns them before the
+    group may be audited.
 
     Args:
         repo: The season-bound repository.
+        cfg: Pipeline configuration.
         assigned_id: The family id the release assigned.
-
-    Raises:
-        AuditError: When children were moved onto the created row.
+        actor: Requesting user identity.
     """
-    family_rows = await repo.final_rows("family")
+    finals = await _final_rows(repo)
     created = next(
         (
             row
-            for row in family_rows
+            for row in finals["family"]
             if str(row.get("family_id")) == str(assigned_id)
         ),
         None,
     )
-    if created is None:
+    if created is None or as_bool(created.get("ignore")):
         return
-    children = await repo.final_rows("child")
-    moved = [
-        child
-        for child in children
-        if str(child.get("family_id") or "") == str(assigned_id)
-        and not as_bool(child.get("ignore"))
-    ]
-    if moved:
-        raise AuditError(
-            f"family {assigned_id} has {len(moved)} child(ren) attached;"
-            " move them back to the original family before clearing"
-        )
-    family_rows.remove(created)
-    await repo.commit_finals("duplication", "family", family_rows, "system")
+    await db_audit.ignore_entity_db(
+        repo,
+        cfg,
+        "family",
+        created["family_id"],
+        actor,
+        confirm=True,
+    )
 
 
 async def _final_rows(
@@ -1994,7 +2142,8 @@ def _member_row(
                 )
         # A manually marked pair can be two DISTINCT family rows: a
         # member whose own row differs from the group's shared row owns
-        # that row, so discarding it ignores the right family.
+        # that row, so discarding it ignores the right family.  An
+        # ignored row (a released-then-cleared tombstone) is never it.
         own = next(
             (
                 row
@@ -2003,6 +2152,7 @@ def _member_row(
                 and family_row is not None
                 and _as_int(row.get("family_id"))
                 != _as_int(family_row.get("family_id"))
+                and not as_bool(row.get("ignore"))
             ),
             None,
         )
@@ -2109,7 +2259,9 @@ def _group_family_row(
     A released family submission owns a new row whose ``family_id`` its
     decision recorded; excluding it is what separates the two rows
     when the flagged survivor is the released one (both rows then carry
-    the same ``zite_record_id``).
+    the same ``zite_record_id``).  An ignored row is never the shared
+    row: a released-then-cleared family leaves an ignored tombstone
+    carrying the member's record id.
 
     Args:
         group: The duplicate group.
@@ -2137,6 +2289,7 @@ def _group_family_row(
         row
         for row in family_rows
         if _as_int(row.get("family_id")) not in released
+        and not as_bool(row.get("ignore"))
     ]
     record_ids = {
         str(member.get("zite_record_id") or "") for member in group.members
@@ -2150,10 +2303,54 @@ def _group_family_row(
     return None
 
 
+async def _released_family_ids(
+    repo: SeasonStoreRepository,
+    group: _Group,
+    family_rows: list[dict[str, Any]],
+) -> list[int]:
+    """Return every family id the group's trail released, as rows exist.
+
+    The audit trail is append-only: a cleared release keeps its
+    ``not_duplicate`` row and its created family row (now an ignored
+    tombstone), so the group's span must follow the whole trail, not
+    just the standing decisions.
+
+    Args:
+        repo: The season-bound repository.
+        group: The duplicate group.
+        family_rows: Every final family row.
+
+    Returns:
+        The ids of existing family rows that trail decisions released;
+        empty for a child or sponsor group.
+    """
+    if group.entity != "family":
+        return []
+    existing = {_as_int(row.get("family_id")) for row in family_rows}
+    family_ids: list[int] = []
+    for row in await repo.duplication_audit_rows():
+        if (
+            str(row.get("sheet") or ""),
+            str(row.get("group_key") or ""),
+        ) != (group.sheet, group.group_key):
+            continue
+        if row.get("decision") != DECISION_NOT_DUPLICATE:
+            continue
+        assigned = _as_int(row.get("assigned_id"))
+        if (
+            assigned is not None
+            and assigned in existing
+            and assigned not in family_ids
+        ):
+            family_ids.append(assigned)
+    return family_ids
+
+
 def _family_ids(
     group: _Group,
     decisions: dict[tuple[str, str, str], dict[str, Any]],
     family_rows: list[dict[str, Any]],
+    trail_ids: Sequence[int] = (),
 ) -> list[int]:
     """Return the family ids a family group's submissions now span.
 
@@ -2161,10 +2358,12 @@ def _family_ids(
         group: The duplicate group.
         decisions: The member decisions.
         family_rows: Every final family row.
+        trail_ids: The ids released by any trail decision, cleared ones
+            included.
 
     Returns:
-        The shared family's id plus every released family's id; empty
-        for a child or sponsor group.
+        The shared family's id, every released family's id, and the
+        trail ids; empty for a child or sponsor group.
     """
     if group.entity != "family":
         return []
@@ -2178,6 +2377,9 @@ def _family_ids(
             (_decision_for(decisions, group, member) or {}).get("assigned_id")
         )
         if assigned is not None and assigned not in family_ids:
+            family_ids.append(assigned)
+    for assigned in trail_ids:
+        if assigned not in family_ids:
             family_ids.append(assigned)
     return family_ids
 
@@ -2209,17 +2411,21 @@ def _family_children_by_entry(
     group: _Group,
     decisions: dict[tuple[str, str, str], dict[str, Any]],
     finals: dict[str, list[dict[str, Any]]],
+    trail_ids: Sequence[int] = (),
 ) -> dict[str, list[dict[str, Any]]]:
     """Attribute a family group's children to the entries they arrived with.
 
-    A child belongs to the latest member whose submission time is at or
-    before the child's own time; a child that predates every member, or
-    has no usable timestamp, belongs to the first member.
+    A child is submitted just before its family entry, so it belongs to
+    the first member whose submission time is at or after the child's
+    own time; a child later than every member belongs to the last
+    member, and a child with no usable timestamp belongs to the first
+    member.
 
     Args:
         group: The duplicate group.
         decisions: The member decisions.
         finals: Every final store.
+        trail_ids: The family ids released by any trail decision.
 
     Returns:
         ``{member record id: [child entries]}``; empty for a child or
@@ -2238,7 +2444,7 @@ def _family_children_by_entry(
         for member in group.members
     ]
     first = entries[0][0]
-    family_ids = _family_ids(group, decisions, finals["family"])
+    family_ids = _family_ids(group, decisions, finals["family"], trail_ids)
     for row in finals["child"]:
         if _as_int(row.get("family_id")) not in family_ids:
             continue
@@ -2248,8 +2454,11 @@ def _family_children_by_entry(
         entry = first
         if stamp is not None:
             for record_id, member_time in entries:
-                if member_time is not None and member_time <= stamp:
-                    entry = record_id
+                if member_time is None:
+                    continue
+                entry = record_id
+                if member_time >= stamp:
+                    break
         by_entry[entry].append(
             {
                 "zite_record_id": str(row.get("zite_record_id") or ""),
@@ -2257,6 +2466,8 @@ def _family_children_by_entry(
                 "dob": row.get("dob"),
                 "family_id": _as_int(row.get("family_id")),
                 "angel_id": row.get("angel_id"),
+                "status": row.get("status"),
+                "assigned_sponsor_id": _as_int(row.get("assigned_sponsor_id")),
             }
         )
     return by_entry
@@ -2266,6 +2477,7 @@ def _group_children(
     group: _Group,
     decisions: dict[tuple[str, str, str], dict[str, Any]],
     finals: dict[str, list[dict[str, Any]]],
+    trail_ids: Sequence[int] = (),
 ) -> list[dict[str, Any]]:
     """Return a family group's children, across all its families.
 
@@ -2273,12 +2485,13 @@ def _group_children(
         group: The duplicate group.
         decisions: The member decisions.
         finals: Every final store.
+        trail_ids: The family ids released by any trail decision.
 
     Returns:
         One entry per child of the shared or a released family; empty
         for a child or sponsor group.
     """
-    family_ids = _family_ids(group, decisions, finals["family"])
+    family_ids = _family_ids(group, decisions, finals["family"], trail_ids)
     return [
         {
             "zite_record_id": str(row.get("zite_record_id") or ""),
@@ -2286,6 +2499,8 @@ def _group_children(
             "dob": row.get("dob"),
             "family_id": _as_int(row.get("family_id")),
             "angel_id": row.get("angel_id"),
+            "status": row.get("status"),
+            "assigned_sponsor_id": _as_int(row.get("assigned_sponsor_id")),
         }
         for row in finals["child"]
         if _as_int(row.get("family_id")) in family_ids

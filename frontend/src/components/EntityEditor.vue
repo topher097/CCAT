@@ -17,6 +17,7 @@ import StatusBadge from './StatusBadge.vue'
 import SpecialNeedsEditor from './SpecialNeedsEditor.vue'
 import ConflictPanel from './ConflictPanel.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
+import CheckInfoPopup from './CheckInfoPopup.vue'
 
 /** `embedded`: shown in a popup on another page, so no previous/next neighbours. */
 const props = defineProps<{ entity: Entity; entityKey: string; embedded?: boolean }>()
@@ -164,7 +165,7 @@ const auditHint = computed(() => {
   return 'Accepts the current values as the final entry.'
 })
 
-/** Email/address validation status (families and sponsors only). */
+/** Email/address/phone validation status (families and sponsors only). */
 const validation = computed(() => {
   const diagnostics = (detail.value?.diagnostics ?? {}) as Record<
     string,
@@ -173,8 +174,19 @@ const validation = computed(() => {
   return {
     email: diagnostics.email_status as string | undefined,
     address: diagnostics.address_status as string | undefined,
+    phone: diagnostics.phone_status as string | undefined,
+    phoneSecondary: diagnostics.phone_secondary_status as string | undefined,
   }
 })
+
+/** The check-info popup (validation badges are clickable). */
+const checksOpen = ref(false)
+
+/** Open the check popup for this entity's badges. */
+function openChecks(): void {
+  if (!detail.value) return
+  checksOpen.value = true
+}
 
 const ageMismatch = computed<string | null>(() => {
   if (props.entity !== 'child' || !detail.value) return null
@@ -556,16 +568,44 @@ onMounted(() => void load())
         data-testid="validation-status"
       >
         <strong>Validation:</strong>
-        <span class="badge" :class="checkClass(validation.email)">
+        <button
+          type="button"
+          class="badge"
+          :class="checkClass(validation.email)"
+          title="Show email check details"
+          @click="openChecks()"
+        >
           email: {{ checkLabel(validation.email) }}
-        </span>
-        <span
+        </button>
+        <button
           v-if="entity === 'family'"
+          type="button"
           class="badge"
           :class="checkClass(validation.address)"
+          title="Show address check details"
+          @click="openChecks()"
         >
           address: {{ checkLabel(validation.address) }}
-        </span>
+        </button>
+        <button
+          type="button"
+          class="badge"
+          :class="checkClass(validation.phone)"
+          title="Show phone check details"
+          @click="openChecks()"
+        >
+          phone: {{ checkLabel(validation.phone) }}
+        </button>
+        <button
+          v-if="validation.phoneSecondary"
+          type="button"
+          class="badge"
+          :class="checkClass(validation.phoneSecondary)"
+          title="Show phone check details"
+          @click="openChecks()"
+        >
+          phone 2: {{ checkLabel(validation.phoneSecondary) }}
+        </button>
       </p>
 
       <ConflictPanel
@@ -831,6 +871,13 @@ onMounted(() => void load())
         confirm-label="Queue the pair"
         @confirm="confirmMarkDuplicate"
         @cancel="dupConfirm = false"
+      />
+
+      <CheckInfoPopup
+        :open="checksOpen"
+        :entity="entity as 'family' | 'sponsor'"
+        :entity-key="props.entityKey"
+        @close="checksOpen = false"
       />
 
       <ConfirmDialog

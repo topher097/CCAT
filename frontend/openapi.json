@@ -1254,7 +1254,7 @@
       },
       "DuplicationChild": {
         "additionalProperties": true,
-        "description": "One child attributed to a duplicate family group.\n\nAttributes:\n    zite_record_id: The child's raw submission.\n    first_name: The child's first name.\n    dob: The child's date of birth.\n    family_id: The family the child currently belongs to.\n    angel_id: The child's current angel letter.",
+        "description": "One child attributed to a duplicate family group.\n\nAttributes:\n    zite_record_id: The child's raw submission.\n    first_name: The child's first name.\n    dob: The child's date of birth.\n    family_id: The family the child currently belongs to.\n    angel_id: The child's current angel letter.\n    status: The child's stored audit status.\n    assigned_sponsor_id: The sponsor the child is matched to, when any.",
         "properties": {
           "angel_id": {
             "anyOf": [
@@ -1266,6 +1266,17 @@
               }
             ],
             "title": "Angel Id"
+          },
+          "assigned_sponsor_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned Sponsor Id"
           },
           "dob": {
             "anyOf": [
@@ -1299,6 +1310,17 @@
               }
             ],
             "title": "First Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           },
           "zite_record_id": {
             "title": "Zite Record Id",
@@ -5974,6 +5996,85 @@
         ]
       }
     },
+    "/api/v1/seasons/{season}/diagnostics/checks/{entity}/{key}": {
+      "get": {
+        "description": "The check rows behind one family/sponsor row's validation badges.\n\nThe row's CURRENT values decide the selection \u2014 email checks by\nnormalized address, the family's address check by exact query, and\nphone checks by normalized number \u2014 matching how\n:func:`ccat.services.db_audit.validation_statuses` computes the\nbadge statuses.  Payloads are role-gated like the other\ndiagnostics reads (plan \u00a75.2).\n\nArgs:\n    request: The current request.\n    entity: \"family\" or \"sponsor\".\n    key: The entity key (family_id / sponsor_id) as text.\n    repo: The season-bound repository.\n    include_payload: Include the full provider response JSON.\n    user: Authenticated identity (payload gate).\n\nReturns:\n    ``{\"email\": [...], \"address\": [...], \"phone\": [...]}`` check\n    rows; sections may be empty (unchecked values).\n\nRaises:\n    ApiError: 404 on an unknown entity/key; 403 when payloads are\n        requested without auditor/admin.",
+        "operationId": "entity_checks_api_v1_seasons__season__diagnostics_checks__entity___key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "title": "Season",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_payload",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Payload",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "items": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "title": "Response Entity Checks Api V1 Seasons  Season  Diagnostics Checks  Entity   Key  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Entity Checks",
+        "tags": [
+          "diagnostics"
+        ]
+      }
+    },
     "/api/v1/seasons/{season}/diagnostics/dob": {
       "get": {
         "description": "Read the current sibling-DOB-conflict snapshot.\n\nArgs:\n    request: The current request.\n    repo: The season-bound repository.\n    _user: Authenticated identity.\n\nReturns:\n    The dob_conflict_log rows.",
@@ -6171,6 +6272,64 @@
           }
         },
         "summary": "Match Report",
+        "tags": [
+          "diagnostics"
+        ]
+      }
+    },
+    "/api/v1/seasons/{season}/diagnostics/phones": {
+      "get": {
+        "description": "Phone-validation log; payloads role-gated (\u00a75.2).\n\nArgs:\n    request: The current request.\n    repo: The season-bound repository.\n    include_payload: Include the full Twilio response JSON.\n    user: Authenticated identity (payload gate).\n\nReturns:\n    The phone-validation rows.",
+        "operationId": "phones_api_v1_seasons__season__diagnostics_phones_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "title": "Season",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_payload",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Payload",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Phones Api V1 Seasons  Season  Diagnostics Phones Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Phones",
         "tags": [
           "diagnostics"
         ]

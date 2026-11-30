@@ -21,7 +21,13 @@ import pytest
 
 from conftest import load_test_cfg
 from ccat.audit.store import ENTITY_SPECS
-from ccat.config import AIScreeningSpec, Config, StorageSpec, WorkerSpec
+from ccat.config import (
+    AIScreeningSpec,
+    Config,
+    PhoneCheckSpec,
+    StorageSpec,
+    WorkerSpec,
+)
 from ccat.db.engine import create_async_engine, run_migrations
 from ccat.db.errors import KeyValidationError
 from ccat.db.uow import UnitOfWork
@@ -589,6 +595,7 @@ def test_screen_db_places_the_assigned_angel_id_claim(
             options = {
                 "skip_email_check": True,
                 "skip_address_check": True,
+                "skip_phone_check": True,
             }
             await db_pipeline.screen(
                 cfg, "topher", options, lambda *a, **k: None, lambda: None
@@ -637,6 +644,7 @@ def test_screen_db_first_run_appends_finals(
             options = {
                 "skip_email_check": True,
                 "skip_address_check": True,
+                "skip_phone_check": True,
             }
             result = await db_pipeline.screen(
                 cfg, "topher", options, lambda *a, **k: None, lambda: None
@@ -684,7 +692,11 @@ def test_screen_db_rerun_zero_ai_calls(
     """An immediate rerun makes no AI calls and leaves finals intact."""
     cfg = _prepare(tmp_path)
     _use_fake_ai(monkeypatch, {"c1": "null", "c2": "null"})
-    options = {"skip_email_check": True, "skip_address_check": True}
+    options = {
+        "skip_email_check": True,
+        "skip_address_check": True,
+        "skip_phone_check": True,
+    }
 
     async def main() -> None:
         uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
@@ -736,7 +748,11 @@ def test_screen_db_per_child_commit(
 
     _use_fake_ai(monkeypatch, {"c1": "null", "c2": "null"})
     KeyedFakeOpencode.hook = hook
-    options = {"skip_email_check": True, "skip_address_check": True}
+    options = {
+        "skip_email_check": True,
+        "skip_address_check": True,
+        "skip_phone_check": True,
+    }
 
     async def main() -> None:
         uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
@@ -800,7 +816,10 @@ def test_screen_db_email_replay(
                     ],
                     "seed",
                 )
-            options: dict[str, Any] = {"skip_address_check": True}
+            options: dict[str, Any] = {
+                "skip_address_check": True,
+                "skip_phone_check": True,
+            }
             result = await db_pipeline.screen(
                 cfg, "topher", options, lambda *a, **k: None, lambda: None
             )
@@ -808,12 +827,569 @@ def test_screen_db_email_replay(
             assert result.email_checked == 1
             options2: dict[str, Any] = {
                 "skip_address_check": True,
+                "skip_phone_check": True,
             }
             result2 = await db_pipeline.screen(
                 cfg, "topher", options2, lambda *a, **k: None, lambda: None
             )
             assert bulk_calls == [["sponsor@example.com"]]
             assert result2.email_checked == 0
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+def test_screen_db_phone_check_without_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No Twilio credentials: the stage is a no-op, never an error."""
+    cfg = _prepare(tmp_path)
+    _use_fake_ai(monkeypatch, {"c1": "null", "c2": "null"})
+    for name in (
+        "TWILIO_ACCOUNT_SID",
+        "TWILIO_AUTH_TOKEN",
+        "TWILIO_API_KEY",
+        "TWILIO_API_SCI",
+        "TWILIO_API_SECRET",
+        "TWILIO_API_CLIENT_SECRET",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(
+        "ccat.engines.twilio_phone_check.lookup_phone",
+        lambda *a, **k: pytest.fail("no lookup"),
+    )
+
+    async def main() -> None:
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed_stores(repo, raw=_DEFAULT_RAW)
+            options: dict[str, Any] = {
+                "skip_email_check": True,
+                "skip_address_check": True,
+            }
+            result = await db_pipeline.screen(
+                cfg, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            assert result.phone_checked == 0
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+def test_screen_db_phone_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Replayed numbers never reach Twilio; new ones do (§6.4)."""
+    cfg = _prepare(tmp_path)
+    _use_fake_ai(monkeypatch, {"c1": "null", "c2": "null"})
+    # The phone stage bails out without credentials, so pin some: the
+    # lookup itself is faked, nothing ever reaches Twilio.
+    monkeypatch.setenv("TWILIO_API_KEY", "SKtest")
+    monkeypatch.setenv("TWILIO_API_SECRET", "test-secret")
+    lookup_calls: list[str] = []
+
+    def fake_lookup(phone: str, **kwargs: Any) -> dict[str, Any]:
+        lookup_calls.append(phone)
+        return {
+            "phone": phone,
+            "status": "valid",
+            "validation_errors": "",
+            "line_type": "",
+            "raw_response": "{}",
+        }
+
+    monkeypatch.setattr(
+        "ccat.engines.twilio_phone_check.lookup_phone", fake_lookup
+    )
+
+    async def main() -> None:
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed_stores(repo, raw=_DEFAULT_RAW)
+                await repo.append_phone_log(
+                    [
+                        {
+                            "source_sheet": "family_submissions",
+                            "zite_record_id": "rec_f_fam@example.com",
+                            "field": "phone",
+                            "phone": "(906) 555-9876",
+                            "status": "valid",
+                            "validation_errors": "",
+                            "line_type": "",
+                            "response_json": "{}",
+                            "checked_at": "2026-01-01T00:00:00+00:00",
+                        }
+                    ],
+                    "seed",
+                )
+            options: dict[str, Any] = {
+                "skip_email_check": True,
+                "skip_address_check": True,
+            }
+            result = await db_pipeline.screen(
+                cfg, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            assert lookup_calls == ["+19065551234"]
+            assert result.phone_checked == 1
+            result2 = await db_pipeline.screen(
+                cfg, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            assert lookup_calls == ["+19065551234"]
+            assert result2.phone_checked == 0
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+def test_screen_db_reconcile_email_checks_final_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """reconcile_email checks finals' values the raw snapshot lacks."""
+    cfg = _prepare(tmp_path)
+    _use_fake_ai(monkeypatch, {"c1": "null", "c2": "null"})
+    bulk_calls: list[list[str]] = []
+
+    def fake_bulk(emails: list[str]) -> dict[str, dict[str, str]]:
+        bulk_calls.append(list(emails))
+        return {
+            email: {
+                "status": "valid",
+                "sub_status": "",
+                "did_you_mean": "",
+                "raw_response": "{}",
+            }
+            for email in emails
+        }
+
+    monkeypatch.setattr(
+        "ccat.engines.zerobounce_email_check.bulk_validate_emails", fake_bulk
+    )
+
+    async def main() -> None:
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed_stores(repo, raw=_DEFAULT_RAW)
+            first: dict[str, Any] = {
+                "skip_address_check": True,
+                "skip_phone_check": True,
+            }
+            await db_pipeline.screen(
+                cfg, "topher", first, lambda *a, **k: None, lambda: None
+            )
+            assert sorted(bulk_calls[0]) == [
+                "fam@example.com",
+                "sponsor@example.com",
+            ]
+            # A human edit the raw snapshot never holds.
+            async with uow.store(cfg, "auditor") as repo:
+                await save_entity_db(
+                    repo,
+                    cfg,
+                    "family",
+                    "1",
+                    SavePatch(primary_email="edited@example.com"),
+                    "auditor",
+                )
+            bulk_calls.clear()
+            options: dict[str, Any] = {
+                "skip_address_check": True,
+                "skip_phone_check": True,
+                "reconcile_email": True,
+            }
+            result = await db_pipeline.screen(
+                cfg, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            assert bulk_calls == [["edited@example.com"]]
+            assert result.email_checked == 1
+            # Replay: the second run re-checks nothing.
+            await db_pipeline.screen(
+                cfg, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            assert bulk_calls == [["edited@example.com"]]
+            # The skip flag suppresses the whole phase, reconcile included.
+            await db_pipeline.screen(
+                cfg,
+                "topher",
+                {**options, "skip_email_check": True},
+                lambda *a, **k: None,
+                lambda: None,
+            )
+            assert bulk_calls == [["edited@example.com"]]
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+def test_screen_db_reconcile_phone_checks_final_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """reconcile_phone checks finals' numbers the raw snapshot lacks."""
+    cfg = _prepare(tmp_path)
+    _use_fake_ai(monkeypatch, {"c1": "null", "c2": "null"})
+    # The phone stage bails out without credentials, so pin some: the
+    # lookup itself is faked, nothing ever reaches Twilio.
+    monkeypatch.setenv("TWILIO_API_KEY", "SKtest")
+    monkeypatch.setenv("TWILIO_API_SECRET", "test-secret")
+    lookup_calls: list[str] = []
+
+    def fake_lookup(phone: str, **kwargs: Any) -> dict[str, Any]:
+        lookup_calls.append(phone)
+        return {
+            "phone": phone,
+            "status": "valid",
+            "validation_errors": "",
+            "line_type": "",
+            "raw_response": "{}",
+        }
+
+    monkeypatch.setattr(
+        "ccat.engines.twilio_phone_check.lookup_phone", fake_lookup
+    )
+
+    async def main() -> None:
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed_stores(repo, raw=_DEFAULT_RAW)
+            first: dict[str, Any] = {
+                "skip_email_check": True,
+                "skip_address_check": True,
+            }
+            await db_pipeline.screen(
+                cfg, "topher", first, lambda *a, **k: None, lambda: None
+            )
+            assert sorted(lookup_calls) == ["+19065551234", "+19065559876"]
+            # A human edit the raw snapshot never holds.
+            async with uow.store(cfg, "auditor") as repo:
+                await save_entity_db(
+                    repo,
+                    cfg,
+                    "family",
+                    "1",
+                    SavePatch(phone="(906) 555-0000"),
+                    "auditor",
+                )
+            lookup_calls.clear()
+            options: dict[str, Any] = {
+                "skip_email_check": True,
+                "skip_address_check": True,
+                "reconcile_phone": True,
+            }
+            result = await db_pipeline.screen(
+                cfg, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            assert lookup_calls == ["+19065550000"]
+            assert result.phone_checked == 1
+            # Replay: the second run re-checks nothing.
+            await db_pipeline.screen(
+                cfg, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            assert lookup_calls == ["+19065550000"]
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+def test_screen_db_reconcile_address_checks_final_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """reconcile_address checks finals' addresses raw never held."""
+    cfg = _prepare(tmp_path)
+    _use_fake_ai(monkeypatch, {"c1": "null", "c2": "null"})
+    address_calls: list[str] = []
+
+    def fake_check_address(
+        street: str | None,
+        apt_floor: str | None = None,
+        city: str | None = None,
+        state: str | None = None,
+        zip_code: str | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        from ccat.engines.nominatim_address_check import build_query
+
+        address_calls.append(str(street))
+        return {
+            "query": build_query(street, apt_floor, city, state, zip_code),
+            "status": "found",
+            "display_name": f"{street}, Hancock",
+            "lat": "47.12",
+            "lon": "-88.6",
+            "response_json": "[]",
+        }
+
+    monkeypatch.setattr(
+        "ccat.engines.nominatim_address_check.check_address",
+        fake_check_address,
+    )
+
+    async def main() -> None:
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed_stores(repo, raw=_DEFAULT_RAW)
+            first: dict[str, Any] = {
+                "skip_email_check": True,
+                "skip_phone_check": True,
+            }
+            await db_pipeline.screen(
+                cfg, "topher", first, lambda *a, **k: None, lambda: None
+            )
+            assert address_calls == ["1 Main St"]
+            # A human edit the raw snapshot never holds.
+            async with uow.store(cfg, "auditor") as repo:
+                await save_entity_db(
+                    repo,
+                    cfg,
+                    "family",
+                    "1",
+                    SavePatch(street_address="9 Edited Ave"),
+                    "auditor",
+                )
+            address_calls.clear()
+            options: dict[str, Any] = {
+                "skip_email_check": True,
+                "skip_phone_check": True,
+                "reconcile_address": True,
+            }
+            result = await db_pipeline.screen(
+                cfg, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            assert address_calls == ["9 Edited Ave"]
+            assert result.address_checked == 1
+            # Replay: the second run re-checks nothing.
+            await db_pipeline.screen(
+                cfg, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            assert address_calls == ["9 Edited Ave"]
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+def test_screen_db_recheck_phone_replaces_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """recheck_phone ignores replay and swaps every stored check (LTI)."""
+    # Run 1 uses the basic (LTI-off) config — the pre-existing stored
+    # checks; the re-check run uses the paid config.
+    cfg = _prepare(
+        tmp_path,
+        phone_check=PhoneCheckSpec(enabled=True, delay=0.0),
+    )
+    _use_fake_ai(monkeypatch, {"c1": "null", "c2": "null"})
+    monkeypatch.setenv("TWILIO_API_KEY", "SKtest")
+    monkeypatch.setenv("TWILIO_API_SECRET", "test-secret")
+    # The paid config: Line Type Intelligence, caller name, line status.
+    cfg_lti = cfg.model_copy(
+        update={
+            "phone_check": PhoneCheckSpec(
+                enabled=True,
+                delay=0.0,
+                line_type_intelligence=True,
+                caller_name=True,
+                line_status=True,
+            )
+        }
+    )
+    lookup_calls: list[tuple[str, bool]] = []
+
+    def fake_lookup(phone: str, **kwargs: Any) -> dict[str, Any]:
+        lti = bool(kwargs.get("line_type_intelligence"))
+        lookup_calls.append((phone, lti))
+        return {
+            "phone": phone,
+            "status": "valid",
+            "validation_errors": "",
+            "line_type": "mobile" if lti else "",
+            "caller_name": "JANE DOE" if kwargs.get("caller_name") else "",
+            "line_status": "active" if kwargs.get("line_status") else "",
+            "raw_response": "{}",
+        }
+
+    monkeypatch.setattr(
+        "ccat.engines.twilio_phone_check.lookup_phone", fake_lookup
+    )
+
+    async def main() -> None:
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed_stores(repo, raw=_DEFAULT_RAW)
+            first: dict[str, Any] = {
+                "skip_email_check": True,
+                "skip_address_check": True,
+            }
+            await db_pipeline.screen(
+                cfg, "topher", first, lambda *a, **k: None, lambda: None
+            )
+            assert all(not lti for _, lti in lookup_calls)
+            async with uow.store(cfg, "topher") as repo:
+                assert len(await repo.phone_log_rows()) == 2
+            # The paid re-check: replay ignored, every number re-looked-up
+            # with Line Type Intelligence, stored checks replaced.
+            lookup_calls.clear()
+            options: dict[str, Any] = {
+                "skip_email_check": True,
+                "skip_address_check": True,
+                "recheck_phone": True,
+            }
+            result = await db_pipeline.screen(
+                cfg_lti, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            assert sorted(lookup_calls) == [
+                ("+19065551234", True),
+                ("+19065559876", True),
+            ]
+            assert result.phone_checked == 2
+            async with uow.store(cfg, "topher") as repo:
+                rows = await repo.phone_log_rows()
+                statuses = await repo.phone_statuses()
+            assert sorted(row["line_type"] for row in rows) == [
+                "mobile",
+                "mobile",
+            ]
+            assert {row["caller_name"] for row in rows} == {"JANE DOE"}
+            assert {row["line_status"] for row in rows} == {"active"}
+            assert set(statuses.values()) == {"valid"}
+            # Without the flag, replay holds again: zero new lookups.
+            lookup_calls.clear()
+            await db_pipeline.screen(
+                cfg,
+                "topher",
+                {"skip_email_check": True, "skip_address_check": True},
+                lambda *a, **k: None,
+                lambda: None,
+            )
+            assert lookup_calls == []
+            # The skip flag suppresses the phase, recheck included.
+            await db_pipeline.screen(
+                cfg,
+                "topher",
+                {**options, "skip_phone_check": True},
+                lambda *a, **k: None,
+                lambda: None,
+            )
+            assert lookup_calls == []
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+def test_screen_db_backfill_phone_targets_missing_line_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """backfill_phone re-runs only the numbers without a line verdict."""
+    # Run 1 uses the basic (packages-off) config; the backfill run the
+    # paid one -- mirroring the pre-existing stored checks.
+    cfg = _prepare(
+        tmp_path,
+        phone_check=PhoneCheckSpec(enabled=True, delay=0.0),
+    )
+    _use_fake_ai(monkeypatch, {"c1": "null", "c2": "null"})
+    monkeypatch.setenv("TWILIO_API_KEY", "SKtest")
+    monkeypatch.setenv("TWILIO_API_SECRET", "test-secret")
+    cfg_lti = cfg.model_copy(
+        update={
+            "phone_check": PhoneCheckSpec(
+                enabled=True,
+                delay=0.0,
+                line_type_intelligence=True,
+                caller_name=True,
+                line_status=True,
+            )
+        }
+    )
+    lookup_calls: list[str] = []
+
+    def fake_lookup(phone: str, **kwargs: Any) -> dict[str, Any]:
+        lookup_calls.append(phone)
+        return {
+            "phone": phone,
+            "status": "valid",
+            "validation_errors": "",
+            "line_type": "mobile",
+            "caller_name": "JANE DOE",
+            "line_status": "active" if kwargs.get("line_status") else "",
+            "raw_response": "{}",
+        }
+
+    monkeypatch.setattr(
+        "ccat.engines.twilio_phone_check.lookup_phone", fake_lookup
+    )
+
+    async def main() -> None:
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed_stores(repo, raw=_DEFAULT_RAW)
+            # Run 1, basic packages: both numbers stored without a line
+            # verdict (line_status NULL).
+            await db_pipeline.screen(
+                cfg,
+                "topher",
+                {"skip_email_check": True, "skip_address_check": True},
+                lambda *a, **k: None,
+                lambda: None,
+            )
+            # One number gets a real line verdict (as a later paid run
+            # would leave behind); the other stays unknown.
+            connection = sqlite3.connect(_db_path(cfg))
+            try:
+                connection.execute(
+                    "UPDATE phone_checks SET line_status = 'active',"
+                    " caller_name = 'ORIGINAL'"
+                    " WHERE normalized_phone = '+19065551234'"
+                )
+                connection.commit()
+            finally:
+                connection.close()
+            # The backfill re-runs ONLY the unknown line: one number.
+            lookup_calls.clear()
+            options: dict[str, Any] = {
+                "skip_email_check": True,
+                "skip_address_check": True,
+                "backfill_phone": True,
+            }
+            result = await db_pipeline.screen(
+                cfg_lti, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            assert lookup_calls == ["+19065559876"]
+            assert result.phone_checked == 1
+            async with uow.store(cfg, "topher") as repo:
+                rows = {
+                    row["phone"]: row for row in await repo.phone_log_rows()
+                }
+            assert rows["(906) 555-9876"]["line_status"] == "active"
+            assert rows["(906) 555-9876"]["caller_name"] == "JANE DOE"
+            # The number that already carried a verdict is untouched.
+            assert rows["(906) 555-1234"]["line_status"] == "active"
+            assert rows["(906) 555-1234"]["caller_name"] == "ORIGINAL"
+            # Replay holds again: a second backfill re-runs nothing.
+            lookup_calls.clear()
+            await db_pipeline.screen(
+                cfg_lti, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            assert lookup_calls == []
+            # The skip flag suppresses the phase, backfill included.
+            await db_pipeline.screen(
+                cfg,
+                "topher",
+                {**options, "skip_phone_check": True},
+                lambda *a, **k: None,
+                lambda: None,
+            )
+            assert lookup_calls == []
         finally:
             await uow.engine.dispose()
 
@@ -879,7 +1455,10 @@ def test_screen_db_address_replay_and_error_rows(
         try:
             async with uow.store(cfg, "migration") as repo:
                 await _seed_stores(repo, raw=error_raw)
-            options: dict[str, Any] = {"skip_email_check": True}
+            options: dict[str, Any] = {
+                "skip_email_check": True,
+                "skip_phone_check": True,
+            }
             first = await db_pipeline.screen(
                 cfg, "topher", options, lambda *a, **k: None, lambda: None
             )
@@ -909,7 +1488,11 @@ def test_screen_db_diagnostics_snapshot_replaced(
     """duplicate_log/dob snapshots are current-run, not history (§4.1)."""
     cfg = _prepare(tmp_path)
     _use_fake_ai(monkeypatch, {"c1": "null", "c2": "null"})
-    options = {"skip_email_check": True, "skip_address_check": True}
+    options = {
+        "skip_email_check": True,
+        "skip_address_check": True,
+        "skip_phone_check": True,
+    }
 
     async def main() -> None:
         uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
@@ -941,7 +1524,11 @@ def test_screen_db_duplicate_child_diagnostics(
     """Duplicate child submissions land in duplicate_log with survivor."""
     cfg = _prepare(tmp_path)
     _use_fake_ai(monkeypatch, {"c1": "null", "c1b": "null"})
-    options = {"skip_email_check": True, "skip_address_check": True}
+    options = {
+        "skip_email_check": True,
+        "skip_address_check": True,
+        "skip_phone_check": True,
+    }
 
     async def main() -> None:
         dup_raw = {
@@ -989,7 +1576,11 @@ def test_screen_db_redo_unknown_and_ignored_fail(
     """Unknown and ignored redo targets raise ScreeningError (§9.2)."""
     cfg = _prepare(tmp_path)
     _use_fake_ai(monkeypatch, {"c1": "null"})
-    options = {"skip_email_check": True, "skip_address_check": True}
+    options = {
+        "skip_email_check": True,
+        "skip_address_check": True,
+        "skip_phone_check": True,
+    }
 
     async def main() -> None:
         uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
@@ -1044,6 +1635,7 @@ def test_screen_db_redo_resets_marker_before_ai(
     options = {
         "skip_email_check": True,
         "skip_address_check": True,
+        "skip_phone_check": True,
         "redo": "c1",
     }
 
@@ -1081,6 +1673,7 @@ def test_screen_db_overwrite_rescreens(
     options = {
         "skip_email_check": True,
         "skip_address_check": True,
+        "skip_phone_check": True,
         "overwrite": True,
     }
 
@@ -1116,6 +1709,7 @@ def test_screen_db_test_mode_scope(
     options = {
         "skip_email_check": True,
         "skip_address_check": True,
+        "skip_phone_check": True,
         "test": True,
     }
 
@@ -1180,7 +1774,11 @@ def test_screen_db_cancel_preserves_completed(
 
     _use_fake_ai(monkeypatch, {"c1": "null", "c2": "null", "c3": "null"})
     KeyedFakeOpencode.hook = hook
-    options = {"skip_email_check": True, "skip_address_check": True}
+    options = {
+        "skip_email_check": True,
+        "skip_address_check": True,
+        "skip_phone_check": True,
+    }
 
     async def main() -> None:
         three_raw = {
@@ -1258,7 +1856,11 @@ def test_screen_db_preserves_human_edits(
         monkeypatch,
         {"c1": json.dumps(_correction_response("c1"))},
     )
-    options = {"skip_email_check": True, "skip_address_check": True}
+    options = {
+        "skip_email_check": True,
+        "skip_address_check": True,
+        "skip_phone_check": True,
+    }
 
     async def main() -> None:
         uow = UnitOfWork(create_async_engine(cfg.storage.database_url))

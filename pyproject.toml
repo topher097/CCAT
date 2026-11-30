@@ -34,6 +34,7 @@ dependencies = [
     "greenlet>=3.1",
     "fastapi>=0.163.0",
     "uvicorn>=0.54.0",
+    "twilio>=9.13.0",
 ]
 
 [project.scripts]
@@ -56,6 +57,7 @@ include = [
     "test/test_audit_migrate.py",
     "test/test_config_api.py",
     "test/test_consolidate.py",
+    "test/test_db.py",
     "test/test_db_clarify.py",
     "test/test_db_console.py",
     "test/test_db_generate.py",

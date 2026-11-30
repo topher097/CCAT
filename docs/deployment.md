@@ -100,7 +100,8 @@ Logs: `docker compose --profile dev logs -f api-dev worker`.
 ```sh
 # 1. Secrets go in .envrc.private (gitignored, sourced by .envrc):
 #    CCAT_SESSION_SECRET, ZITE_API_KEY, ZEROBOUNCE_API_KEY,
-#    OPENCODE_SERVER_PASSWORD, OIDC_CLIENT_SECRET.
+#    TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN (or TWILIO_API_KEY +
+#    TWILIO_API_CLIENT_SECRET), OPENCODE_SERVER_PASSWORD, OIDC_CLIENT_SECRET.
 #    Public settings live in .envrc.
 $EDITOR .envrc.private
 python -c "import secrets; print(secrets.token_urlsafe(48))"   # session secret
@@ -463,9 +464,10 @@ migration, or stamp after switching.
       the whole stack must stay behind localhost/a trusted network until a
       real auth mode replaces `dev`. Do not expose the stack beyond
       localhost/a trusted network until OIDC lands.
-- [ ] Secrets (`ZITE_API_KEY`, `ZEROBOUNCE_API_KEY`, `CCAT_SESSION_SECRET`,
-      OIDC, `OPENCODE_SERVER_PASSWORD`) live in `.envrc.private` only —
-      never image layers, Vue build args, compose files, logs or reports.
+- [ ] Secrets (`ZITE_API_KEY`, `ZEROBOUNCE_API_KEY`, `TWILIO_*`,
+      `CCAT_SESSION_SECRET`, OIDC, `OPENCODE_SERVER_PASSWORD`) live in
+      `.envrc.private` only — never image layers, Vue build args, compose
+      files, logs or reports.
 - [ ] The host `~/.local/share/opencode/auth.json` is a secret: it is mounted
       read-only into the opencode service and copied there; never commit it.
       Set `OPENCODE_SERVER_PASSWORD` unless the compose network is private.

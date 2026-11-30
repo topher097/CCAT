@@ -213,6 +213,9 @@ onUnmounted(() => overview.stopPolling())
               address checks:
               <strong>{{ diagnostics.address_checks ?? 0 }}</strong>
             </li>
+            <li>
+              phone checks: <strong>{{ diagnostics.phone_checks ?? 0 }}</strong>
+            </li>
           </ul>
         </RouterLink>
 

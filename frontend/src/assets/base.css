@@ -328,6 +328,9 @@ mark.diff-neutral {
   border-radius: 6px;
   padding: 1.1rem 1.2rem;
   max-width: 34rem;
+  /* Tall content scrolls inside the dialog, never off-screen. */
+  max-height: 85vh;
+  overflow-y: auto;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
 }
 

@@ -14,9 +14,12 @@ from typing import Any
 import pytest
 from alembic import command
 from alembic.config import Config as AlembicConfig
+from alembic.script import ScriptDirectory
+from conftest import load_test_cfg
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session
 
+from ccat.config import Config, StorageSpec
 from ccat.db.engine import (
     ALEMBIC_DIR,
     create_async_engine,
@@ -26,6 +29,7 @@ from ccat.db.engine import (
 )
 from ccat.db.models import Base, User
 from ccat.db.seed import seed_bootstrap
+from ccat.db.uow import UnitOfWork
 from ccat.domain import assign_angel_ids, compute_age_at_xmas
 
 #: Every table the initial schema must create (plan §4.1 groups).
@@ -47,6 +51,8 @@ EXPECTED_TABLES = frozenset(
         "email_checks",
         "email_check_targets",
         "address_checks",
+        "phone_checks",
+        "phone_check_targets",
         "match_runs",
         "match_report_rows",
         "match_assignment_snapshots",
@@ -366,6 +372,7 @@ def test_migration_tolerates_an_already_migrated_column(
     # the revision before it, the way a shared deployment volume ends up.
     command.stamp(_alembic_config(url), "20261122_0009")
     run_migrations(url)
+    head = ScriptDirectory.from_config(_alembic_config(url)).get_current_head()
     engine = create_engine(url)
     try:
         with engine.connect() as connection:
@@ -381,7 +388,8 @@ def test_migration_tolerates_an_already_migrated_column(
     finally:
         engine.dispose()
     assert "entry_key" in columns
-    assert version == "20261126_0011"
+    # The run reached the revision graph's head, whatever it is now.
+    assert version == head
 
 
 def test_async_engine_pragmas(tmp_path: Path) -> None:
@@ -438,3 +446,118 @@ def test_seed_bootstrap_idempotent(tmp_path: Path) -> None:
     assert users["system"].roles == []
     assert users["migration"].active is True
     assert users["migration"].dev_no_password is False
+
+
+def _db_cfg(tmp_path: Path) -> Config:
+    """Build a test config whose storage points at a temp SQLite file."""
+    return load_test_cfg(
+        excel_file=str(tmp_path / "wb.xlsx"),
+        log_file=str(tmp_path / "ccat.log"),
+        match_report_csv=str(tmp_path / "report.csv"),
+        storage=StorageSpec(
+            mode="db",
+            database_url=f"sqlite+aiosqlite:///{tmp_path / 'ccat.sqlite3'}",
+        ),
+    )
+
+
+def _prepare(tmp_path: Path) -> Config:
+    """Migrate the temp database and seed the bootstrap identities."""
+    cfg = _db_cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+    engine = create_sync_engine(sync_url_from(cfg.storage.database_url))
+    try:
+        seed_bootstrap(engine)
+    finally:
+        engine.dispose()
+    return cfg
+
+
+def test_phone_log_replays_by_normalized_phone(tmp_path: Path) -> None:
+    """One check per normalized phone; targets expand per record/field.
+
+    Two spellings of the same number insert one check; only the first
+    spelling's target row exists, exactly like ``append_email_log``.
+    """
+
+    async def main() -> None:
+        cfg = _prepare(tmp_path)
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "screen") as repo:
+
+                def phone_row(
+                    record: str,
+                    field: str,
+                    phone: str,
+                    **overrides: Any,
+                ) -> dict[str, Any]:
+                    row: dict[str, Any] = {
+                        "source_sheet": "family_submissions",
+                        "zite_record_id": record,
+                        "field": field,
+                        "phone": phone,
+                        "status": "valid",
+                        "validation_errors": "",
+                        "line_type": "",
+                        "caller_name": "",
+                        "line_status": "",
+                        "response_json": '{"valid": true}',
+                        "checked_at": "2026-11-29T10:00:00+00:00",
+                    }
+                    row.update(overrides)
+                    return row
+
+                assert (
+                    await repo.append_phone_log(
+                        [
+                            phone_row("rec_f1", "phone", "(906) 555-1234"),
+                            phone_row(
+                                "rec_f2", "secondary_phone", "+19065551234"
+                            ),
+                            phone_row("rec_s1", "phone", "(906) 555-9999"),
+                        ],
+                        "screen",
+                    )
+                    == 2
+                )
+                rows = await repo.phone_log_rows()
+                assert len(rows) == 2
+                assert rows[0]["phone"] == "(906) 555-1234"
+                assert rows[1]["zite_record_id"] == "rec_s1"
+                assert await repo.sheet_rows("phone_validation_log") == rows
+                # No line data on either row: both fold to line_unknown.
+                assert await repo.phone_statuses() == {
+                    "+19065551234": "line_unknown",
+                    "+19065559999": "line_unknown",
+                }
+                # The paid re-check's line status folds the verdicts:
+                # an active line is green, a non-active line is red.
+                assert (
+                    await repo.replace_phone_log(
+                        [
+                            phone_row(
+                                "rec_f1",
+                                "phone",
+                                "(906) 555-1234",
+                                line_status="active",
+                            ),
+                            phone_row(
+                                "rec_s1",
+                                "phone",
+                                "(906) 555-9999",
+                                line_status="unavailable",
+                            ),
+                        ],
+                        "screen",
+                    )
+                    == 2
+                )
+                assert await repo.phone_statuses() == {
+                    "+19065551234": "valid",
+                    "+19065559999": "line_inactive",
+                }
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())

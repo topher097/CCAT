@@ -14,7 +14,7 @@ export function checkClass(status: unknown): string {
   if (!text) return 'check-unchecked'
   if (text === 'valid' || text === 'found') return 'check-ok'
   if (
-    ['invalid', 'not_found', 'do_not_mail', 'spamtrap'].includes(text)
+    ['invalid', 'not_found', 'do_not_mail', 'spamtrap', 'line_inactive'].includes(text)
   ) {
     return 'check-bad'
   }

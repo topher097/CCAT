@@ -114,6 +114,9 @@ async def get_dispatch_list(
         The work list.
     """
     cfg: Config = request.app.state.cfg
+    # Close attempts the process never reported (a restart mid-send leaves
+    # them "sending" forever): the sweep runs on every work-list read.
+    await db_dispatch.recover_stale_attempts(repo)
     view = await db_dispatch.list_rows(repo, cfg)
     view["can_send"] = _may_send(user)
     return view

@@ -31,9 +31,9 @@ decision before public deployment.
 - Packets, child sheets and statistics reports were exercised against
   fakes of the LibreOffice/py3o conversion seam. A run with real
   LibreOffice on the deployment image is part of the cutover checklist.
-- Mail and address validation were exercised with faked provider engines.
-  Real provider runs cost credits and are rate limited; they belong to the
-  cutover rehearsal, not to CI.
+- Mail, address and phone validation were exercised with faked provider
+  engines. Real provider runs cost credits and are rate limited; they belong
+  to the cutover rehearsal, not to CI.
 
 ## Open human decisions (gates before public deployment)
 
@@ -47,7 +47,7 @@ decision before public deployment.
    birth, notes, and needs. Screening prompts exclude explicit name and
    contact columns, but free-text notes can still carry identifiers.
 3. **Retention and safeguarding** for raw acquisition history, security
-   activity diffs, full ZeroBounce/Nominatim payloads, match archives,
+   activity diffs, full ZeroBounce/Nominatim/Twilio payloads, match archives,
    generated packets and logs, plus backup hosting and encryption. Dispatch
    adds stored draft bodies, coordinator notes and send-attempt snapshots;
    these personal-data copies need a defined retention period.

@@ -172,7 +172,7 @@ describe('audit list', () => {
     expect(row.text()).toContain('orphan')
   })
 
-  it('shows email and address validation status for families', async () => {
+  it('shows email, address and phone validation status for families', async () => {
     mockRoutes([
       (url) =>
         url.includes('/families?')
@@ -184,9 +184,17 @@ describe('audit list', () => {
                 child_count: 2,
                 email_status: 'valid',
                 address_status: 'not_found',
+                phone_status: 'valid',
+                phone_secondary_status: 'invalid',
               },
             ])
-          : undefined,
+          : url.includes('/diagnostics/checks/family/1')
+            ? jsonResponse(200, {
+                email: [],
+                address: [],
+                phone: [],
+              })
+            : undefined,
     ])
     const wrapper = await mountList('families')
     await flushPromises()
@@ -194,12 +202,22 @@ describe('audit list', () => {
     const cell = wrapper.get('[data-testid="validation"]')
     expect(cell.text()).toContain('email: valid')
     expect(cell.text()).toContain('address: not found')
+    expect(cell.text()).toContain('phone: valid')
+    expect(cell.text()).toContain('phone 2: invalid')
     const badges = cell.findAll('.badge')
     expect(badges[0]!.classes()).toContain('check-ok')
     expect(badges[1]!.classes()).toContain('check-bad')
+    expect(badges[2]!.classes()).toContain('check-ok')
+    expect(badges[3]!.classes()).toContain('check-bad')
+    // The badges are clickable and open the check-info popup.
+    await badges[0]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="checks-popup"]').text()).toContain(
+      'Email (ZeroBounce)',
+    )
   })
 
-  it('shows only the email check for sponsors', async () => {
+  it('shows only the email and phone checks for sponsors', async () => {
     mockRoutes([
       (url) =>
         url.includes('/sponsors?')
@@ -209,6 +227,7 @@ describe('audit list', () => {
                 first_name: 'Ada',
                 status: 'new',
                 email_status: 'do_not_mail',
+                phone_status: 'valid',
               },
             ])
           : undefined,
@@ -219,6 +238,8 @@ describe('audit list', () => {
     const cell = wrapper.get('[data-testid="validation"]')
     expect(cell.text()).toContain('email: do not mail')
     expect(cell.text()).not.toContain('address:')
+    expect(cell.text()).toContain('phone: valid')
+    expect(cell.text()).not.toContain('phone 2:')
     expect(cell.get('.badge').classes()).toContain('check-bad')
   })
 

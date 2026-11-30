@@ -706,6 +706,57 @@ class AddressCheck(Base):
     checked_at: OptionalStr = mapped_column(Text)
 
 
+class PhoneCheck(Base):
+    """One Twilio Lookup result per normalized phone per season (§4.1).
+
+    This is the replay entity: the unique (season_id, normalized_phone)
+    key prevents repeat provider calls.
+    """
+
+    __tablename__ = "phone_checks"
+    __table_args__ = (
+        UniqueConstraint(
+            "season_id",
+            "normalized_phone",
+            name="uq_phone_checks_phone",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    season_id: Mapped[int] = mapped_column(
+        ForeignKey("seasons.id"), nullable=False
+    )
+    normalized_phone: Mapped[str] = mapped_column(Text, nullable=False)
+    status: OptionalStr = mapped_column(Text)
+    validation_errors: OptionalStr = mapped_column(Text)
+    line_type: OptionalStr = mapped_column(Text)
+    caller_name: OptionalStr = mapped_column(Text)
+    line_status: OptionalStr = mapped_column(Text)
+    response_json: OptionalStr = mapped_column(Text)
+    #: Legacy timestamp string kept verbatim.
+    checked_at: OptionalStr = mapped_column(Text)
+
+
+class PhoneCheckTarget(Base):
+    """Per-record/field expansion row for one phone check (§4.1).
+
+    No unique constraints: repeated targets legitimately exist.
+    """
+
+    __tablename__ = "phone_check_targets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    phone_check_id: Mapped[int] = mapped_column(
+        ForeignKey("phone_checks.id"),
+        nullable=False,
+        index=True,
+    )
+    source_sheet: OptionalStr = mapped_column(Text)
+    zite_record_id: OptionalStr = mapped_column(Text)
+    field: OptionalStr = mapped_column(Text)
+    phone: OptionalStr = mapped_column(Text)
+
+
 class MatchRun(Base):
     """One match run header (plan §4.1).
 

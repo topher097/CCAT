@@ -166,6 +166,35 @@ def clean_value(value: Any, spec: _ColumnSpecLike) -> tuple[Any, str | None]:
     return value, None
 
 
+def normalize_phone(phone: str) -> str:
+    """Reduce a phone number to its stable replay key (§6.2).
+
+    An extension suffix is cut first: anything from ``x``, ``ext``,
+    ``ext.``, or ``;`` onward (case-insensitive) is dropped, so
+    ``(906) 555-1234 x22`` reduces to ``(906) 555-1234`` before digit
+    extraction.  A ``+``-prefixed input with 8-15 digits keeps its
+    E.164 form; 10 digits gain a ``+1`` (US); 11 digits starting with
+    ``1`` gain ``+``; anything else stays bare digits (``""`` when
+    there are none) -- still a unique key, and Twilio itself reports
+    the format error.
+
+    Args:
+        phone: The phone number as typed, extensions included.
+
+    Returns:
+        The normalized replay key for the number.
+    """
+    trimmed = re.split(r"ext\.?|x|;", phone, maxsplit=1, flags=re.IGNORECASE)[0]
+    digits = re.sub(r"\D", "", trimmed)
+    if trimmed.strip().startswith("+") and 8 <= len(digits) <= 15:
+        return f"+{digits}"
+    if len(digits) == 10:
+        return f"+1{digits}"
+    if len(digits) == 11 and digits.startswith("1"):
+        return f"+{digits}"
+    return digits
+
+
 def _parse_reported_age(value: Any) -> int | None:
     """Coerce the free-text reported age to an integer (§6.2).
 

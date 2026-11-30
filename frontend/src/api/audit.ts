@@ -1,6 +1,6 @@
 /** Typed audit/overview endpoint helpers (types from schema.d.ts). */
 
-import { api } from './client'
+import { ApiError, api } from './client'
 import type { Schemas } from './client'
 
 export type Entity = 'sponsor' | 'family' | 'child'
@@ -167,4 +167,39 @@ export function searchRegistry(
   }
   const suffix = query.size ? `?${query.toString()}` : ''
   return api.get(`/api/v1/seasons/${seasonPath(season)}/search${suffix}`)
+}
+
+/** One provider check row behind a validation badge. */
+export type CheckRow = Record<string, unknown>
+
+/** The check rows behind one family/sponsor row's validation badges. */
+export type EntityChecks = {
+  email: CheckRow[]
+  address: CheckRow[]
+  phone: CheckRow[]
+}
+
+/**
+ * GET the check rows behind one family/sponsor row's badges.
+ *
+ * Asks for the full provider payloads; a non-auditor falls back to a
+ * payload-free read (the endpoint 403s payloads for that role).
+ */
+export async function getEntityChecks(
+  season: string,
+  entity: Entity,
+  key: string,
+): Promise<EntityChecks> {
+  const path = `/api/v1/seasons/${seasonPath(season)}/diagnostics/checks/${entity}/${encodeURIComponent(key)}`
+  try {
+    return await api.get<EntityChecks>(`${path}?include_payload=true`)
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      (error.status === 403 || error.status === 422)
+    ) {
+      return api.get<EntityChecks>(path)
+    }
+    throw error
+  }
 }

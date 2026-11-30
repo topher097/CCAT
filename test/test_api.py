@@ -707,7 +707,11 @@ async def test_coordinator_jobs_but_not_users(app: Any) -> None:
         "/api/v1/seasons/2026/jobs",
         json={
             "job_type": "screen",
-            "options": {"skip_email_check": True, "skip_address_check": True},
+            "options": {
+                "skip_email_check": True,
+                "skip_address_check": True,
+                "skip_phone_check": True,
+            },
         },
         headers=client.headers(),
     )
@@ -980,6 +984,162 @@ async def test_child_list_sorted_by_family_then_child_id(app: Any) -> None:
     await client.close()
 
 
+async def test_diagnostics_entity_checks(app: Any) -> None:
+    """The checks endpoint serves one row's check info, payload-gated."""
+    cfg = app.state.cfg
+    engine = create_async_engine(cfg.storage.database_url)
+    try:
+        async with UnitOfWork(engine).store(cfg, "migration") as repo:
+            await _seed(
+                repo,
+                raw=_DEFAULT_RAW,
+                children=[child_row("c1")],
+                families=[
+                    family_row(
+                        1,
+                        primary_email="fam@example.com",
+                        phone="(906) 555-9876",
+                        street_address="1 Main St",
+                        city="Hancock",
+                        state="Michigan",
+                        zip_code="49930",
+                        secondary_phone="(906) 555-4321",
+                    )
+                ],
+                sponsors=[sponsor_row(1, email="ada@example.org")],
+            )
+            from ccat.engines.nominatim_address_check import build_query
+
+            family_query = build_query(
+                "1 Main St", None, "Hancock", "Michigan", "49930"
+            )
+            await repo.append_email_log(
+                [
+                    {
+                        "source_sheet": "family_submissions",
+                        "zite_record_id": "rec_f1",
+                        "field": "primary_email",
+                        "email": "fam@example.com",
+                        "status": "valid",
+                        "sub_status": "",
+                        "did_you_mean": "",
+                        "response_json": '{"status": "valid"}',
+                        "checked_at": "2026-01-01T00:00:00+00:00",
+                    },
+                    {
+                        "source_sheet": "sponsor_submissions",
+                        "zite_record_id": "rec_s1",
+                        "field": "email",
+                        "email": "ada@example.org",
+                        "status": "invalid",
+                        "sub_status": "",
+                        "did_you_mean": "",
+                        "response_json": "{}",
+                        "checked_at": "2026-01-01T00:00:00+00:00",
+                    },
+                    {
+                        "source_sheet": "family_submissions",
+                        "zite_record_id": "rec_f_other",
+                        "field": "primary_email",
+                        "email": "other@example.com",
+                        "status": "valid",
+                        "sub_status": "",
+                        "did_you_mean": "",
+                        "response_json": "{}",
+                        "checked_at": "2026-01-01T00:00:00+00:00",
+                    },
+                ],
+                "seed",
+            )
+            await repo.append_phone_log(
+                [
+                    {
+                        "source_sheet": "family_submissions",
+                        "zite_record_id": "rec_f1",
+                        "field": "phone",
+                        "phone": "(906) 555-9876",
+                        "status": "valid",
+                        "validation_errors": "",
+                        "line_type": "mobile",
+                        "caller_name": "JANE DOE",
+                        "line_status": "active",
+                        "response_json": "{}",
+                        "checked_at": "2026-01-01T00:00:00+00:00",
+                    }
+                ],
+                "seed",
+            )
+            await repo.append_address_log(
+                [
+                    {
+                        "source_sheet": "family_submissions",
+                        "zite_record_id": "rec_f1",
+                        "query": family_query,
+                        "status": "found",
+                        "display_name": "1 Main St, Hancock",
+                        "lat": "47.12",
+                        "lon": "-88.6",
+                        "response_json": "[]",
+                        "checked_at": "2026-01-01T00:00:00+00:00",
+                    }
+                ],
+                "seed",
+            )
+    finally:
+        await engine.dispose()
+
+    base = "/api/v1/seasons/2026/diagnostics/checks"
+    client = await _logged_in(app, "lmboswell")
+    family = await client.client.get(f"{base}/family/1")
+    assert family.status_code == 200
+    body = family.json()
+    assert [row["email"] for row in body["email"]] == ["fam@example.com"]
+    assert [row["status"] for row in body["phone"]] == ["valid"]
+    assert body["phone"][0]["caller_name"] == "JANE DOE"
+    assert body["phone"][0]["line_status"] == "active"
+    assert [row["status"] for row in body["address"]] == ["found"]
+    # The provider payload stays withheld without the role-gated flag.
+    assert all(
+        "response_json" not in row
+        for section in body.values()
+        for row in section
+    )
+
+    detailed = await client.client.get(f"{base}/family/1?include_payload=true")
+    assert detailed.status_code == 200
+    detailed_body = detailed.json()
+    assert detailed_body["email"][0]["response_json"] == '{"status": "valid"}'
+
+    sponsor = await client.client.get(f"{base}/sponsor/1")
+    sponsor_body = sponsor.json()
+    assert [row["email"] for row in sponsor_body["email"]] == [
+        "ada@example.org"
+    ]
+    assert sponsor_body["address"] == []
+    assert sponsor_body["phone"] == []
+
+    missing = await client.client.get(f"{base}/family/99")
+    assert missing.status_code == 404
+
+    # A user without auditor/admin is 403 on the payload read; the
+    # payload-free read still answers for the popup fallback.
+    admin_client = await _logged_in(app, "cmendres")
+    await admin_client.client.post(
+        "/api/v1/users",
+        json={"username": "viewer", "roles": ["read_only"]},
+        headers=admin_client.headers(),
+    )
+    await admin_client.close()
+    viewer = await _logged_in(app, "viewer")
+    denied = await viewer.client.get(f"{base}/family/1?include_payload=true")
+    assert denied.status_code == 403
+    allowed = await viewer.client.get(f"{base}/family/1")
+    assert allowed.status_code == 200
+    assert allowed.json()["email"][0]["status"] == "valid"
+    await viewer.close()
+    await client.close()
+
+
 async def test_family_and_sponsor_lists_carry_validation_status(
     app: Any,
 ) -> None:
@@ -1045,6 +1205,70 @@ async def test_family_and_sponsor_lists_carry_validation_status(
     detail = await client.client.get("/api/v1/seasons/2026/families/1")
     assert detail.json()["diagnostics"]["email_status"] == "valid"
     assert detail.json()["diagnostics"]["address_status"] == "found"
+    await client.close()
+
+
+async def test_family_list_and_detail_carry_phone_status(app: Any) -> None:
+    """Family list/detail carry phone and secondary-phone statuses."""
+    cfg = app.state.cfg
+    engine = create_async_engine(cfg.storage.database_url)
+    try:
+        async with UnitOfWork(engine).store(cfg, "migration") as repo:
+            await _seed(
+                repo,
+                raw=_DEFAULT_RAW,
+                children=[child_row("c1")],
+                families=[
+                    family_row(
+                        1,
+                        phone="(906) 555-9876",
+                        secondary_phone="(906) 555-4321",
+                    )
+                ],
+                sponsors=[sponsor_row(1)],
+            )
+            await repo.append_phone_log(
+                [
+                    {
+                        "source_sheet": "family_submissions",
+                        "zite_record_id": "rec_f1",
+                        "field": "phone",
+                        "phone": "(906) 555-9876",
+                        "status": "valid",
+                        "validation_errors": "",
+                        "line_type": "mobile",
+                        "caller_name": "",
+                        "line_status": "active",
+                        "response_json": "{}",
+                        "checked_at": "2026-01-01T00:00:00+00:00",
+                    },
+                    {
+                        "source_sheet": "family_submissions",
+                        "zite_record_id": "rec_f1",
+                        "field": "secondary_phone",
+                        "phone": "(906) 555-4321",
+                        "status": "invalid",
+                        "validation_errors": "INVALID_BUT_POSSIBLE",
+                        "line_type": "",
+                        "caller_name": "",
+                        "line_status": "unavailable",
+                        "response_json": "{}",
+                        "checked_at": "2026-01-01T00:00:00+00:00",
+                    },
+                ],
+                "seed",
+            )
+    finally:
+        await engine.dispose()
+    client = await _logged_in(app, "lmboswell")
+    families = await client.client.get("/api/v1/seasons/2026/families")
+    family = families.json()["items"][0]
+    # The active line stays green; the invalid verdict is unchanged.
+    assert family["phone_status"] == "valid"
+    assert family["phone_secondary_status"] == "invalid"
+    detail = await client.client.get("/api/v1/seasons/2026/families/1")
+    assert detail.json()["diagnostics"]["phone_status"] == "valid"
+    assert detail.json()["diagnostics"]["phone_secondary_status"] == "invalid"
     await client.close()
 
 
@@ -1561,7 +1785,11 @@ async def test_enqueue_idempotency_and_conflicts(app: Any) -> None:
         "/api/v1/seasons/2026/jobs",
         json={
             "job_type": "screen",
-            "options": {"skip_email_check": True, "skip_address_check": True},
+            "options": {
+                "skip_email_check": True,
+                "skip_address_check": True,
+                "skip_phone_check": True,
+            },
         },
         headers=client.headers(),
     )
@@ -1710,7 +1938,11 @@ async def test_worker_runs_screen_job_end_to_end(
         "/api/v1/seasons/2026/jobs",
         json={
             "job_type": "screen",
-            "options": {"skip_email_check": True, "skip_address_check": True},
+            "options": {
+                "skip_email_check": True,
+                "skip_address_check": True,
+                "skip_phone_check": True,
+            },
         },
         headers=client.headers(),
     )
@@ -2318,7 +2550,12 @@ async def test_duplications_list_and_detail(app: Any, auditor: Client) -> None:
 async def test_duplication_detail_attributes_children_to_entries(
     app: Any, auditor: Client
 ) -> None:
-    """Each family entry exposes the children submitted with it."""
+    """Each family entry exposes the children submitted with it.
+
+    The child (2026-02-01T12:00) arrived after member f1 (09:00) and
+    before f2 (2026-02-02T09:00), so it belongs to f2: the first
+    member submitted at-or-after the child's own time (bug 1's rule).
+    """
     await _seed_family_duplicates(app)
     await _seed_children(
         app,
@@ -2333,10 +2570,10 @@ async def test_duplication_detail_attributes_children_to_entries(
     members = {
         member["zite_record_id"]: member for member in detail.json()["members"]
     }
-    assert [child["zite_record_id"] for child in members["f1"]["children"]] == [
+    assert members["f1"]["children"] == []
+    assert [child["zite_record_id"] for child in members["f2"]["children"]] == [
         "c1"
     ]
-    assert members["f2"]["children"] == []
 
 
 async def test_duplications_unknown_group_is_404(

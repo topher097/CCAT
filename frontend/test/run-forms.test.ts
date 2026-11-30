@@ -52,6 +52,11 @@ describe('pipeline run forms', () => {
     const { wrapper } = await mountForm('screen')
     await wrapper.get('input[name="test"]').setValue(true)
     await wrapper.get('input[name="skip_email_check"]').setValue(true)
+    await wrapper.get('input[name="skip_phone_check"]').setValue(true)
+    await wrapper.get('input[name="reconcile_email"]').setValue(true)
+    await wrapper.get('input[name="reconcile_address"]').setValue(true)
+    await wrapper.get('input[name="recheck_phone"]').setValue(true)
+    await wrapper.get('input[name="backfill_phone"]').setValue(true)
     await wrapper.get('input[name="redo"]').setValue('c9')
     await wrapper.get('form').trigger('submit')
     await wrapper.get('[data-testid="confirm"]').trigger('click')
@@ -64,6 +69,12 @@ describe('pipeline run forms', () => {
         overwrite: false,
         skip_email_check: true,
         skip_address_check: false,
+        skip_phone_check: true,
+        reconcile_email: true,
+        reconcile_address: true,
+        reconcile_phone: false,
+        recheck_phone: true,
+        backfill_phone: true,
         redo: 'c9',
       },
     })
@@ -267,6 +278,12 @@ describe('pipeline run forms', () => {
         overwrite: false,
         skip_email_check: false,
         skip_address_check: false,
+        skip_phone_check: false,
+        reconcile_email: false,
+        reconcile_address: false,
+        reconcile_phone: false,
+        recheck_phone: false,
+        backfill_phone: false,
       },
     })
   })

@@ -252,6 +252,44 @@ class AddressCheckSpec(BaseModel):
     timeout: float = 30.0
 
 
+class PhoneCheckSpec(BaseModel):
+    """Twilio Lookup v2 phone validation settings (module 2).
+
+    Attributes:
+        enabled: Run the phone check during screening.  Off by
+            default so unit-test configs built from the model never
+            call Twilio; the deployed JSON configs enable it.
+        workers: Threaded lookup worker count (I/O-bound).
+        delay: Seconds slept by each worker before its call.
+        line_type_intelligence: Request the paid Line Type
+            Intelligence package (costs money per lookup; off).
+        caller_name: Request the paid caller-name package (costs
+            money per lookup; US numbers only).
+        line_status: Request the paid Line Status package -- the
+            active/unavailable reachability signal (costs money per
+            lookup; off).
+        timeout: Per-lookup timeout in seconds.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    workers: int = 4
+    delay: float = 0.25
+    line_type_intelligence: bool = False
+    caller_name: bool = False
+    line_status: bool = False
+    timeout: float = 30.0
+
+    @field_validator("workers")
+    @classmethod
+    def _check_workers(cls, value: int) -> int:
+        """Require at least one worker thread."""
+        if value < 1:
+            raise ValueError("workers must be positive")
+        return value
+
+
 class MatchRunSpec(BaseModel):
     """Default run flags for the automatic matcher (module 4b)."""
 
@@ -634,6 +672,7 @@ class Config(BaseModel):
     screening: ScreeningSpec = ScreeningSpec()
     email_check: EmailCheckSpec = EmailCheckSpec()
     address_check: AddressCheckSpec = AddressCheckSpec()
+    phone_check: PhoneCheckSpec = PhoneCheckSpec()
     clarify: ClarifySpec
     matchmaking: MatchmakingSpec
     info_sheet: InfoSheetSpec

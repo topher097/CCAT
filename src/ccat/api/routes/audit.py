@@ -168,6 +168,8 @@ async def _detail_payload(
         if entry is not None:
             diagnostics["email_status"] = entry["email"]
             diagnostics["address_status"] = entry["address"]
+            diagnostics["phone_status"] = entry["phone"]
+            diagnostics["phone_secondary_status"] = entry["phone_secondary"]
     previous, next_row = db_audit.neighbours(entity, rows, key, q, status)
     public = _public_row(entity, existing)
     pending = (await db_duplications.pending_groups_by_row(repo))[entity]
@@ -535,6 +537,8 @@ async def _list(
             if entry is not None:
                 item["email_status"] = entry["email"]
                 item["address_status"] = entry["address"]
+                item["phone_status"] = entry["phone"]
+                item["phone_secondary_status"] = entry["phone_secondary"]
     return EntityListPage(
         items=items,
         total=len(filtered),

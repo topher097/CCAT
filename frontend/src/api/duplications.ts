@@ -33,6 +33,8 @@ export type DuplicationChild = {
   dob: string | null
   family_id: number | null
   angel_id: string | null
+  status: string | null
+  assigned_sponsor_id: number | null
 }
 // The schema already has an index signature, so this intersection narrows the
 // children field now and remains compatible once the generated type carries it.
