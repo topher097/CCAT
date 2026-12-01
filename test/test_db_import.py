@@ -1031,8 +1031,10 @@ def test_cli_db_import_and_export_dispatch(
     }
     with pytest.raises(SystemExit, match="unknown flags"):
         ccat._db_import_cmd(**unknown_flags)
+    # Dynamic call on purpose: the contract is that unknown keywords raise.
+    bad_kwargs: dict[str, Any] = {"output": "o.xlsx", "extra": 1}
     with pytest.raises(TypeError):
-        ccat._workbook_export_cmd(output="o.xlsx", extra=1)
+        ccat._workbook_export_cmd(**bad_kwargs)
     with pytest.raises(SystemExit, match="requires --from"):
         ccat._db_import_cmd()
     with pytest.raises(SystemExit, match="requires --output"):

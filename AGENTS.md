@@ -32,7 +32,8 @@ A file for [guiding coding agents](https://agents.md/).
     keeps `frontend/package.json` and the lockfile untouched; `just test-fe`
     uses the same command.
 - **Run the stack**: `just run dev` (live reload, <https://localhost:8443>)
-  or `just run prod` (detached, builds the SPA first)
+  or `just run img` (build the image, boot it against a scratch Postgres,
+  smoke-test `/readyz` and the SPA)
 - **Frontend API client**: `cd frontend && npm run gen:api` (regenerates
   `src/api/schema.d.ts` from `frontend/openapi.json`; refresh
   `frontend/openapi.json` with `.venv/bin/python scripts/export_openapi.py`
@@ -52,7 +53,8 @@ A file for [guiding coding agents](https://agents.md/).
   - `src/ccat/engines/` — ZeroBounce/Nominatim adapters (no `scripts/` paths)
 - Schema migrations: `alembic/` (run them with `ccat db-upgrade`)
 - Vue SPA: `frontend/` (generated API types in `frontend/src/api/schema.d.ts`)
-- Deployment: `Dockerfile`, `docker-compose.yml`, `Caddyfile`, `docs/`
+- Deployment: `Dockerfile`, `docker-compose.yml` (+ `docker-compose.local.yml`
+  for local work), `Caddyfile.dev`, `docs/`
 - Shared data directory: `../IO/`
 
 ## Ground rules

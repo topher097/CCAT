@@ -1,7 +1,7 @@
-# Development ingress (plan §13): Vite dev server with HMR + the reload API,
-# both same-origin behind the internal CA.
+# Development ingress (docs/environments-plan.md §2.3): Vite dev server with
+# HMR, same-origin behind the internal CA.
 #
-#   docker compose --profile dev up
+#   just run dev
 #   open https://localhost:8443   (trust Caddy's local CA, or -k)
 #
 #   CCAT_DEV_DOMAIN  primary hostname (default: localhost)
@@ -10,7 +10,8 @@
 #                    tailnet can reach the dev server; default is this host's
 #                    tailnet identity
 #
-# Vite is proxied rather than served statically so HMR websockets work.
+# Vite is proxied rather than served statically so HMR websockets work.  The
+# API serves its own security headers; this proxy adds none.
 {
 	# Browsers omit SNI for IP-literal URLs, so https://100.112.162.55:8443
 	# needs a name to fall back to or the TLS handshake fails.
@@ -21,7 +22,7 @@
 	encode zstd gzip
 
 	handle /api/* {
-		reverse_proxy api-dev:8650
+		reverse_proxy api:8650
 	}
 
 	handle {

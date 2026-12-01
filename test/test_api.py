@@ -3469,3 +3469,40 @@ async def test_overview_reports_duplication_counts(
         "resolved": 1,
         "audited": 0,
     }
+
+
+async def test_spa_cache_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The SPA shell revalidates; hashed assets cache immutably.
+
+    A deploy deletes old chunks, so a cached shell would reference
+    assets that no longer exist; fingerprinted asset names are safe
+    to cache for a year (docs/environments-plan.md §2.6).
+    """
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text(
+        "<html><body>shell</body></html>", encoding="utf-8"
+    )
+    (dist / "assets" / "index-abc123.js").write_text(
+        "export {};", encoding="utf-8"
+    )
+    (dist / "favicon.svg").write_text("<svg/>", encoding="utf-8")
+    monkeypatch.setattr("ccat.api.FRONTEND_DIST", dist)
+    application = create_app(_cfg(tmp_path))
+    client = Client(application)
+    try:
+        shell = await client.client.get("/seasons/2026")
+        assert shell.status_code == 200, shell.text
+        assert shell.headers["cache-control"] == "no-cache"
+        asset = await client.client.get("/assets/index-abc123.js")
+        assert asset.status_code == 200, asset.text
+        assert asset.headers["cache-control"] == (
+            "public, max-age=31536000, immutable"
+        )
+        plain = await client.client.get("/favicon.svg")
+        assert plain.status_code == 200, plain.text
+        assert plain.headers["cache-control"] == "no-cache"
+    finally:
+        await client.close()

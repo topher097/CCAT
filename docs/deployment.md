@@ -1,5 +1,13 @@
 # Deployment runbook
 
+> **Status (2026-12):** the compose files were consolidated — one base
+> `docker-compose.yml` (deployed shape) plus `docker-compose.local.yml` —
+> and the environment/release model moved to
+> [`environments-plan.md`](environments-plan.md). This chapter still
+> describes the SQLite-era upgrade/backup steps and the retired
+> `--profile prod` stack; follow the plan for the current flow until
+> this runbook is rewritten.
+
 Operator guide for the Docker/Compose stack (plan §13). Companion:
 [`cutover.md`](cutover.md) for the production cutover rehearsal.
 

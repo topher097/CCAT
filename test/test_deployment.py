@@ -1,46 +1,55 @@
-"""Static deployment-packaging checks (plan §13, Phase 5).
+"""Static deployment-packaging checks (docs/environments-plan.md).
 
 No Docker daemon required: these assertions catch the packaging mistakes
 that would only surface on a deploy host — secrets in the wrong layer,
-missing services/profiles, a bypassed SPA fallback, or a non-root image.
+a service the two compose files disagree about, a bypassed SPA fallback,
+or a non-root image.  One compose file drives deployed lanes and local
+work (plus docker-compose.local.yml); these tests keep them honest.
 """
 
 import json
 import re
 from pathlib import Path
 
-from ccat.config import load_config
+import pytest
+
+from ccat.config import ConfigError, load_config
 
 ROOT = Path(__file__).resolve().parent.parent
 
 DOCKERFILE = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 COMPOSE = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-CADDY = (ROOT / "Caddyfile").read_text(encoding="utf-8")
+COMPOSE_LOCAL = (ROOT / "docker-compose.local.yml").read_text(encoding="utf-8")
 CADDY_DEV = (ROOT / "Caddyfile.dev").read_text(encoding="utf-8")
 ENVRC = (ROOT / ".envrc").read_text(encoding="utf-8")
 DOCKERIGNORE = (ROOT / ".dockerignore").read_text(encoding="utf-8")
 ENTRYPOINT = (ROOT / "scripts" / "docker_entrypoint.sh").read_text(
     encoding="utf-8"
 )
+JUSTFILE = (ROOT / "justfile").read_text(encoding="utf-8")
+VERIFY_IMAGE = (ROOT / "scripts" / "verify_image.sh").read_text(
+    encoding="utf-8"
+)
 DEPLOYMENT = (ROOT / "docs" / "deployment.md").read_text(encoding="utf-8")
 CUTOVER = (ROOT / "docs" / "cutover.md").read_text(encoding="utf-8")
 
 
-def _service_block(name: str) -> str:
+def _service_block(name: str, text: str = COMPOSE) -> str:
     """Return the compose text of one service (anchors/indent aware).
 
     Args:
         name: Compose service key.
+        text: The compose file to search.
 
     Returns:
         The service body, indented two spaces under ``services:``.
     """
     match = re.search(
         rf"^  {re.escape(name)}:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|^\S)",
-        COMPOSE,
+        text,
         flags=re.MULTILINE | re.DOTALL,
     )
-    assert match, f"service {name} missing from docker-compose.yml"
+    assert match, f"service {name} missing from the compose file"
     return match.group(0)
 
 
@@ -77,80 +86,108 @@ def test_dockerfile_keeps_healthcheck_out_of_the_image() -> None:
     assert "HEALTHCHECK" not in DOCKERFILE
 
 
-def test_compose_services_profiles_and_commands() -> None:
-    """Both profiles resolve to the documented service set."""
-    prod = {"api", "worker", "db-upgrade", "caddy", "opencode"}
-    dev = {"api-dev", "worker", "db-upgrade", "web", "caddy-dev", "opencode"}
-    for name in prod:
-        assert '"prod"' in _service_block(name), name
-    for name in dev:
-        assert '"dev"' in _service_block(name), name
-    assert '"ccat", "worker", "--config"' in _service_block("worker")
-    assert "uvicorn" in _service_block("api")
-    assert "--reload" not in _service_block("api")
-    assert "--reload" in _service_block("api-dev")
-    assert "--reload" not in _service_block("worker")
+def test_compose_is_the_single_application_definition() -> None:
+    """One base file plus one local override; the Dokploy file is gone."""
+    assert not (ROOT / "docker-compose.dokploy.yml").exists()
+    assert not (ROOT / "Caddyfile").exists()
+    assert "profiles:" not in COMPOSE
+    # Only the local override defines locally-shaped services.
+    for name in ("postgres", "web", "caddy-dev"):
+        assert not re.search(
+            rf"^  {re.escape(name)}:\n", COMPOSE, re.MULTILINE
+        ), name
+        _service_block(name, COMPOSE_LOCAL)
 
 
-def test_compose_db_upgrade_is_one_shot_and_shared_db_volume() -> None:
-    """Migrations run once, before api/worker, on the shared DB volume."""
+def test_compose_deployed_services_are_blue_green_ready() -> None:
+    """Two identical API colours, one worker, one-shot migrations."""
+    # Both colours are YAML aliases of one shared service definition.
+    assert re.search(r"^  api: \*api-base$", COMPOSE, re.MULTILINE)
+    assert re.search(r"^  api-b: \*api-base$", COMPOSE, re.MULTILINE)
+    anchor = re.search(
+        r"^x-api-base: &api-base\n(.*?)(?=^\S)",
+        COMPOSE,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    assert anchor, "x-api-base anchor missing"
+    assert "target: runtime" in anchor.group(1)
+    # No reload on deployed lanes; the local override owns it.
+    assert "--reload" not in anchor.group(1)
+    assert "--reload" in _service_block("api", COMPOSE_LOCAL)
+    worker = _service_block("worker")
+    assert '"ccat", "worker", "--config"' in worker
+    assert "--reload" not in worker
+    assert "stop_grace_period: 150s" in worker
+    assert "uvicorn --workers" not in COMPOSE
     db_upgrade = _service_block("db-upgrade")
     assert '"ccat", "db-upgrade", "--config"' in db_upgrade
     assert 'restart: "no"' in db_upgrade
-    assert "ccat-db:/data" in COMPOSE
-    # The live config is a writable volume file; the repo file is the seed.
-    assert "ccat-config:/app/config" in COMPOSE
-    assert (
-        "./config/ccat_docker.json:/app/config-seed/ccat_docker.json:ro"
-        in COMPOSE
-    )
-    assert "./config/ccat_docker.json:/app/config/ccat_docker.json" not in (
-        COMPOSE
-    )
-    for name in ("api", "worker"):
+    for name in ("worker",):
         block = _service_block(name)
-        assert "volumes: *app-volumes" in block, name
         assert "condition: service_completed_successfully" in block, name
+    # The API colours inherit the migration gate from the shared anchor.
+    assert "condition: service_completed_successfully" in anchor.group(1)
 
 
-def test_compose_volumes_ports_and_logging() -> None:
-    """Declared volumes, Caddy-only ingress and log rotation."""
+def test_compose_volumes_and_ingress_split() -> None:
+    """Base volumes are app state; ports and local services stay local."""
     for volume in (
-        "ccat-db:",
         "ccat-artifacts:",
         "ccat-logs:",
         "ccat-config:",
-        "caddy-data:",
-        "caddy-config:",
         "opencode-data:",
     ):
         assert re.search(rf"^  {re.escape(volume)}$", COMPOSE, re.MULTILINE)
-    caddy = _service_block("caddy")
-    assert '"80:80"' in caddy
-    assert '"443:443"' in caddy
-    assert "./frontend/dist:/srv/frontend:ro" in caddy
+    for volume in ("ccat-pg-data:", "caddy-data:", "caddy-config:"):
+        assert re.search(
+            rf"^  {re.escape(volume)}$", COMPOSE_LOCAL, re.MULTILINE
+        )
+    # No host ports in the base: only the proxy binds, and only locally.
+    assert "ports:" not in COMPOSE
+    caddy_dev = _service_block("caddy-dev", COMPOSE_LOCAL)
+    assert '"8443:8443"' in caddy_dev
+    for name in ("api", "worker", "db-upgrade", "postgres", "web"):
+        assert "ports:" not in _service_block(name, COMPOSE_LOCAL), name
     assert "max-size" in COMPOSE and "max-file" in COMPOSE
-    # Only Caddy binds host ports.
-    for name in ("api", "worker", "db-upgrade", "web", "api-dev", "opencode"):
-        assert "ports:" not in _service_block(name), name
 
 
-def test_compose_opencode_server_backs_ai_screening() -> None:
-    """The opencode service is built from upstream and wired to the app."""
+def test_compose_config_seed_is_env_driven() -> None:
+    """Seed mounts come from CCAT_SEED_DIR/CCAT_GOOGLE_*, not file paths."""
+    assert "${CCAT_SEED_DIR:-./config}/ccat_docker.json" in COMPOSE
+    assert "${CCAT_GOOGLE_CLIENT_FILE:-" in COMPOSE
+    assert "${CCAT_GMAIL_TOKEN_FILE:-" in COMPOSE
+    assert "./src:/app/src" in COMPOSE_LOCAL
+    assert "./data:/app/data" in COMPOSE_LOCAL
+    assert "./output:/app/output" in COMPOSE_LOCAL
+
+
+def test_compose_local_postgres_matches_the_deployed_engine() -> None:
+    """Postgres 18, same data-dir path, healthcheck-gated migrations."""
+    postgres = _service_block("postgres", COMPOSE_LOCAL)
+    assert "postgres:18" in postgres
+    assert "ccat-pg-data:/var/lib/postgresql/18/docker" in postgres
+    assert "pg_isready" in postgres
+    assert "postgres:" in _service_block("db-upgrade", COMPOSE_LOCAL)
+    assert "condition: service_healthy" in _service_block(
+        "db-upgrade", COMPOSE_LOCAL
+    )
+
+
+def test_compose_opencode_server_is_pinned_not_built() -> None:
+    """Deploys never rebuild the LLM server from a remote context."""
     block = _service_block("opencode")
-    assert "github.com/roborew/opencode-server" in block
+    assert "github.com/roborew/opencode-server" not in block
+    assert "image: ccat-opencode:${OPENCODE_VERSION:-2.4.1}" in block
     assert "opencode-data:/var/lib/opencode-data" in block
-    # Host credentials are copied into the container before it drops root.
     assert "/run/opencode-auth.json" in block
     assert "cat /run/opencode-auth.json" in block
-    # The app and the server share one URL and one basic-auth password.
     assert "OPENCODE_BASE_URL: ${OPENCODE_BASE_URL:-http://opencode:4097}" in (
         COMPOSE
     )
     assert "OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:-}" in COMPOSE
-    # The worker waits for the LLM server before it takes a screening job.
     assert "opencode:" in _service_block("worker")
     assert "condition: service_healthy" in _service_block("worker")
+    assert "build-opencode" in JUSTFILE
 
 
 def test_compose_has_no_hardcoded_secrets() -> None:
@@ -158,55 +195,49 @@ def test_compose_has_no_hardcoded_secrets() -> None:
     for variable in (
         "ZITE_API_KEY",
         "ZEROBOUNCE_API_KEY",
-        "CCAT_SESSION_SECRET",
-        "OIDC_CLIENT_SECRET",
         "OPENCODE_SERVER_PASSWORD",
     ):
         for match in re.finditer(rf"{variable}\s*:\s*(\S+)", COMPOSE):
             assert match.group(1).startswith("${"), (variable, match.group(0))
-    for text in (DOCKERFILE, CADDY, CADDY_DEV):
+    for text in (DOCKERFILE, CADDY_DEV):
         assert "ZITE_API_KEY" not in text
         assert "ZEROBOUNCE_API_KEY" not in text
-        assert "CCAT_SESSION_SECRET" not in text
+    # Variables nobody reads must not be shipped (they are a lie in the
+    # runbook): the session secret is a config field nobody reads and the
+    # OIDC adapter is not implemented.
+    for dead in ("CCAT_SESSION_SECRET", "OIDC_", "CCAT_RUN_MIGRATIONS"):
+        assert dead not in COMPOSE
     # Interpolated values are not secrets; anything left over must be empty.
     literal = re.sub(r"\$\{[^}]*\}", "", COMPOSE)
     assert not re.search(r"password[ \t]*[:=][ \t]*\S", literal, re.IGNORECASE)
 
 
-def test_caddyfile_same_origin_spa_and_api_routes() -> None:
-    """One hostname: /api proxied to the API, everything else is the SPA."""
-    assert "/api/*" in CADDY
-    assert "reverse_proxy api:8650" in CADDY
-    assert "try_files {path} /index.html" in CADDY
-    assert "root * /srv/frontend" in CADDY
-    assert "{$CCAT_DOMAIN:localhost}" in CADDY
-    assert "tls {$CCAT_ACME_EMAIL:internal}" in CADDY
-    assert "tls internal" in CADDY_DEV
+def test_caddydev_same_origin_vite_and_api() -> None:
+    """Local ingress: /api proxied to the API, everything else to Vite."""
+    assert "/api/*" in CADDY_DEV
+    assert "reverse_proxy api:8650" in CADDY_DEV
     assert "reverse_proxy web:5173" in CADDY_DEV
-    assert "reverse_proxy api-dev:8650" in CADDY_DEV
+    assert "api-dev" not in CADDY_DEV
+    assert "tls internal" in CADDY_DEV
 
 
 def test_envrc_holds_public_settings_and_points_at_private_secrets() -> None:
-    """Direnv carries the deployment settings; secrets stay in .envrc.private."""
+    """Direnv carries the local settings; secrets stay in .envrc.private."""
     for variable in (
-        "CCAT_DOMAIN",
-        "CCAT_ACME_EMAIL",
+        "CCAT_DEV_TAILSCALE_HOSTS",
         "CCAT_IMAGE_TAG",
         "OPENCODE_BASE_URL",
         "OPENCODE_AUTH_FILE",
-        "OIDC_ISSUER",
-        "OIDC_CLIENT_ID",
     ):
         assert re.search(rf"^export {variable}=", ENVRC, re.MULTILINE), variable
     assert "source_env .envrc.private" in ENVRC
-    # No secret value in the committed file: the secret names may be named in
-    # the pointer comment, but never assigned.
+    # No secret value in the committed file: the secret names may be named
+    # in a pointer comment, but never assigned.
     for secret in (
         "CCAT_SESSION_SECRET",
         "ZITE_API_KEY",
         "ZEROBOUNCE_API_KEY",
         "OPENCODE_SERVER_PASSWORD",
-        "OIDC_CLIENT_SECRET",
     ):
         assert not re.search(rf"^export {secret}=", ENVRC, re.MULTILINE), secret
 
@@ -243,20 +274,43 @@ def test_entrypoint_applies_the_newer_config_seed() -> None:
     assert 'cp "$CONFIG_SEED" "$CONFIG"' in ENTRYPOINT
 
 
-def test_docker_config_is_db_mode_with_absolute_paths() -> None:
-    """The deployment config selects DB mode and container paths."""
+def test_docker_config_carries_no_database_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The deployed config holds paths only; the env owns the DSN."""
+    raw = json.loads(
+        (ROOT / "config" / "ccat_docker.json").read_text(encoding="utf-8")
+    )
+    assert "database_url" not in raw["storage"]
+    assert "session_secret_env" not in raw["api"]
+    monkeypatch.delenv("CCAT_CONFIG", raising=False)
+    monkeypatch.delenv("CCAT_DATABASE_URL", raising=False)
     cfg = load_config(str(ROOT / "config" / "ccat_docker.json"))
     assert cfg.storage.mode == "db"
-    assert cfg.storage.database_url.startswith("sqlite+aiosqlite:////data/")
     assert cfg.storage.artifact_root.startswith("/artifacts")
     assert cfg.log_file.startswith("/logs/")
     assert cfg.info_sheet.template_file.startswith("/app/data/")
     assert cfg.api.host == "0.0.0.0"
     assert cfg.api.port == 8650
-    raw = json.loads(
-        (ROOT / "config" / "ccat_docker.json").read_text(encoding="utf-8")
-    )
-    assert raw["storage"]["mode"] == "db"
+
+
+def test_containerized_config_without_a_dsn_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A containerized load must not fall back to the SQLite default."""
+    monkeypatch.setenv("CCAT_CONFIG", str(tmp_path / "any.json"))
+    monkeypatch.delenv("CCAT_DATABASE_URL", raising=False)
+    with pytest.raises(ConfigError, match="no database URL"):
+        load_config(str(ROOT / "config" / "ccat_docker.json"))
+
+
+def test_image_smoke_test_exists() -> None:
+    """`just run img` boots the built image and curls /readyz."""
+    assert "run img" in JUSTFILE
+    assert "docker build --target runtime" in VERIFY_IMAGE
+    assert "/api/v1/readyz" in VERIFY_IMAGE
+    assert "ccat db-upgrade" in VERIFY_IMAGE
+    assert "set -euo pipefail" in VERIFY_IMAGE
 
 
 def test_docs_contain_operational_runbooks() -> None:

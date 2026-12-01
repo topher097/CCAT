@@ -1,10 +1,11 @@
 # CCAT local development tasks.
 #
-#   just ready-py    # sync the Python venv (devbox init hook)
-#   just test        # Python test suite
-#   just test-fe     # frontend (vitest) test suite
-#   just run dev     # docker compose dev profile (live reload, :8443)
-#   just run prod    # docker compose prod profile (detached, :443)
+#   just ready-py       # sync the Python venv (devbox init hook)
+#   just test           # Python test suite
+#   just test-fe        # frontend (vitest) test suite
+#   just run dev        # local stack (live reload, :8443 via caddy-dev)
+#   just run img        # boot the built image and smoke-test /readyz + SPA
+#   just build-opencode # build + pin the opencode LLM server image
 
 set export := true
 
@@ -23,24 +24,33 @@ test-fe:
     npm install --prefix frontend --no-save --package-lock=false --no-audit --no-fund jsdom@28.1.0
     cd frontend && npx vitest run
 
-# Run the deployment stack for one profile: just run dev | just run prod
-run profile="dev":
+# Run the stack: just run dev | just run img
+run target="dev":
     #!/usr/bin/env bash
     set -euo pipefail
-    case "{{ profile }}" in
+    case "{{ target }}" in
         dev)
-            exec docker compose --profile dev up --build
+            exec docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
             ;;
-        prod)
-            # Caddy serves the SPA from ./frontend/dist, so build it first.
-            (cd frontend && npm install --no-save --package-lock=false --no-audit --no-fund jsdom@28.1.0 && npm run build)
-            exec docker compose --profile prod up -d --build
+        img)
+            # Boot the built runtime image the way a deploy does (image code,
+            # one Postgres, no source mounts) and smoke-test it.
+            exec ./scripts/verify_image.sh
             ;;
         *)
-            echo "unknown profile '{{ profile }}' (expected 'dev' or 'prod')" >&2
+            echo "unknown target '{{ target }}' (expected 'dev' or 'img')" >&2
             exit 2
             ;;
     esac
+
+# Build the opencode LLM server image once and pin it; deploys never rebuild
+# it (docs/environments-plan.md D13).
+build-opencode:
+    docker build -t ccat-opencode:${OPENCODE_VERSION:-2.4.1} \
+      --build-arg CONFIG_REPO=${OPENCODE_CONFIG_REPO:-https://github.com/roborew/opencode-config-v2.git} \
+      --build-arg CONFIG_REF=${OPENCODE_CONFIG_REF:-main} \
+      --build-arg OPENCODE_VERSION=${OPENCODE_VERSION:-2.4.1} \
+      https://github.com/roborew/opencode-server.git#main
 
 # Export the live database (docker volume) to a workbook:
 #   just workbook-export output/ccat_2026_live.xlsx
@@ -49,7 +59,7 @@ run profile="dev":
 # write the host ./output bind mount (owned by the host user), and the
 # permissive umask keeps the exported files user-writable.
 workbook-export output force="0":
-    docker compose exec -u root api-dev sh -c 'umask 000 && ccat workbook-export --config /app/config/ccat_docker.json --output {{ output }} --force={{ force }}'
+    docker compose -f docker-compose.yml -f docker-compose.local.yml exec -u root api sh -c 'umask 000 && ccat workbook-export --config /app/config/ccat_docker.json --output {{ output }} --force={{ force }}'
 
 # Store the Google service account key in .envrc.private as
 # GOOGLE_SERVICE_ACCOUNT_KEY (base64 of the key file). Existing value wins.

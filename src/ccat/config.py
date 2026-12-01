@@ -926,10 +926,24 @@ def _apply_env_database_url(cfg: Config) -> Config:
     lives on the config volume; the environment wins wherever a
     ``Config`` is materialized (fresh load *and* Settings-tab save, so
     a save can never swap the running app back to the file's DSN).
+
+    A containerized process (``CCAT_CONFIG`` set, as the image and
+    compose always do) must not fall back to the SQLite default when the
+    environment carries no DSN: that writes a throwaway database inside
+    the container.  Local and test loads keep the default.
+
+    Raises:
+        ConfigError: When a containerized config resolves to no URL.
     """
     database_url = os.environ.get("CCAT_DATABASE_URL")
     if database_url:
         cfg.storage.database_url = database_url
+        return cfg
+    if os.environ.get("CCAT_CONFIG"):
+        raise ConfigError(
+            "no database URL: set CCAT_DATABASE_URL — the containerized"
+            " config file carries no DSN"
+        )
     return cfg
 
 

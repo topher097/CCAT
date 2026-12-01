@@ -627,7 +627,6 @@
   "match_report_csv": "/artifacts/match_reports/ccat_2026_match_report.csv",
   "storage": {
     "mode": "db",
-    "database_url": "sqlite+aiosqlite:////data/ccat.sqlite3",
     "artifact_root": "/artifacts"
   },
   "api": {
@@ -635,7 +634,6 @@
     "port": 8650,
     "auth_mode": "otp",
     "otp_sender_email": "coppercountryangeltree@gmail.com",
-    "session_secret_env": "CCAT_SESSION_SECRET",
     "session_ttl_hours": 12,
     "dev_users": [
       "cmendres",

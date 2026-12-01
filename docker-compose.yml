@@ -1,56 +1,52 @@
-# CCAT deployment (plan §13).
+# CCAT application stack — the single service definition for the deployed
+# lanes (Dokploy development + production) and, combined with
+# docker-compose.local.yml, for local work.  Design record:
+# docs/environments-plan.md.
 #
-#   docker compose --profile prod up -d --build   # production shape
-#   docker compose --profile dev  up --build      # live-reload shape
+#   deployed:   Dokploy runs  docker compose -p <appName> -f docker-compose.yml up -d --build --remove-orphans
+#   local dev:  just run dev  (= base + docker-compose.local.yml, live reload)
 #
-# Secrets come from the environment (compose interpolates the shell env, fed
-# by .envrc / .envrc.private); no secret is stored in this file and none is
-# passed as a build arg.  See docs/deployment.md.
+# Secrets come from the environment (Dokploy env editor / .envrc.private);
+# no secret is stored in this file and none is passed as a build arg.
 name: ccat
+
+# Dokploy attaches every service to its shared overlay so Traefik can reach
+# them; locally docker-compose.local.yml replaces it with a plain network.
+networks:
+  dokploy-network:
+    external: true
 
 x-app-env: &app-env
   CCAT_CONFIG: /app/config/ccat_docker.json
-  CCAT_DB_DIR: /data
-  CCAT_RUN_MIGRATIONS: "0"
   TZ: ${TZ:-America/Detroit}
+  # The deployed config file carries no DSN: the environment is the only
+  # source of the database URL (config.py refuses to start a containerized
+  # process without one).  Postgres DSN, e.g. Dokploy env editor sets
+  # postgresql+asyncpg://<user>:<password>@<postgres-appName>:5432/ccat
+  CCAT_DATABASE_URL: ${CCAT_DATABASE_URL:-}
   ZITE_API_KEY: ${ZITE_API_KEY:-}
   ZEROBOUNCE_API_KEY: ${ZEROBOUNCE_API_KEY:-}
   TWILIO_API_SCI: ${TWILIO_API_SCI:-}
   TWILIO_API_CLIENT_SECRET: ${TWILIO_API_CLIENT_SECRET:-}
-  CCAT_SESSION_SECRET: ${CCAT_SESSION_SECRET:-}
-  OIDC_ISSUER: ${OIDC_ISSUER:-}
-  OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
-  OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
   # AI screening (module 2) and clarify (module 7) drive the opencode
-  # service below; the CCAT image ships no opencode CLI, so the server
-  # is the only LLM path in Docker.
+  # service; the CCAT image ships no opencode CLI.
   OPENCODE_BASE_URL: ${OPENCODE_BASE_URL:-http://opencode:4097}
   OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:-}
-  # Postgres DSN (env override wins over storage.database_url in the
-  # config JSON).  NOTE: if you set POSTGRES_PASSWORD, also set
-  # CCAT_DATABASE_URL — the DSN default below carries the fallback
-  # password "ccat-dev".
-  CCAT_DATABASE_URL: postgresql+asyncpg://ccat:${POSTGRES_PASSWORD:-ccat-dev}@postgres:5432/ccat
 
-# State lives on named volumes; the repo config file is a read-only seed
-# and the templates are read-only bind mounts.
-# The SQLite volume (ccat-db) must stay on local disk, never NFS.
+# State lives on named volumes; the repo/seed config files are read-only.
 x-app-volumes: &app-volumes
-  - ccat-db:/data
   - ccat-artifacts:/artifacts
   - ccat-logs:/logs
   # The live config is a regular file on a writable volume: the admin
-  # Settings tab rewrites it (a rename onto a bind mount fails with
-  # EBUSY), and api/worker/db-upgrade share the same file.
+  # Settings tab rewrites it (a rename onto a bind mount fails with EBUSY),
+  # and api/api-b/worker/db-upgrade share the same file.
   - ccat-config:/app/config
-  # The repo file is the seed; the entrypoint applies it when it is newer
-  # than the live copy.
-  - ./config/ccat_docker.json:/app/config-seed/ccat_docker.json:ro
-  # Gmail OAuth inputs stay read-only. The token is copied into the writable
-  # ccat-config volume before sending; refresh uses an atomic rename there.
+  # Read-only seeds.  Deployed lanes stage them into ../files (Dokploy file
+  # mounts: bind mounts outside ../files are wiped per deploy) and set
+  # CCAT_SEED_DIR/CCAT_GOOGLE_*; local lanes use the repo files.
+  - ${CCAT_SEED_DIR:-./config}/ccat_docker.json:/app/config-seed/ccat_docker.json:ro
   - ${CCAT_GOOGLE_CLIENT_FILE:-./ccat_google_credentials.json}:/app/config-seed/ccat_google_credentials.json:ro
   - ${CCAT_GMAIL_TOKEN_FILE:-./ccat_google_gmail_token.json}:/app/config-seed/ccat_google_gmail_token.json:ro
-  - ./data:/app/data:ro
 
 x-logging: &logging
   driver: json-file
@@ -58,61 +54,68 @@ x-logging: &logging
     max-size: "10m"
     max-file: "5"
 
-x-app-image: &app-image
-  image: ccat:${CCAT_IMAGE_TAG:-local}
+# Two identical API services behind one health-checked load balancer
+# (docs/environments-plan.md §2.7): a release recreates them one at a time,
+# the healthy one keeps serving, and exactly one receives traffic.  The
+# service key `api` is the one a Dokploy domain may target.
+x-api-base: &api-base
   build:
     context: .
     target: runtime
+  image: ccat:${CCAT_IMAGE_TAG:-prod}
+  command:
+    - uvicorn
+    - ccat.api.main:app
+    - --host
+    - "0.0.0.0"
+    - --port
+    - "8650"
+    - --proxy-headers
+    - --forwarded-allow-ips=*
+  environment: *app-env
+  volumes: *app-volumes
+  networks: [dokploy-network]
+  depends_on:
+    db-upgrade:
+      condition: service_completed_successfully
+    # Screening and clarify requests need the LLM server; wait until it
+    # answers before this API takes traffic.
+    opencode:
+      condition: service_healthy
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "http://localhost:8650/api/v1/healthz"]
+    interval: 30s
+    timeout: 5s
+    retries: 5
+    start_period: 20s
+  deploy:
+    resources:
+      limits:
+        cpus: "2.0"
+        memory: 2g
+  logging: *logging
 
 services:
-  # ------------------------------------------------------------------ prod
-  api:
-    <<: *app-image
-    profiles: ["prod"]
-    command:
-      - uvicorn
-      - ccat.api.main:app
-      - --host
-      - "0.0.0.0"
-      - --port
-      - "8650"
-      - --proxy-headers
-      - --forwarded-allow-ips=*
-    environment: *app-env
-    volumes: *app-volumes
-    depends_on:
-      db-upgrade:
-        condition: service_completed_successfully
-      postgres:
-        condition: service_healthy
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8650/api/v1/healthz"]
-      interval: 30s
-      timeout: 5s
-      retries: 5
-      start_period: 20s
-    deploy:
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 2g
-    logging: *logging
+  api: *api-base
+
+  api-b: *api-base
 
   # Same image, no reload: jobs must not be interrupted by a code swap.
+  # Single instance on purpose: the queue claim has no SKIP LOCKED, so a
+  # second worker would double-claim jobs.
   worker:
-    <<: *app-image
-    profiles: ["prod", "dev"]
+    image: ccat:${CCAT_IMAGE_TAG:-prod}
+    pull_policy: never
     command: ["ccat", "worker", "--config", "/app/config/ccat_docker.json"]
     environment: *app-env
     volumes: *app-volumes
+    networks: [dokploy-network]
     depends_on:
       db-upgrade:
         condition: service_completed_successfully
       # Screening jobs need the LLM server; wait until it answers.
       opencode:
-        condition: service_healthy
-      postgres:
         condition: service_healthy
     restart: unless-stopped
     stop_grace_period: 150s
@@ -123,19 +126,28 @@ services:
           memory: 4g
     logging: *logging
 
+  # Controlled one-shot migration.  api/api-b/worker wait for it to exit 0
+  # so two replicas never race the schema.
+  db-upgrade:
+    image: ccat:${CCAT_IMAGE_TAG:-prod}
+    pull_policy: never
+    command: ["ccat", "db-upgrade", "--config", "/app/config/ccat_docker.json"]
+    environment: *app-env
+    volumes: *app-volumes
+    networks: [dokploy-network]
+    restart: "no"
+    logging: *logging
+
   # Headless opencode server (the LLM behind AI screening and the clarify
-  # writer).  The image is built from https://github.com/roborew/opencode-server;
-  # its entrypoint drops to OPENCODE_UID/GID, so the credential copy below has
-  # to happen first (that step still runs as root).
+  # writer).  Built once with `just build-opencode` and pinned to a local
+  # tag, so a deploy never triggers a remote git build
+  # (docs/environments-plan.md D13).  v2.4.1 reads the current auth.json
+  # format and serves the opencode-go provider (2.3.0 rejects it).  Its
+  # entrypoint drops to OPENCODE_UID/GID, so the credential copy below
+  # runs first (as root).
   opencode:
-    build:
-      context: https://github.com/roborew/opencode-server.git#main
-      args:
-        CONFIG_REPO: ${OPENCODE_CONFIG_REPO:-https://github.com/roborew/opencode-config-v2.git}
-        CONFIG_REF: ${OPENCODE_CONFIG_REF:-main}
-        OPENCODE_VERSION: ${OPENCODE_VERSION:-2.4.1}
-    image: ccat-opencode:${CCAT_IMAGE_TAG:-local}
-    profiles: ["prod", "dev"]
+    image: ccat-opencode:${OPENCODE_VERSION:-2.4.1}
+    pull_policy: never
     working_dir: /home/opencode
     entrypoint:
       - /bin/bash
@@ -144,9 +156,9 @@ services:
         set -euo pipefail
         # The host credential file is mode 600 and owned by the host user, so
         # only root can read it here.  Copy it into the container's own store
-        # before the upstream entrypoint drops privileges.
+        # before the upstream entrypoint drops privileges.  `install` is not
+        # in the image; cat+chown does the same job.
         if [[ -f /run/opencode-auth.json ]]; then
-          # `install` is not in the image; cat+chown does the same job.
           cat /run/opencode-auth.json > /var/lib/opencode-data/auth.json
           chown "${OPENCODE_UID:-1000}:${OPENCODE_GID:-1000}" \
             /var/lib/opencode-data/auth.json
@@ -162,10 +174,12 @@ services:
       OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:-}
       XDG_DATA_HOME: /var/opencode-xdg
       OPENCODE_CONTAINER_XDG: /var/opencode-xdg
+    networks: [dokploy-network]
     volumes:
       - opencode-data:/var/lib/opencode-data
       # Host opencode credentials (provider API keys), copied in on start.
-      - ${OPENCODE_AUTH_FILE:-${HOME}/.local/share/opencode/auth.json}:/run/opencode-auth.json:ro
+      # Deployed lanes set OPENCODE_AUTH_FILE to the staged file.
+      - ${OPENCODE_AUTH_FILE:-${HOME:-.}/.local/share/opencode/auth.json}:/run/opencode-auth.json:ro
     healthcheck:
       # 401 = the server is up and asking for the basic-auth password.
       test: ["CMD-SHELL", "status=$$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:4097/api/info || true); test \"$$status\" = 401 -o \"$$status\" = 200"]
@@ -181,157 +195,8 @@ services:
           memory: 4g
     logging: *logging
 
-  # Controlled one-shot migration.  api/worker wait for it to exit 0 so two
-  # replicas never race the schema (plan §13).
-  db-upgrade:
-    <<: *app-image
-    profiles: ["prod", "dev"]
-    command: ["ccat", "db-upgrade", "--config", "/app/config/ccat_docker.json"]
-    environment: *app-env
-    volumes: *app-volumes
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: "no"
-    logging: *logging
-
-  caddy:
-    image: caddy:2-alpine
-    profiles: ["prod"]
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    environment:
-      CCAT_DOMAIN: ${CCAT_DOMAIN:-localhost}
-      # Empty/unset -> "internal" so Caddy's local CA is used and the
-      # Caddyfile's `tls` directive always gets an argument.
-      CCAT_ACME_EMAIL: ${CCAT_ACME_EMAIL:-internal}
-      # Extra site names (tailnet IP / MagicDNS URL) served with the
-      # internal CA so other tailnet machines can reach the app.
-      CCAT_TAILSCALE_HOSTS: ${CCAT_TAILSCALE_HOSTS:-topher-laptop.tail8dc3e.ts.net, 100.112.162.55}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      # Build the SPA first: `cd frontend && npm ci && npm run build`.
-      - ./frontend/dist:/srv/frontend:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    depends_on:
-      api:
-        condition: service_healthy
-    restart: unless-stopped
-    logging: *logging
-
-  # ------------------------------------------------------------------- dev
-  api-dev:
-    <<: *app-image
-    profiles: ["dev"]
-    command:
-      - uvicorn
-      - ccat.api.main:app
-      - --host
-      - "0.0.0.0"
-      - --port
-      - "8650"
-      - --reload
-      - --reload-dir
-      - /app/src
-    environment:
-      <<: *app-env
-      PYTHONPATH: /app/src
-    volumes:
-      - ccat-db:/data
-      - ccat-artifacts:/artifacts
-      - ccat-logs:/logs
-      # Same shape as prod: the live config is a writable volume file
-      # (the admin Settings tab saves here), seeded from the repo file.
-      - ccat-config:/app/config
-      - ./config/ccat_docker.json:/app/config-seed/ccat_docker.json:ro
-      - ${CCAT_GOOGLE_CLIENT_FILE:-./ccat_google_credentials.json}:/app/config-seed/ccat_google_credentials.json:ro
-      - ${CCAT_GMAIL_TOKEN_FILE:-./ccat_google_gmail_token.json}:/app/config-seed/ccat_google_gmail_token.json:ro
-      - ./data:/app/data:ro
-      - ./src:/app/src:ro
-      # `just workbook-export` writes the export straight to the host:
-      # the relative `output/...` path in the container is this dir.
-      - ./output:/app/output
-    depends_on:
-      db-upgrade:
-        condition: service_completed_successfully
-      postgres:
-        condition: service_healthy
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8650/api/v1/healthz"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 20s
-    logging: *logging
-
-  # Vite dev server with HMR; Caddy keeps it same-origin with the API.
-  web:
-    image: node:24-alpine
-    profiles: ["dev"]
-    working_dir: /app/frontend
-    command:
-      - sh
-      - -c
-      - npm install --no-audit --no-fund && npm run dev -- --host 0.0.0.0 --port 5173
-    volumes:
-      - ./frontend:/app/frontend
-      # Container-only node_modules: the host tree keeps its own glibc
-      # install (vitest), so the image's musl binaries never land here.
-      - /app/frontend/node_modules
-    restart: unless-stopped
-    logging: *logging
-
-  caddy-dev:
-    image: caddy:2-alpine
-    profiles: ["dev"]
-    ports:
-      - "8443:8443"
-    environment:
-      CCAT_DEV_DOMAIN: ${CCAT_DEV_DOMAIN:-localhost}
-      # Tailnet names, each with an explicit :8443 port (Caddyfile.dev).
-      CCAT_DEV_TAILSCALE_HOSTS: ${CCAT_DEV_TAILSCALE_HOSTS:-topher-laptop.tail8dc3e.ts.net:8443, 100.112.162.55:8443}
-    volumes:
-      - ./Caddyfile.dev:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    depends_on:
-      - api-dev
-      - web
-    restart: unless-stopped
-    logging: *logging
-
-  # Postgres (SQLite retired).  Data lives on the ccat-pg-data named
-  # volume; the legacy ccat-db SQLite volume stays mounted but unused
-  # until cutover is confirmed, then both the mount and CCAT_DB_DIR go.
-  # Not exposed on the host: compose-network only, matching the
-  # dokploy compose file.
-  postgres:
-    image: postgres:17-alpine
-    profiles: ["prod", "dev"]
-    environment:
-      POSTGRES_USER: ccat
-      POSTGRES_DB: ccat
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ccat-dev}
-    volumes:
-      - ccat-pg-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ccat -d ccat"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
-    logging: *logging
-
 volumes:
-  ccat-db:
-  ccat-pg-data:
   ccat-artifacts:
   ccat-logs:
   ccat-config:
-  caddy-data:
-  caddy-config:
   opencode-data:

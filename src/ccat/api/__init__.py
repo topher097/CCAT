@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from collections.abc import AsyncGenerator, Callable
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -79,6 +79,31 @@ logger = logging.getLogger("ccat.api")
 
 #: Frontend build directory under the deployment root (Phase 4 fills it).
 FRONTEND_DIST = ROOT / "frontend" / "dist"
+
+#: SPA shell and non-fingerprinted files must revalidate every load.
+_NO_CACHE_HEADERS = {"Cache-Control": "no-cache"}
+
+#: Vite fingerprints asset filenames, so they are safe to cache forever.
+_IMMUTABLE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
+
+
+class _ImmutableFiles(StaticFiles):
+    """StaticFiles that marks served files as immutable."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        """Serve one dist file with the immutable cache policy.
+
+        Args:
+            *args: Positional arguments for :class:`StaticFiles`.
+            **kwargs: Keyword arguments for :class:`StaticFiles`.
+
+        Returns:
+            The file response carrying the immutable cache header.
+        """
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(_IMMUTABLE_HEADERS)
+        return response
+
 
 API_PREFIX = "/api/v1"
 
@@ -254,6 +279,10 @@ def _mount_frontend(app: FastAPI) -> None:
 
     Without a build, ``/`` answers a 404 placeholder.  With one,
     non-``/api`` paths fall back to ``index.html`` (SPA routing).
+    Vite fingerprints ``assets/`` filenames, so hashed assets may be
+    cached for a year while the shell must revalidate on every load —
+    a deploy deletes old chunks, and a cached shell would reference
+    them (docs/environments-plan.md §2.6).
 
     Args:
         app: The FastAPI application.
@@ -261,7 +290,7 @@ def _mount_frontend(app: FastAPI) -> None:
     if FRONTEND_DIST.is_dir():
         app.mount(
             "/assets",
-            StaticFiles(directory=FRONTEND_DIST / "assets"),
+            _ImmutableFiles(directory=FRONTEND_DIST / "assets"),
             name="assets",
         )
 
@@ -292,8 +321,12 @@ def _mount_frontend(app: FastAPI) -> None:
             if candidate.is_file() and candidate.is_relative_to(
                 FRONTEND_DIST.resolve()
             ):
-                return FileResponse(candidate)
-            return FileResponse(FRONTEND_DIST / "index.html")
+                # e.g. favicon or a top-level file: not fingerprinted, so
+                # the browser must revalidate.
+                return FileResponse(candidate, headers=_NO_CACHE_HEADERS)
+            return FileResponse(
+                FRONTEND_DIST / "index.html", headers=_NO_CACHE_HEADERS
+            )
 
     else:
 

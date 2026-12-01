@@ -266,7 +266,10 @@ def test_env_database_url_wins_on_save_and_load(
         "CCAT_DATABASE_URL", "postgresql+asyncpg://ccat:x@pg:5432/ccat"
     )
     data = json.loads((ROOT / "config" / "ccat_docker.json").read_text())
-    file_url = data["storage"]["database_url"]
+    # The deployed file carries no DSN; give this copy one to prove the
+    # file's value survives a save while the env value wins the object.
+    file_url = "sqlite+aiosqlite:////data/ccat.sqlite3"
+    data["storage"]["database_url"] = file_url
     path = tmp_path / "cfg.json"
     # File keeps its own DSN verbatim; the returned config carries the env DSN.
     assert save_config(path, data).storage.database_url == (
@@ -394,3 +397,72 @@ def test_info_sheet_conversion_timeout_default_and_validation() -> None:
             mappings={"a.b": "c"},
             conversion_timeout_seconds=0,
         )
+
+
+def _deployed_config_copy(tmp_path: Path) -> Path:
+    """Write the deployed config shape: no DSN in storage.
+
+    Args:
+        tmp_path: Per-test temporary directory.
+
+    Returns:
+        Path of the written config file.
+    """
+    data = json.loads((ROOT / "config" / "ccat_docker.json").read_text())
+    data["storage"].pop("database_url", None)
+    return _write(tmp_path, data)
+
+
+def _container_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point a containerized config at tmp_path and clear the DSN override.
+
+    Args:
+        tmp_path: Per-test temporary directory.
+        monkeypatch: Pytest monkeypatch fixture.
+
+    Returns:
+        Path of the written config file.
+    """
+    path = _deployed_config_copy(tmp_path)
+    monkeypatch.setenv("CCAT_CONFIG", str(path))
+    monkeypatch.delenv("CCAT_DATABASE_URL", raising=False)
+    return path
+
+
+def test_container_config_requires_a_database_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A containerized load without a DSN refuses the SQLite default.
+
+    The deployed config file carries no ``storage.database_url``; the
+    environment is the only source.  Falling back to the default would
+    write a throwaway SQLite database inside the container.
+    """
+    path = _container_config(tmp_path, monkeypatch)
+    with pytest.raises(ConfigError, match="no database URL"):
+        load_config(path)
+
+
+def test_container_config_accepts_the_environment_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same load succeeds once ``CCAT_DATABASE_URL`` is set."""
+    path = _container_config(tmp_path, monkeypatch)
+    monkeypatch.setenv(
+        "CCAT_DATABASE_URL", "postgresql+asyncpg://ccat:x@db:5432/ccat"
+    )
+    config = load_config(path)
+    assert config.storage.database_url == (
+        "postgresql+asyncpg://ccat:x@db:5432/ccat"
+    )
+
+
+def test_local_config_keeps_the_sqlite_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without ``CCAT_CONFIG`` a missing DSN still resolves to SQLite."""
+    path = _deployed_config_copy(tmp_path)
+    monkeypatch.delenv("CCAT_CONFIG", raising=False)
+    monkeypatch.delenv("CCAT_DATABASE_URL", raising=False)
+    config = load_config(path)
+    assert config.storage.database_url.startswith("sqlite+aiosqlite:")
