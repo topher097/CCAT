@@ -165,6 +165,21 @@ ADDRESS_VALIDATION_LOG_SCHEMA: dict[str, PolarsDataType] = {
     "checked_at": pl.String,
 }
 
+#: Column schema of the ``phone_validation_log`` sheet.
+PHONE_VALIDATION_LOG_SCHEMA: dict[str, PolarsDataType] = {
+    "source_sheet": pl.String,
+    "zite_record_id": pl.String,
+    "field": pl.String,
+    "phone": pl.String,
+    "status": pl.String,
+    "validation_errors": pl.String,
+    "line_type": pl.String,
+    "caller_name": pl.String,
+    "line_status": pl.String,
+    "response_json": pl.String,
+    "checked_at": pl.String,
+}
+
 
 # ---------------------------------------------------------------------------
 # Email (ZeroBounce) and address (Nominatim) validation (§6.7/§6.8).

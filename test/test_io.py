@@ -38,6 +38,7 @@ LOG_SHEETS = frozenset(
         "dob_conflict_log",
         "email_validation_log",
         "address_validation_log",
+        "phone_validation_log",
     }
 )
 LEGACY_SHEETS = frozenset(

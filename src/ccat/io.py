@@ -68,6 +68,7 @@ SHEETS = (
     "dob_conflict_log",
     "email_validation_log",
     "address_validation_log",
+    "phone_validation_log",
 )
 
 #: Module -> sheets it may replace. Column ownership is enforced by the
@@ -86,6 +87,7 @@ WRITABLE_SHEETS: dict[str, frozenset[str]] = {
             "dob_conflict_log",
             "email_validation_log",
             "address_validation_log",
+            "phone_validation_log",
         }
     ),
     "audit": frozenset({"final_child", "final_family", "final_sponsor"}),

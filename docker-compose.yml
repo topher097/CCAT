@@ -236,6 +236,9 @@ services:
       - ${CCAT_GMAIL_TOKEN_FILE:-./ccat_google_gmail_token.json}:/app/config-seed/ccat_google_gmail_token.json:ro
       - ./data:/app/data:ro
       - ./src:/app/src:ro
+      # `just workbook-export` writes the export straight to the host:
+      # the relative `output/...` path in the container is this dir.
+      - ./output:/app/output
     depends_on:
       db-upgrade:
         condition: service_completed_successfully

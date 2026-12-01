@@ -42,6 +42,15 @@ run profile="dev":
             ;;
     esac
 
+# Export the live database (docker volume) to a workbook:
+#   just workbook-export output/ccat_2026_live.xlsx
+# Add force=1 to overwrite an existing output.
+# Runs as root with umask 000: the container user (uid 10001) cannot
+# write the host ./output bind mount (owned by the host user), and the
+# permissive umask keeps the exported files user-writable.
+workbook-export output force="0":
+    docker compose exec -u root api-dev sh -c 'umask 000 && ccat workbook-export --config /app/config/ccat_docker.json --output {{ output }} --force={{ force }}'
+
 # Store the Google service account key in .envrc.private as
 # GOOGLE_SERVICE_ACCOUNT_KEY (base64 of the key file). Existing value wins.
 google-cred-to-envrc-private:

@@ -41,7 +41,7 @@ from ccat.db.models import Season
 from ccat.db.repositories import SeasonStoreRepository, ensure_season_row
 from ccat.db.uow import UnitOfWork
 from ccat.acquire import DOB_CONFLICT_LOG_SCHEMA
-from ccat.audit.store import build_final_frame
+from ccat.audit.store import as_bool, build_final_frame
 from ccat.io import list_sheets, read_sheet, write_sheets
 from ccat.screening import (
     ADDRESS_VALIDATION_LOG_SCHEMA,
@@ -847,11 +847,17 @@ def test_workbook_export_round_trip(tmp_path: Path) -> None:
 
     names = set(list_sheets(output))
     assert "final_child" in names and "match_report" in names
+    assert "phone_validation_log" in names
     assert not any(
         name.startswith(("final_family_2", "final_sponsor_2"))
         or name.startswith("match_report_2")
         for name in names
     ), "archives are not exported as sheets"
+    # Ignored rows are excluded from every final sheet.
+    for sheet in ("final_child", "final_family", "final_sponsor"):
+        frame = read_sheet(output, sheet)
+        assert frame is not None
+        assert not any(as_bool(row["ignore"]) for row in frame.to_dicts())
     child_sheet = read_sheet(output, "final_child")
     assert child_sheet is not None
     assert "potential_anomoly" in child_sheet.columns  # reverse mapping
@@ -871,13 +877,44 @@ def test_workbook_export_round_trip(tmp_path: Path) -> None:
     assert "create" in sponsor_sheet.columns
     assert "created" not in sponsor_sheet.columns
 
-    # Reimport the export into a second database; finals must be equal.
+    # Reimport the export into a second database; finals must equal
+    # the source database's non-ignored rows (the export drops those).
+    # The family assignment columns are export-derived summaries
+    # (comma-joined sponsors, every child's angel ids), so they are
+    # asserted on the sheet, not round-tripped.
     cfg2 = cfg.model_copy(
         update={"storage": _storage(tmp_path, "second.sqlite3")}
     )
     db_import(cfg2, str(output))
-    for entity in ("child", "family", "sponsor"):
-        assert _read_db_rows(cfg2, entity) == _read_db_rows(cfg, entity)
+    for entity in ("child", "sponsor"):
+        assert _read_db_rows(cfg2, entity) == [
+            row for row in _read_db_rows(cfg, entity) if not row["ignore"]
+        ]
+
+    def without_summaries(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            {
+                key: value
+                for key, value in row.items()
+                if key not in ("assigned_sponsor_id", "assigned_angel_ids")
+            }
+            for row in rows
+        ]
+
+    assert without_summaries(
+        _read_db_rows(cfg2, "family")
+    ) == without_summaries(
+        [row for row in _read_db_rows(cfg, "family") if not row["ignore"]]
+    )
+    family_sheet = read_sheet(output, "final_family")
+    assert family_sheet is not None
+    family_one = next(
+        row for row in family_sheet.to_dicts() if row["family_id"] == 1
+    )
+    # Every family child's angel id, assigned or not; sponsors
+    # comma-joined as text (split families export as "3,17").
+    assert family_one["assigned_angel_ids"] == "1A,1B"
+    assert str(family_one["assigned_sponsor_id"]) == "1"
 
 
 def test_import_accepts_workbook_without_child_assignment_columns(
@@ -994,7 +1031,7 @@ def test_cli_db_import_and_export_dispatch(
     }
     with pytest.raises(SystemExit, match="unknown flags"):
         ccat._db_import_cmd(**unknown_flags)
-    with pytest.raises(SystemExit, match="unknown flags"):
+    with pytest.raises(TypeError):
         ccat._workbook_export_cmd(output="o.xlsx", extra=1)
     with pytest.raises(SystemExit, match="requires --from"):
         ccat._db_import_cmd()

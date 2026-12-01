@@ -11,7 +11,8 @@ migrated SQLite database as a single controlled migration batch:
   ``--force`` pairs with a verified restorable SQLite backup;
 - the source hash is taken before and after; a mismatch fails the
   import and restores the pre-import database;
-- finals, the raw snapshot, the four diagnostic/validation logs, match
+- finals (ignored rows excluded), the raw snapshot, the five
+  diagnostic/validation logs, match
   archives + current report, clarification sidecar state, drafts, and
   generated artifacts are imported through the season-store
   repositories as module ``migrate`` (actor ``migration``);
@@ -26,7 +27,9 @@ migrated SQLite database as a single controlled migration batch:
 
 ``ccat workbook-export`` is the read-only reverse export (D6): a fresh
 workbook from the database for rollback evidence — never a second
-active truth.  Match archives stay queryable in the database and are
+active truth.  Ignored final rows are excluded from the ``final_*``
+sheets; the sponsor assignment summary is recomputed from the child
+grain.  Match archives stay queryable in the database and are
 deliberately not recreated as timestamped sheets.
 
 Reports carry counts, hashes, and IDs only — never names or emails.
@@ -75,13 +78,18 @@ from ccat.db.repositories import (
     ensure_season_row,
 )
 from ccat.db.uow import UnitOfWork
+from ccat.domain import angel_sort_key
 from ccat.io import list_sheets, read_sheet, write_sheets
 from ccat.match import canonical_location
-from ccat.services.db_assignments import backfill_child_assignments
+from ccat.services.db_assignments import (
+    apply_sponsor_summary,
+    backfill_child_assignments,
+)
 from ccat.screening import (
     ADDRESS_VALIDATION_LOG_SCHEMA,
     DUPLICATE_LOG_SCHEMA,
     EMAIL_VALIDATION_LOG_SCHEMA,
+    PHONE_VALIDATION_LOG_SCHEMA,
 )
 
 logger = logging.getLogger(__name__)
@@ -116,6 +124,7 @@ _KNOWN_SHEETS = frozenset(
         "dob_conflict_log",
         "email_validation_log",
         "address_validation_log",
+        "phone_validation_log",
         "match_report",
     }
 )
@@ -483,9 +492,15 @@ def _read_source(cfg: Config, source: Path) -> dict[str, Any]:
     # placement on the family and sponsor rows only.  Rebuild the child
     # rows' own assignment from them, so an imported workbook keeps its
     # assignments instead of importing as a season with no placements.
-    backfill_child_assignments(
-        finals["family"], finals["sponsor"], finals["child"]
-    )
+    # A workbook that has the child column (every db-export does) is
+    # authoritative as stored: its unassigned children stay unassigned,
+    # even where the family summary names every child's angel id.
+    child_sheet = read_sheet(source, "final_child")
+    assert child_sheet is not None
+    if "assigned_sponsor_id" not in child_sheet.columns:
+        backfill_child_assignments(
+            finals["family"], finals["sponsor"], finals["child"]
+        )
     raw = {
         entity: _frame_rows(source, f"raw_{entity}")
         for entity in ("sponsor", "family", "child")
@@ -497,6 +512,7 @@ def _read_source(cfg: Config, source: Path) -> dict[str, Any]:
             "dob_conflict_log",
             "email_validation_log",
             "address_validation_log",
+            "phone_validation_log",
         )
     }
     return {
@@ -1489,6 +1505,9 @@ async def _import_flow(
             await repo.append_address_log(
                 source_data["logs"]["address_validation_log"], "migration"
             )
+            await repo.append_phone_log(
+                source_data["logs"]["phone_validation_log"], "migration"
+            )
             await _inventory_artifacts(repo, cfg, source_data, report)
 
         async with uow.session() as session:
@@ -1781,6 +1800,51 @@ def _log_export_frame(
     return pl.DataFrame(data, schema=dict(schema))
 
 
+def _family_export_frame(
+    family_rows: list[dict[str, Any]], child_rows: list[dict[str, Any]]
+) -> pl.DataFrame:
+    """Build ``final_family`` for export with full child summaries.
+
+    A family's children may be split across sponsors (D2), so the
+    single ``assigned_sponsor_id`` cell becomes comma-joined text
+    listing every sponsor serving the family, and ``assigned_angel_ids``
+    lists every child's angel id, assigned or not.  A reimport of a
+    split workbook cannot restore these text ids — the child grain on
+    ``final_child`` is canonical.
+    """
+    by_family: dict[Any, list[dict[str, Any]]] = {}
+    for child in child_rows:
+        if as_bool(child.get("ignore")) or child.get("family_id") is None:
+            continue
+        by_family.setdefault(child["family_id"], []).append(child)
+    sponsor_texts: list[str | None] = []
+    for family in family_rows:
+        children = by_family.get(family.get("family_id"), [])
+        angels = sorted(
+            (
+                str(child["angel_id"])
+                for child in children
+                if child.get("angel_id")
+            ),
+            key=angel_sort_key,
+        )
+        family["assigned_angel_ids"] = ",".join(angels) or None
+        sponsors = sorted(
+            {
+                child["assigned_sponsor_id"]
+                for child in children
+                if child.get("assigned_sponsor_id") is not None
+            }
+        )
+        sponsor_texts.append(
+            ",".join(str(sponsor_id) for sponsor_id in sponsors) or None
+        )
+    frame = build_final_frame("family", family_rows)
+    return frame.with_columns(
+        pl.Series("assigned_sponsor_id", sponsor_texts, dtype=pl.String)
+    )
+
+
 async def _export_flow(cfg: Config) -> dict[str, pl.DataFrame]:
     """Read every exportable collection from the database (read-only)."""
     engine = create_async_engine(cfg.storage.database_url)
@@ -1799,8 +1863,24 @@ async def _export_flow(cfg: Config) -> dict[str, pl.DataFrame]:
                 )
             repo = SeasonStoreRepository(session, season)
             sheets: dict[str, pl.DataFrame] = {}
+            finals = {
+                entity: _plain(await repo.final_rows(entity))
+                for entity in ("child", "family", "sponsor")
+            }
+            # The sponsor assignment summary is derived from the child
+            # grain (the matcher's data), never trusted from storage.
+            apply_sponsor_summary(finals["sponsor"], finals["child"])
             for entity in ("child", "family", "sponsor"):
-                rows = _plain(await repo.final_rows(entity))
+                rows = [
+                    row
+                    for row in finals[entity]
+                    if not as_bool(row.get("ignore"))
+                ]
+                if entity == "family":
+                    sheets["final_family"] = _family_export_frame(
+                        rows, finals["child"]
+                    )
+                    continue
                 sheets[ENTITY_SPECS[entity]["sheet"]] = build_final_frame(
                     entity, rows
                 )
@@ -1818,6 +1898,9 @@ async def _export_flow(cfg: Config) -> dict[str, pl.DataFrame]:
             )
             sheets["address_validation_log"] = _log_export_frame(
                 ADDRESS_VALIDATION_LOG_SCHEMA, await repo.address_log_rows()
+            )
+            sheets["phone_validation_log"] = _log_export_frame(
+                PHONE_VALIDATION_LOG_SCHEMA, await repo.phone_log_rows()
             )
             report_rows = await repo.match_report_rows()
             if report_rows is not None:
@@ -1843,11 +1926,14 @@ def workbook_export_run(
 ) -> Path:
     """Export the database back into a fresh workbook (read-only, D6).
 
-    Rollback evidence, never a second active truth: current finals, the
-    raw snapshot, the four logs, and the current match report (when one
-    exists) are written with the legacy boundary spellings (``create``,
-    ``potential_anomoly``) and live age formulas.  Match archives stay
-    queryable in the database and are NOT recreated as sheets.
+    Rollback evidence, never a second active truth: current finals
+    (ignored rows excluded; the sponsor's ``assigned_angel_ids`` /
+    ``num_angels_assigned`` recomputed from the child assignment
+    grain), the raw snapshot, the five logs, and the current match
+    report (when one exists) are written with the legacy boundary
+    spellings (``create``, ``potential_anomoly``) and live age
+    formulas.  Match archives stay queryable in the database and are
+    NOT recreated as sheets.
 
     Args:
         cfg: Season configuration.

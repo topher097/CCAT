@@ -307,33 +307,34 @@ def _db_import_cmd(config: str = DEFAULT_CONFIG, **kwargs: object) -> None:
 
 
 def _workbook_export_cmd(
-    config: str = DEFAULT_CONFIG, **kwargs: object
+    config: str = DEFAULT_CONFIG,
+    output: str | None = None,
+    db: str | None = None,
+    report: str | None = None,
+    force: bool = False,
 ) -> None:
     """Export the database back into a fresh workbook (read-only, D6).
 
     Args:
-        config: Season configuration.
-        kwargs: Required ``output`` path, optional ``db`` (source URL
-            override), ``report`` path, and ``force`` overwrite flag.
+        config: Season configuration; ``storage.database_url`` is the
+            default source database.
+        output: Required path for the exported workbook.
+        db: Optional source URL override.
+        report: Optional JSON report path.
+        force: Overwrite an existing output.
 
     Raises:
-        SystemExit: On unknown flags or any typed export failure.
+        SystemExit: On any typed export failure.
     """
-    output_path = kwargs.pop("output", kwargs.pop("output_path", None))
-    db_url = kwargs.pop("db", kwargs.pop("db_url", None))
-    report_path = kwargs.pop("report", kwargs.pop("report_path", None))
-    force = bool(kwargs.pop("force", False))
-    if kwargs:
-        raise SystemExit(f"unknown flags: {sorted(kwargs)}")
-    if not output_path:
+    if not output:
         raise SystemExit("workbook-export requires --output PATH")
     _dispatch(
         "workbook-export",
         "db.migration_io:workbook_export_run",
         config,
-        output_path=str(output_path),
-        db_url=str(db_url) if db_url else None,
-        report_path=str(report_path) if report_path else None,
+        output_path=str(output),
+        db_url=str(db) if db else None,
+        report_path=str(report) if report else None,
         force=force,
     )
 
