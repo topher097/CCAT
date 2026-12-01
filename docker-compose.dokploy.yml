@@ -82,8 +82,6 @@ services:
     depends_on:
       db-upgrade:
         condition: service_completed_successfully
-      postgres:
-        condition: service_healthy
       opencode:
         condition: service_healthy
     restart: unless-stopped
@@ -108,8 +106,6 @@ services:
         condition: service_completed_successfully
       opencode:
         condition: service_healthy
-      postgres:
-        condition: service_healthy
     restart: unless-stopped
     stop_grace_period: 150s
     deploy:
@@ -122,9 +118,6 @@ services:
     environment: *app-env
     volumes: *app-volumes
     networks: [dokploy-network]
-    depends_on:
-      postgres:
-        condition: service_healthy
     restart: "no"
     logging: *logging
 
