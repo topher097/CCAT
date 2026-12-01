@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from collections.abc import AsyncGenerator, Callable
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -147,6 +148,7 @@ def create_app(cfg: "Config", config_path: str | Path | None = None) -> FastAPI:
     )
     app.middleware("http")(_redact_and_log)
     app.middleware("http")(_security_headers)
+    app.add_middleware(GZipMiddleware)
     register_error_handlers(app)
     from ccat.api.auth import current_user
 
@@ -234,8 +236,14 @@ async def _security_headers(
     """
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
+    # SAMEORIGIN, not DENY: the dispatch page and the job pages open in
+    # an in-page pop-up iframe, and the app only ever frames its own
+    # origin.
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
     response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Strict-Transport-Security"] = (
+        "max-age=31536000; includeSubDomains"
+    )
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response

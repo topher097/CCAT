@@ -8,7 +8,7 @@
 #     `dokploy-network` at its internal host:5432 — no postgres service
 #     here;
 #   * all services attach to Dokploy's shared `dokploy-network` (Traefik
-#     routes to caddy through it);
+#     routes the domain straight to api through it);
 #   * repo-file bind mounts are replaced by Dokploy File Mounts staged
 #     into ../files (bind mounts outside ../files are wiped per deploy);
 #   * ./data:/app/data is dropped — the image already contains templates
@@ -164,26 +164,13 @@ services:
       resources: { limits: { cpus: "2.0", memory: 4g } }
     logging: *logging
 
-  # Internal sidecar: serves the SPA + /api proxy on plain HTTP.
-  # dokploy-traefik terminates TLS and routes the domain here (port 8080).
-  # NO ports: block — dokploy-traefik owns host 80/443.
-  caddy:
-    image: caddy:2-alpine
-    volumes:
-      - ./Caddyfile.dokploy:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    networks: [dokploy-network]
-    depends_on:
-      api:
-        condition: service_healthy
-    restart: unless-stopped
-    logging: *logging
+  # No ingress sidecar: dokploy-traefik terminates TLS and routes the
+  # domain straight to api:8650. The api serves the SPA (frontend/dist
+  # in the image) with the same security headers and gzip that the old
+  # caddy sidecar provided.
 
 volumes:
   ccat-artifacts:
   ccat-logs:
   ccat-config:
-  caddy-data:
-  caddy-config:
   opencode-data:
