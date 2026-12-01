@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
+import pyotp
 from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -136,28 +137,32 @@ class OidcAdapter:
 
 
 class OtpAdapter:
-    """OTP/MFA identity adapter — production follow-up (D2, plan §8).
+    """Email one-time-code identity adapter (D2, OTP login plan).
 
-    Not implemented: enrollment, recovery, and rate policy need design
-    review before privileged roles rely on it.
+    The login code itself is verified by the auth routes; this adapter
+    only resolves the claimed email to an active account, so the
+    Admin-page email allowlist and the session issuance share one
+    lookup.
     """
 
     async def authenticate(
         self, session: AsyncSession, username: str
     ) -> User | None:
-        """Unimplemented — OTP enrollment is a follow-up (D2).
+        """Return the active user owning that email, or None.
 
         Args:
-            session: Unused.
-            username: Unused.
+            session: Read-only session for user lookup.
+            username: The claimed email (normalized to lowercase/stripped).
 
-        Raises:
-            NotImplementedError: Always; OTP is not wired yet.
+        Returns:
+            The user row when an active account with that email exists.
         """
-        raise NotImplementedError(
-            "OTP authentication is not implemented; run with"
-            " api.auth_mode='dev' for loopback development only (D2)"
+        user = await session.scalar(
+            select(User).where(User.email == username.strip().lower())
         )
+        if user is None or not user.active:
+            return None
+        return user
 
 
 def adapter_for(cfg: "Config") -> AuthAdapter:
@@ -167,14 +172,17 @@ def adapter_for(cfg: "Config") -> AuthAdapter:
         cfg: Pipeline configuration.
 
     Returns:
-        The dev adapter for ``dev``; OIDC is the configured mode for
-        production but remains a stub, so it raises on use.
+        The dev adapter for ``dev``, the OTP adapter for ``otp``; OIDC
+        is the configured mode for production but remains a stub, so it
+        raises on use.
 
     Raises:
         ApiError: 501 when the configured mode has no adapter yet.
     """
     if cfg.api.auth_mode == "dev":
         return DevPasswordlessAdapter()
+    if cfg.api.auth_mode == "otp":
+        return OtpAdapter()
     if cfg.api.auth_mode == "oidc":
         # The adapter exists as an interface stub only.
         return OidcAdapter()  # pragma: no cover - stub
@@ -189,8 +197,7 @@ class AuthUser:
 
     Attributes:
         id: User id.
-        username: Username.
-        display_name: Display name (may be None).
+        username: Username (the account's human name).
         roles: Granted roles.
         session_id: Session row id (the token hash); ``None`` for the
             dev auto-login identity, which owns no session.
@@ -199,7 +206,6 @@ class AuthUser:
 
     id: int
     username: str
-    display_name: str | None
     roles: list[str]
     session_id: str | None
     csrf_token: str
@@ -232,6 +238,46 @@ def _expired(row: Session) -> bool:
     if expires.tzinfo is None:
         expires = expires.replace(tzinfo=UTC)
     return expires <= datetime.now(UTC)
+
+
+def otp_login_code() -> tuple[str, str]:
+    """Generate one 6-digit login code and its pyotp secret.
+
+    Returns:
+        The code the recipient types and the per-row HOTP secret that
+        lets verification recompute it.
+    """
+    secret = pyotp.random_base32()
+    code: str = pyotp.HOTP(secret).at(0)
+    return code, secret
+
+
+def hash_otp_code(code: str) -> str:
+    """Hash one login code for storage (sha256 hex).
+
+    Args:
+        code: The submitted or generated 6-digit code.
+
+    Returns:
+        The hex digest stored in ``login_codes.code_hash``.
+    """
+    return hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+
+def verify_otp_code(secret: str, code: str, code_hash: str) -> bool:
+    """Verify one submitted code against its row's secret and hash.
+
+    Args:
+        secret: The row's pyotp HOTP secret.
+        code: The code the caller submitted.
+        code_hash: The row's stored sha256 hex digest.
+
+    Returns:
+        True when the code matches the secret and the stored hash.
+    """
+    return pyotp.HOTP(secret).verify(
+        code, counter=0
+    ) and secrets.compare_digest(hash_otp_code(code), code_hash)
 
 
 class LoginRateLimiter:
@@ -268,11 +314,21 @@ class LoginRateLimiter:
             start, count = now, 0
         count += 1
         self._hits[key] = (start, count)
+        if len(self._hits) > 10_000:
+            self._hits = {
+                item: hit
+                for item, hit in self._hits.items()
+                if now - hit[0] < self.window
+            }
         return count <= self.limit
 
 
 async def issue_session(
-    session: AsyncSession, cfg: "Config", user: User
+    session: AsyncSession,
+    cfg: "Config",
+    user: User,
+    *,
+    ttl_hours: int | None = None,
 ) -> tuple[str, Session]:
     """Create one session row for the user.
 
@@ -281,18 +337,21 @@ async def issue_session(
             caller).
         cfg: Pipeline configuration (session TTL).
         user: The authenticated user.
+        ttl_hours: Lifetime override in hours ("remember me"); the
+            configured ``api.session_ttl_hours`` applies when omitted.
 
     Returns:
         The raw token (to set as cookie) and the persisted row.
     """
     token = secrets.token_urlsafe(32)
     now = datetime.now(UTC)
+    lifetime = cfg.api.session_ttl_hours if ttl_hours is None else ttl_hours
     row = Session(
         id=hash_token(token),
         user_id=user.id,
         csrf_token=secrets.token_urlsafe(32),
         created_at=now,
-        expires_at=now + timedelta(hours=cfg.api.session_ttl_hours),
+        expires_at=now + timedelta(hours=lifetime),
     )
     session.add(row)
     await session.flush()
@@ -393,7 +452,6 @@ async def _session_identity(request: Request, token: str) -> AuthUser | None:
         return AuthUser(
             id=user.id,
             username=user.username,
-            display_name=user.display_name,
             roles=list(user.roles or []),
             session_id=row.id,
             csrf_token=row.csrf_token,
@@ -427,7 +485,6 @@ async def _dev_identity(request: Request) -> AuthUser:
     return AuthUser(
         id=row.id,
         username=row.username,
-        display_name=row.display_name,
         roles=list(row.roles or []),
         session_id=None,
         csrf_token="",
@@ -501,9 +558,12 @@ __all__ = [
     "ROLES",
     "adapter_for",
     "current_user",
+    "hash_otp_code",
     "hash_token",
     "issue_session",
+    "otp_login_code",
     "record_event",
     "require_csrf",
     "require_roles",
+    "verify_otp_code",
 ]

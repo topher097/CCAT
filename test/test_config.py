@@ -180,7 +180,8 @@ def test_storage_api_worker_defaults_on_real_config() -> None:
     )
     assert config.api.host == "127.0.0.1"
     assert config.api.port == 8650
-    assert config.api.auth_mode == "dev"
+    # The shipped config selects OTP login; dev runs override it.
+    assert config.api.auth_mode == "otp"
     assert config.api.session_secret_env == "CCAT_SESSION_SECRET"
     assert config.api.session_ttl_hours == 12
     assert config.api.dev_users == ("cmendres", "lmboswell")

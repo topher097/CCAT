@@ -78,20 +78,20 @@ async def _query(client: Client, sql: str, write: bool = False) -> Any:
     )
 
 
-async def _display_name(client: Client, username: str) -> Any:
-    """Read one user's display name through the console.
+async def _last_login(client: Client, username: str) -> Any:
+    """Read one user's last login stamp through the console.
 
     Args:
         client: The logged-in client.
         username: The username to read.
 
     Returns:
-        The display name, or None when it is unset.
+        The stamp, or None when it is unset.
     """
     response = await _query(
-        client, f"SELECT display_name FROM users WHERE username = '{username}'"
+        client, f"SELECT last_login_at FROM users WHERE username = '{username}'"
     )
-    return response.json()["rows"][0]["display_name"]
+    return response.json()["rows"][0]["last_login_at"]
 
 
 async def test_lists_tables_with_columns_for_admin(app: Any) -> None:
@@ -165,12 +165,12 @@ async def test_write_without_the_flag_is_refused_and_rolled_back(
         await client.login("cmendres")
         response = await _query(
             client,
-            "UPDATE users SET display_name = 'nope'"
+            "UPDATE users SET last_login_at = '2026-01-02 03:04:05.000000'"
             " WHERE username = 'lmboswell'",
         )
         assert response.status_code == 403, response.text
         assert response.json()["detail"]["code"] == "read_only"
-        assert await _display_name(client, "lmboswell") is None
+        assert await _last_login(client, "lmboswell") is None
     finally:
         await client.close()
 
@@ -188,12 +188,12 @@ async def test_a_hidden_write_is_rolled_back(app: Any) -> None:
             client,
             "WITH victim AS (SELECT id FROM users"
             " WHERE username = 'lmboswell')"
-            " UPDATE users SET display_name = 'sneaky'"
+            " UPDATE users SET last_login_at = '2026-01-02 03:04:05.000000'"
             " WHERE id IN (SELECT id FROM victim)",
         )
         assert response.status_code == 403, response.text
         assert response.json()["detail"]["code"] == "read_only"
-        assert await _display_name(client, "lmboswell") is None
+        assert await _last_login(client, "lmboswell") is None
     finally:
         await client.close()
 
@@ -209,13 +209,13 @@ async def test_write_with_the_flag_applies(app: Any) -> None:
         await client.login("cmendres")
         response = await _query(
             client,
-            "UPDATE users SET display_name = 'Renamed'"
+            "UPDATE users SET last_login_at = '2026-01-02 03:04:05.000000'"
             " WHERE username = 'lmboswell'",
             write=True,
         )
         assert response.status_code == 200, response.text
         assert response.json()["affected_rows"] == 1
-        assert await _display_name(client, "lmboswell") == "Renamed"
+        assert await _last_login(client, "lmboswell") is not None
     finally:
         await client.close()
 

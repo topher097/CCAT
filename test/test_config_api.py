@@ -53,6 +53,9 @@ def _config_tree(tmp_path: Path) -> dict[str, Any]:
     data["excel_file"] = str(tmp_path / "wb.xlsx")
     data["log_file"] = str(tmp_path / "ccat.log")
     data["match_report_csv"] = str(tmp_path / "report.csv")
+    # The suite logs in with the dev accounts; the deployment config may
+    # select another auth mode.
+    data.setdefault("api", {})["auth_mode"] = "dev"
     return data
 
 

@@ -4,7 +4,7 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import { router } from './router'
 import { configureClient } from './api/client'
-import { useSessionStore } from './stores/session'
+import { handleUnauthorized, useSessionStore } from './stores/session'
 import './assets/base.css'
 
 const app = createApp(App)
@@ -15,12 +15,7 @@ app.use(router)
 const session = useSessionStore(pinia)
 configureClient({
   csrfToken: () => session.csrfToken,
-  onUnauthorized: () => {
-    session.clear()
-    if (router.currentRoute.value.path !== '/login') {
-      void router.push({ path: '/login' })
-    }
-  },
+  onUnauthorized: (path) => handleUnauthorized(router, path),
 })
 
 app.mount('#app')

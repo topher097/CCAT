@@ -506,11 +506,13 @@ async def test_logout_revokes_session(oidc_app: Any) -> None:
     assert response.status_code == 204
     client.client.cookies.set(SESSION_COOKIE, token)
     me = await client.client.get("/api/v1/auth/me")
-    assert me.status_code == 401
+    assert me.status_code == 200
+    assert me.json()["authenticated"] is False
+    assert (await client.client.get("/api/v1/users")).status_code == 401
     await client.close()
 
 
-async def test_expired_session_is_401(oidc_app: Any) -> None:
+async def test_expired_session_authenticates_nobody(oidc_app: Any) -> None:
     """An expired session row authenticates nobody."""
     token = await _session_token(
         oidc_app,
@@ -520,7 +522,9 @@ async def test_expired_session_is_401(oidc_app: Any) -> None:
     client = Client(oidc_app)
     client.client.cookies.set(SESSION_COOKIE, token)
     me = await client.client.get("/api/v1/auth/me")
-    assert me.status_code == 401
+    assert me.status_code == 200
+    assert me.json()["authenticated"] is False
+    assert (await client.client.get("/api/v1/users")).status_code == 401
     await client.close()
 
 
@@ -728,7 +732,6 @@ async def test_admin_user_crud(app: Any) -> None:
         json={
             "username": "newbie",
             "roles": ["auditor"],
-            "display_name": "New",
         },
         headers=client.headers(),
     )

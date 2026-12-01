@@ -42,6 +42,12 @@ def test_db_upgrade_creates_schema_and_is_idempotent(tmp_path: Path) -> None:
         )
     }
     assert {"final_child", "final_family", "final_sponsor", "jobs"} <= tables
+    user_columns = {
+        row[1]
+        for row in sqlite3.connect(path).execute("PRAGMA table_info(users)")
+    }
+    assert "username" in user_columns
+    assert "display_name" not in user_columns
 
 
 def test_db_upgrade_creates_missing_parent_directory(tmp_path: Path) -> None:

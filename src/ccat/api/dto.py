@@ -96,7 +96,8 @@ class UserView(StrictModel):
 
     id: int
     username: str
-    display_name: str | None = None
+    email: str | None = None
+    last_login_at: str | None = None
     active: bool
     roles: list[str] = Field(default_factory=list)
     dev_no_password: bool = False
@@ -108,7 +109,7 @@ class UserCreate(StrictModel):
     model_config = ConfigDict(extra="forbid")
 
     username: str
-    display_name: str | None = None
+    email: str | None = None
     roles: list[Literal["read_only", "auditor", "coordinator", "admin"]] = (
         Field(default_factory=list)
     )
@@ -120,7 +121,7 @@ class UserPatch(StrictModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    display_name: str | None = None
+    email: str | None = None
     active: bool | None = None
     roles: (
         list[Literal["read_only", "auditor", "coordinator", "admin"]] | None
@@ -128,12 +129,17 @@ class UserPatch(StrictModel):
 
 
 class MeView(StrictModel):
-    """The authenticated identity plus its CSRF token (§8)."""
+    """The session status: identity plus CSRF token when signed in (§8).
 
-    username: str
-    display_name: str | None = None
+    ``authenticated=False`` is the anonymous answer (200, not 401), so
+    the SPA's session probe never produces 401 log noise on a cold
+    load or on the login page.
+    """
+
+    authenticated: bool | None = None
+    username: str | None = None
     roles: list[str] = Field(default_factory=list)
-    csrf_token: str
+    csrf_token: str = ""
 
 
 class SeasonView(StrictModel):

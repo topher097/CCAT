@@ -633,7 +633,8 @@
   "api": {
     "host": "0.0.0.0",
     "port": 8650,
-    "auth_mode": "dev",
+    "auth_mode": "otp",
+    "otp_sender_email": "coppercountryangeltree@gmail.com",
     "session_secret_env": "CCAT_SESSION_SECRET",
     "session_ttl_hours": 12,
     "dev_users": [

@@ -919,14 +919,17 @@ class User(Base):
 
     ``roles`` is a JSON list of "read_only"/"auditor"/"coordinator"/
     "admin".  ``dev_no_password`` marks the development-only
-    bootstrap accounts; no plaintext secrets are stored.
+    bootstrap accounts; no plaintext secrets are stored.  ``email`` is
+    the OTP login identity and the Admin-page allowlist; the username
+    is the account's one human name.
     """
 
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
-    display_name: OptionalStr = mapped_column(Text)
+    email: OptionalStr = mapped_column(Text, unique=True, index=True)
+    last_login_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
     active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=true()
     )
@@ -958,6 +961,27 @@ class Session(Base):
     created_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
     expires_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
     revoked_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
+
+
+class LoginCode(Base):
+    """One emailed sign-in code (single-use, attempts capped).
+
+    The per-row pyotp secret lets verification recompute the code; only
+    the code's sha256 hash is stored at rest.
+    """
+
+    __tablename__ = "login_codes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+    secret: Mapped[str] = mapped_column(Text, nullable=False)
+    code_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    consumed_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
+    created_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
 
 
 class SecurityAuditEvent(Base):

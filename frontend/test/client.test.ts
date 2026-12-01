@@ -78,6 +78,7 @@ describe('api client', () => {
       code: 'unauthenticated',
     })
     expect(onUnauthorized).toHaveBeenCalledTimes(1)
+    expect(onUnauthorized).toHaveBeenCalledWith('/api/v1/auth/me')
   })
 
   it('returns undefined for 204 responses', async () => {

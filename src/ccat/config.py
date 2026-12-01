@@ -561,21 +561,33 @@ class ApiSpec(BaseModel):
         port: Bind port of the FastAPI server.
         auth_mode: ``dev`` enables the no-password bootstrap accounts and
             the no-login auto identity (loopback development only);
-            ``oidc`` defers to the real identity adapter.
+            ``otp`` logs in by email one-time code; ``oidc`` defers to
+            the real identity adapter.
         session_secret_env: Environment variable holding the cookie
             session signing secret.
         session_ttl_hours: Server-side session lifetime in hours.
         dev_users: No-password bootstrap usernames created in dev mode.
+        cookie_secure: Force the session cookie's Secure flag; ``None``
+            keeps the default (on whenever auth mode is not ``dev``).
+        otp_sender_email: From address of the sign-in code email.
+        otp_code_ttl_minutes: Sign-in code lifetime in minutes.
+        otp_max_attempts: Wrong-code attempts allowed per code.
+        remember_days: Session lifetime behind "remember me".
     """
 
     model_config = ConfigDict(extra="forbid")
 
     host: str = "127.0.0.1"
     port: int = 8650
-    auth_mode: Literal["dev", "oidc"] = "dev"
+    auth_mode: Literal["dev", "oidc", "otp"] = "dev"
     session_secret_env: str = "CCAT_SESSION_SECRET"
     session_ttl_hours: int = 12
     dev_users: tuple[str, ...] = ("cmendres", "lmboswell")
+    cookie_secure: bool | None = None
+    otp_sender_email: str = "coppercountryangeltree@gmail.com"
+    otp_code_ttl_minutes: int = 10
+    otp_max_attempts: int = 5
+    remember_days: int = 30
 
     @field_validator("port")
     @classmethod
@@ -591,6 +603,16 @@ class ApiSpec(BaseModel):
         """Require a positive session lifetime."""
         if value <= 0:
             raise ValueError("api.session_ttl_hours must be positive")
+        return value
+
+    @field_validator(
+        "otp_code_ttl_minutes", "otp_max_attempts", "remember_days"
+    )
+    @classmethod
+    def _check_positive_otp(cls, value: int) -> int:
+        """Require positive one-time-code settings."""
+        if value <= 0:
+            raise ValueError("api otp settings must be positive")
         return value
 
 

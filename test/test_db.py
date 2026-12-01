@@ -61,6 +61,7 @@ EXPECTED_TABLES = frozenset(
         "job_events",
         "users",
         "sessions",
+        "login_codes",
         "security_audit_events",
         "clarification_families",
         "clarification_drafts",

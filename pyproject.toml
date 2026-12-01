@@ -35,6 +35,7 @@ dependencies = [
     "fastapi>=0.163.0",
     "uvicorn>=0.54.0",
     "twilio>=9.13.0",
+    "pyotp>=2.12.2",
 ]
 
 [project.scripts]
@@ -54,6 +55,7 @@ include = ["src", "scripts", "test"]
 [[tool.ty.overrides]]
 include = [
     "test/test_api.py",
+    "test/test_api_otp.py",
     "test/test_audit_migrate.py",
     "test/test_config_api.py",
     "test/test_consolidate.py",

@@ -76,6 +76,7 @@ export async function mountRouted(
     history: createMemoryHistory(),
     routes: [
       { path: '/', component: placeholder },
+      { path: '/login', component: placeholder },
       { path: '/jobs', component: placeholder },
       { path: '/jobs/:id', component: placeholder },
       { path: '/admin', component: placeholder },

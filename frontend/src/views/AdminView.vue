@@ -19,7 +19,7 @@ import { useSessionStore } from '../stores/session'
 type RowDraft = {
   roles: string[]
   active: boolean
-  display_name: string
+  email: string
 }
 
 const session = useSessionStore()
@@ -37,7 +37,7 @@ const createError = ref<string | null>(null)
 const createMessage = ref<string | null>(null)
 const newUser = reactive({
   username: '',
-  display_name: '',
+  email: '',
   roles: [] as string[],
   active: true,
 })
@@ -47,9 +47,16 @@ function seedDrafts(rows: User[]): void {
     drafts[user.id] = {
       roles: [...(user.roles ?? [])],
       active: user.active,
-      display_name: user.display_name ?? '',
+      email: user.email ?? '',
     }
   }
+}
+
+/** Locale date-time for the last login, or an em dash when never. */
+function lastLogin(user: User): string {
+  return user.last_login_at
+    ? new Date(user.last_login_at).toLocaleString()
+    : '—'
 }
 
 async function load(): Promise<void> {
@@ -80,7 +87,7 @@ async function create(): Promise<void> {
   try {
     const user = await createUser({
       username: newUser.username.trim(),
-      display_name: newUser.display_name.trim() || null,
+      email: newUser.email.trim() || null,
       roles: [...newUser.roles] as UserCreate['roles'],
       active: newUser.active,
     })
@@ -88,7 +95,7 @@ async function create(): Promise<void> {
     seedDrafts([user])
     createMessage.value = `Created ${user.username}.`
     newUser.username = ''
-    newUser.display_name = ''
+    newUser.email = ''
     newUser.roles = []
     newUser.active = true
   } catch (failure) {
@@ -106,7 +113,7 @@ async function save(user: User): Promise<void> {
   rowError.value = { ...rowError.value, [user.id]: '' }
   try {
     const updated = await patchUser(user.id, {
-      display_name: draft.display_name.trim() || null,
+      email: draft.email.trim() || null,
       active: draft.active,
       roles: [...draft.roles] as UserPatch['roles'],
     })
@@ -153,12 +160,8 @@ onMounted(() => void load())
           </p>
           <p>
             <label>
-              Display name
-              <input
-                v-model="newUser.display_name"
-                type="text"
-                name="display_name"
-              />
+              Email (login allowlist)
+              <input v-model="newUser.email" type="email" name="email" />
             </label>
           </p>
           <fieldset style="border: 0; padding: 0">
@@ -204,9 +207,10 @@ onMounted(() => void load())
         <thead>
           <tr>
             <th>User</th>
-            <th>Display name</th>
+            <th>Email</th>
             <th>Roles</th>
             <th>Active</th>
+            <th>Last login</th>
             <th>Save</th>
           </tr>
         </thead>
@@ -218,11 +222,12 @@ onMounted(() => void load())
             </td>
             <td>
               <label>
-                <span class="muted">Display name</span>
+                <span class="muted">Email</span>
                 <input
                   v-if="drafts[user.id]"
-                  v-model="drafts[user.id]!.display_name"
-                  type="text"
+                  v-model="drafts[user.id]!.email"
+                  type="email"
+                  data-testid="admin-email"
                 />
               </label>
             </td>
@@ -256,6 +261,7 @@ onMounted(() => void load())
                 active
               </label>
             </td>
+            <td data-testid="admin-last-login">{{ lastLogin(user) }}</td>
             <td>
               <button
                 type="button"

@@ -3,8 +3,10 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
+import * as authApi from '../api/auth'
 import { ApiError, api } from '../api/client'
 import type { Schemas } from '../api/client'
+import type { Router } from 'vue-router'
 
 export type LoginFailure = { status: number; message: string }
 
@@ -22,6 +24,14 @@ function loginMessage(error: unknown): LoginFailure {
       status: error.status,
       message: LOGIN_MESSAGES[error.status] ?? error.message,
     }
+  }
+  return { status: 0, message: LOGIN_MESSAGES[0] ?? 'Login failed.' }
+}
+
+/** OTP failures speak for themselves (403 carries the contact email). */
+function otpMessage(error: unknown): LoginFailure {
+  if (error instanceof ApiError) {
+    return { status: error.status, message: error.message }
   }
   return { status: 0, message: LOGIN_MESSAGES[0] ?? 'Login failed.' }
 }
@@ -62,7 +72,12 @@ export const useSessionStore = defineStore('session', () => {
   async function restore(): Promise<boolean> {
     loading.value = true
     try {
-      me.value = await api.get<Schemas['MeView']>('/api/v1/auth/me')
+      const status = await api.get<Schemas['MeView']>('/api/v1/auth/me')
+      if (!status.authenticated) {
+        me.value = null
+        return false
+      }
+      me.value = status
       await loadSeason()
       return true
     } catch {
@@ -85,6 +100,40 @@ export const useSessionStore = defineStore('session', () => {
     } catch (error) {
       const failure = loginMessage(error)
       loginError.value = failure
+      return false
+    } finally {
+      loading.value = false
+    }
+  }
+
+  /** Email a one-time login code; failure is reported, not thrown. */
+  async function requestLoginCode(email: string): Promise<boolean> {
+    loginError.value = null
+    loading.value = true
+    try {
+      await authApi.requestLoginCode(email)
+      return true
+    } catch (error) {
+      loginError.value = otpMessage(error)
+      return false
+    } finally {
+      loading.value = false
+    }
+  }
+
+  /** Exchange the emailed code for a session; failure is reported. */
+  async function verifyLoginCode(
+    email: string,
+    code: string,
+    remember: boolean,
+  ): Promise<boolean> {
+    loginError.value = null
+    loading.value = true
+    try {
+      await authApi.verifyLoginCode(email, code, remember)
+      return await restore()
+    } catch (error) {
+      loginError.value = otpMessage(error)
       return false
     } finally {
       loading.value = false
@@ -116,6 +165,31 @@ export const useSessionStore = defineStore('session', () => {
     loadSeason,
     restore,
     login,
+    requestLoginCode,
+    verifyLoginCode,
     logout,
   }
 })
+
+/**
+ * React to a mid-session 401: explain the bounce and remember the page.
+ *
+ * Silent on the login page, so a rejected code keeps its own error.
+ * A cold `/auth/me` probe is anonymous by design and gets no warning.
+ */
+export function handleUnauthorized(router: Router, path: string): void {
+  const current = router.currentRoute.value
+  if (current.path === '/login') return
+  const session = useSessionStore()
+  const wasAuthenticated = session.authenticated
+  session.clear()
+  if (path !== '/api/v1/auth/me' || wasAuthenticated) {
+    session.loginError = {
+      status: 401,
+      message: 'Your session expired — sign in again.',
+    }
+  }
+  const query =
+    current.fullPath === '/' ? {} : { redirect: current.fullPath }
+  void router.push({ path: '/login', query })
+}

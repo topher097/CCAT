@@ -3,11 +3,11 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { configureClient } from '../src/api/client'
 import { useSessionStore } from '../src/stores/session'
-import { jsonResponse, mockRoutes } from './helpers'
+import { jsonResponse, bodyOf, mockRoutes } from './helpers'
 
 const ME = {
+  authenticated: true,
   username: 'cmendres',
-  display_name: 'C',
   roles: ['auditor', 'coordinator'],
   csrf_token: 'csrf-123',
 }
@@ -15,8 +15,7 @@ const SEASON = { id: 1, name: '2026', xmas_date: '2026-12-25' }
 
 beforeEach(() => {
   setActivePinia(createPinia())
-  configureClient({ csrfToken: () => null, onUnauthorized: () => {} })
-})
+  configureClient({ csrfToken: () => null, onUnauthorized: () => {} })})
 
 describe('session store', () => {
   it('logs in, loads me and the active season, keeps state in memory', async () => {
@@ -90,12 +89,94 @@ describe('session store', () => {
     expect(session.loginError?.message).toContain('Too many')
   })
 
+  it('requests an OTP code and reports the 403 allowlist message verbatim', async () => {
+    const message =
+      'This email is not allowed. Contact coppercountryangeltree@gmail.com.'
+    const fetchMock = mockRoutes([
+      (url) =>
+        url.includes('/auth/request-code')
+          ? jsonResponse(403, {
+              detail: { code: 'email_not_authorized', message },
+            })
+          : undefined,
+    ])
+    const session = useSessionStore()
+
+    await expect(session.requestLoginCode('x@example.com')).resolves.toBe(false)
+    expect(session.loginError).toEqual({ status: 403, message })
+    expect(bodyOf(fetchMock.mock.calls[0]!)).toEqual({
+      email: 'x@example.com',
+    })
+
+    mockRoutes([
+      (url) =>
+        url.includes('/auth/request-code')
+          ? jsonResponse(204, null)
+          : undefined,
+    ])
+    await expect(session.requestLoginCode('x@example.com')).resolves.toBe(true)
+    expect(session.loginError).toBeNull()
+  })
+
+  it('surfaces 429 and 503 during the OTP flow', async () => {
+    const session = useSessionStore()
+
+    mockRoutes([
+      (url) =>
+        url.includes('/auth/request-code')
+          ? jsonResponse(429, {
+              detail: { code: 'rate_limited', message: 'Slow down.' },
+            })
+          : undefined,
+    ])
+    await expect(session.requestLoginCode('x@example.com')).resolves.toBe(false)
+    expect(session.loginError).toEqual({ status: 429, message: 'Slow down.' })
+
+    mockRoutes([
+      (url) =>
+        url.includes('/auth/request-code')
+          ? jsonResponse(503, {
+              detail: { code: 'mail_unavailable', message: 'No mail transport.' },
+            })
+          : undefined,
+    ])
+    await expect(session.requestLoginCode('x@example.com')).resolves.toBe(false)
+    expect(session.loginError?.status).toBe(503)
+    expect(session.loginError?.message).toContain('No mail transport.')
+  })
+
+  it('verifies an OTP code, posts remember and restores the session', async () => {
+    const fetchMock = mockRoutes([
+      (url) =>
+        url.includes('/auth/verify-code') ? jsonResponse(204, null) : undefined,
+      (url) => (url.includes('/auth/me') ? jsonResponse(200, ME) : undefined),
+      (url) =>
+        url.includes('/seasons/current') ? jsonResponse(200, SEASON) : undefined,
+    ])
+    const session = useSessionStore()
+
+    await expect(
+      session.verifyLoginCode('cmendres@example.com', '123456', true),
+    ).resolves.toBe(true)
+    expect(bodyOf(fetchMock.mock.calls[0]!)).toEqual({
+      email: 'cmendres@example.com',
+      code: '123456',
+      remember: true,
+    })
+    expect(session.authenticated).toBe(true)
+  })
+
   it('restore returns false and clears identity without a session', async () => {
     mockRoutes([
-      () =>
-        jsonResponse(401, {
-          detail: { code: 'unauthenticated', message: 'required' },
-        }),
+      (url) =>
+        url.includes('/auth/me')
+          ? jsonResponse(200, {
+              authenticated: false,
+              username: null,
+              roles: [],
+              csrf_token: '',
+            })
+          : undefined,
     ])
     const session = useSessionStore()
     await expect(session.restore()).resolves.toBe(false)

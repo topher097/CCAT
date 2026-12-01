@@ -15,8 +15,8 @@ export type JsonObject = Record<string, unknown>
 export type SessionHooks = {
   /** Current session CSRF token, or null before login. */
   csrfToken: () => string | null
-  /** Called on any 401 response (redirect to /login). */
-  onUnauthorized: () => void
+  /** Called on any 401 response with the failing request path. */
+  onUnauthorized: (path: string) => void
 }
 
 let hooks: SessionHooks = {
@@ -106,7 +106,7 @@ export async function request<T>(
     throw new ApiError(0, 'network_error', 'network unavailable')
   }
 
-  if (response.status === 401) hooks.onUnauthorized()
+  if (response.status === 401) hooks.onUnauthorized(path)
   if (!response.ok) {
     let body: unknown
     try {

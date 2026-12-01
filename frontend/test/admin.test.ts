@@ -11,7 +11,8 @@ const USERS = [
   {
     id: 2,
     username: 'lmboswell',
-    display_name: 'L',
+    email: 'lmboswell@example.com',
+    last_login_at: '2026-11-20T15:04:05Z',
     active: true,
     roles: ['auditor', 'coordinator'],
     dev_no_password: true,
@@ -56,7 +57,8 @@ describe('admin users', () => {
     const fresh = {
       id: 3,
       username: 'newbie',
-      display_name: 'New',
+      email: 'newbie@example.com',
+      last_login_at: null,
       active: true,
       roles: ['auditor'],
       dev_no_password: false,
@@ -81,7 +83,7 @@ describe('admin users', () => {
 
     const form = wrapper.get('form')
     await form.get('input[name="username"]').setValue('newbie')
-    await form.get('input[name="display_name"]').setValue('New')
+    await form.get('input[name="email"]').setValue('newbie@example.com')
     await form.get('input[value="auditor"]').setValue(true)
     await form.trigger('submit')
     await flushPromises()
@@ -93,11 +95,22 @@ describe('admin users', () => {
     )
     expect(bodyOf(call!)).toEqual({
       username: 'newbie',
-      display_name: 'New',
+      email: 'newbie@example.com',
       roles: ['auditor'],
       active: true,
     })
     expect(wrapper.text()).toContain('Created newbie.')
+    expect(
+      (
+        wrapper
+          .findAll('[data-testid="admin-email"]')
+          .at(-1)!
+          .element as HTMLInputElement
+      ).value,
+    ).toBe('newbie@example.com')
+    expect(
+      wrapper.findAll('[data-testid="admin-last-login"]').at(-1)!.text(),
+    ).toBe('—')
   })
 
   it('patches roles and active state for an existing account', async () => {
@@ -121,6 +134,12 @@ describe('admin users', () => {
     await flushPromises()
 
     const row = wrapper.get('[data-testid="admin-users"] tbody tr')
+    expect(
+      (row.get('[data-testid="admin-email"]').element as HTMLInputElement)
+        .value,
+    ).toBe('lmboswell@example.com')
+    expect(row.get('[data-testid="admin-last-login"]').text()).not.toBe('—')
+    await row.get('[data-testid="admin-email"]').setValue('new@example.com')
     await row.find('input[value="admin"]').setValue(true)
     const active = row.findAll('input[type="checkbox"]').at(-1)
     await active!.setValue(false)
@@ -131,7 +150,7 @@ describe('admin users', () => {
       String(entry[0]).endsWith('/api/v1/users/2'),
     )
     expect(bodyOf(call!)).toEqual({
-      display_name: 'L',
+      email: 'new@example.com',
       active: false,
       roles: ['auditor', 'coordinator', 'admin'],
     })

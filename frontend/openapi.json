@@ -4076,22 +4076,23 @@
       },
       "MeView": {
         "additionalProperties": true,
-        "description": "The authenticated identity plus its CSRF token (\u00a78).",
+        "description": "The session status: identity plus CSRF token when signed in (\u00a78).\n\n``authenticated=False`` is the anonymous answer (200, not 401), so\nthe SPA's session probe never produces 401 log noise on a cold\nload or on the login page.",
         "properties": {
-          "csrf_token": {
-            "title": "Csrf Token",
-            "type": "string"
-          },
-          "display_name": {
+          "authenticated": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "boolean"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Display Name"
+            "title": "Authenticated"
+          },
+          "csrf_token": {
+            "default": "",
+            "title": "Csrf Token",
+            "type": "string"
           },
           "roles": {
             "items": {
@@ -4101,15 +4102,32 @@
             "type": "array"
           },
           "username": {
-            "title": "Username",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "title": "MeView",
+        "type": "object"
+      },
+      "ModeView": {
+        "description": "The configured auth mode, so the SPA renders the right form.",
+        "properties": {
+          "auth_mode": {
+            "title": "Auth Mode",
             "type": "string"
           }
         },
         "required": [
-          "username",
-          "csrf_token"
+          "auth_mode"
         ],
-        "title": "MeView",
+        "title": "ModeView",
         "type": "object"
       },
       "NeighbourView": {
@@ -4199,6 +4217,24 @@
         "title": "Overview",
         "type": "object"
       },
+      "RequestCodeRequest": {
+        "additionalProperties": false,
+        "description": "Request-code body: the allowlisted email.",
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "RequestCodeRequest",
+        "type": "object"
+      },
       "RunSettingsView": {
         "additionalProperties": true,
         "description": "One command's effective run settings.\n\nAttributes:\n    command: The command name.\n    run: The command's run flags.\n    weights: The matcher's tier weights; only for \"match\".\n    config_path: The configuration file the flags live in.\n    editable: Whether the caller may change them.\n    saved: True when the response follows a successful write.",
@@ -4286,7 +4322,7 @@
             "title": "Active",
             "type": "boolean"
           },
-          "display_name": {
+          "email": {
             "anyOf": [
               {
                 "type": "string"
@@ -4295,7 +4331,7 @@
                 "type": "null"
               }
             ],
-            "title": "Display Name"
+            "title": "Email"
           },
           "roles": {
             "items": {
@@ -4336,7 +4372,7 @@
             ],
             "title": "Active"
           },
-          "display_name": {
+          "email": {
             "anyOf": [
               {
                 "type": "string"
@@ -4345,7 +4381,7 @@
                 "type": "null"
               }
             ],
-            "title": "Display Name"
+            "title": "Email"
           },
           "roles": {
             "anyOf": [
@@ -4384,7 +4420,7 @@
             "title": "Dev No Password",
             "type": "boolean"
           },
-          "display_name": {
+          "email": {
             "anyOf": [
               {
                 "type": "string"
@@ -4393,11 +4429,22 @@
                 "type": "null"
               }
             ],
-            "title": "Display Name"
+            "title": "Email"
           },
           "id": {
             "title": "Id",
             "type": "integer"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At"
           },
           "roles": {
             "items": {
@@ -4457,6 +4504,35 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VerifyCodeRequest": {
+        "additionalProperties": false,
+        "description": "Verify-code body: email, the 6-digit code, and remember box.",
+        "properties": {
+          "code": {
+            "pattern": "^\\d{6}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Email",
+            "type": "string"
+          },
+          "remember": {
+            "default": false,
+            "title": "Remember",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email",
+          "code"
+        ],
+        "title": "VerifyCodeRequest",
         "type": "object"
       }
     }
@@ -4638,7 +4714,7 @@
     },
     "/api/v1/auth/me": {
       "get": {
-        "description": "Return the authenticated identity and CSRF token.\n\nArgs:\n    user: The authenticated identity.\n\nReturns:\n    The identity view (the CSRF token is same-origin-readable by\n    design; the session cookie itself is HttpOnly).",
+        "description": "Return the session status: identity when signed in, else 200.\n\nThe anonymous answer is ``authenticated=False`` rather than 401:\nthe SPA probes this route on every cold load and on the login\npage, and those probes must not look like failed authorization.\n\nArgs:\n    request: The current request.\n\nReturns:\n    The identity view (the CSRF token is same-origin-readable by\n    design; the session cookie itself is HttpOnly), or the\n    anonymous status.",
         "operationId": "me_api_v1_auth_me_get",
         "responses": {
           "200": {
@@ -4653,6 +4729,98 @@
           }
         },
         "summary": "Me",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/mode": {
+      "get": {
+        "description": "Return the configured auth mode.\n\nArgs:\n    request: The current request.\n\nReturns:\n    The mode the SPA should render a login form for.",
+        "operationId": "mode_api_v1_auth_mode_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModeView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Mode",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/request-code": {
+      "post": {
+        "description": "Email one 6-digit sign-in code to an allowlisted account.\n\nArgs:\n    body: The requested email.\n    request: The current request.\n\nReturns:\n    An empty 204 response.\n\nRaises:\n    ApiError: 403 for an email outside the allowlist; 429 over the\n        rate limit; 503 when the mail account is not usable.",
+        "operationId": "request_code_api_v1_auth_request_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Code",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/verify-code": {
+      "post": {
+        "description": "Verify one emailed code and issue a session.\n\nArgs:\n    body: The email, the code, and the \"remember me\" box.\n    request: The current request.\n    response: The response receiving the cookie.\n\nReturns:\n    An empty 204 response.\n\nRaises:\n    ApiError: 401 for an unknown, wrong, or expired code; 429 when\n        the code's attempt cap or the rate limit is reached.",
+        "operationId": "verify_code_api_v1_auth_verify_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Code",
         "tags": [
           "auth"
         ]
@@ -9454,7 +9622,7 @@
     },
     "/api/v1/users/{user_id}": {
       "patch": {
-        "description": "Patch one account's display name, active flag, or roles (admin).\n\nAn admin cannot deactivate their own account (lockout guard).\n\nArgs:\n    user_id: The target user id.\n    body: The patch (omitted fields unchanged).\n    request: The current request.\n    _admin: Admin guard.\n    _csrf: CSRF guard.\n\nReturns:\n    The updated account view.\n\nRaises:\n    ApiError: 404 unknown user; 409 self-deactivation.",
+        "description": "Patch one account's email, active flag, or roles (admin).\n\nAn admin cannot deactivate their own account (lockout guard).\n\nArgs:\n    user_id: The target user id.\n    body: The patch (omitted fields unchanged).\n    request: The current request.\n    _admin: Admin guard.\n    _csrf: CSRF guard.\n\nReturns:\n    The updated account view.\n\nRaises:\n    ApiError: 404 unknown user; 409 self-deactivation.",
         "operationId": "patch_user_api_v1_users__user_id__patch",
         "parameters": [
           {

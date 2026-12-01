@@ -34,8 +34,11 @@ vi.mock('../src/api/client', () => {
 
 import { createAppRouter, routes } from '../src/router'
 import { formDirty, setDirty } from '../src/composables/useDirtyGuard'
+import { handleUnauthorized, useSessionStore } from '../src/stores/session'
+import type { Router } from 'vue-router'
 
 const ME = {
+  authenticated: true,
   username: 'cmendres',
   roles: ['auditor'],
   csrf_token: 'csrf',
@@ -58,8 +61,13 @@ function authenticated() {
 }
 
 function unauthenticated() {
-  mocks.get.mockImplementation((path: string) =>
-    Promise.reject(new Error(`unauthenticated ${path}`)),
+  mocks.get.mockImplementation(() =>
+    Promise.resolve({
+      authenticated: false,
+      username: null,
+      roles: [],
+      csrf_token: '',
+    }),
   )
 }
 
@@ -174,5 +182,64 @@ describe('router map', () => {
     await router.push('/audit/families')
     expect(router.currentRoute.value.path).toBe('/audit/families')
     expect(formDirty.value).toBe(false)
+  })
+})
+
+describe('session expiry handling', () => {
+  it('explains the bounce and keeps the page for after re-login', async () => {
+    authenticated()
+    const router = createAppRouter()
+    await router.push('/jobs/7')
+    const session = useSessionStore()
+    expect(session.authenticated).toBe(true)
+
+    // The cookie died server-side while the page stayed open.
+    unauthenticated()
+    handleUnauthorized(router, '/api/v1/jobs/7')
+
+    await vi.waitFor(() =>
+      expect(router.currentRoute.value.path).toBe('/login'),
+    )
+    expect(router.currentRoute.value.query.redirect).toBe('/jobs/7')
+    expect(session.loginError).toEqual({
+      status: 401,
+      message: 'Your session expired — sign in again.',
+    })
+    expect(session.authenticated).toBe(false)
+  })
+
+  it('stays silent for an anonymous /auth/me probe', () => {
+    const push = vi.fn()
+    const router = {
+      currentRoute: {
+        value: { path: '/audit', fullPath: '/audit' },
+      },
+      push,
+    } as unknown as Router
+    const session = useSessionStore()
+
+    handleUnauthorized(router, '/api/v1/auth/me')
+
+    expect(session.loginError).toBeNull()
+    expect(push).toHaveBeenCalledWith({
+      path: '/login',
+      query: { redirect: '/audit' },
+    })
+  })
+
+  it('does not navigate or wipe errors while already on /login', async () => {
+    unauthenticated()
+    const router = createAppRouter()
+    await router.push('/login')
+    const session = useSessionStore()
+    session.loginError = { status: 401, message: 'Code is not valid.' }
+
+    handleUnauthorized(router, '/api/v1/auth/verify-code')
+
+    expect(router.currentRoute.value.fullPath).toBe('/login')
+    expect(session.loginError).toEqual({
+      status: 401,
+      message: 'Code is not valid.',
+    })
   })
 })

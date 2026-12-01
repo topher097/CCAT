@@ -3,9 +3,25 @@
 import { api } from './client'
 import type { Schemas } from './client'
 
-export type User = Schemas['UserView']
-export type UserCreate = Schemas['UserCreate']
-export type UserPatch = Schemas['UserPatch']
+/**
+ * The `UserView` index signature makes `Omit` collapse to `unknown`, so
+ * pick the fields the admin page reads instead (regen-safe either way).
+ */
+export type User = Pick<
+  Schemas['UserView'],
+  'id' | 'username' | 'roles' | 'active' | 'dev_no_password'
+> & {
+  /** Login identity and allowlist entry (null = cannot receive codes). */
+  email?: string | null
+  /** Last successful login, ISO timestamp (null = never). */
+  last_login_at?: string | null
+}
+export type UserCreate = Omit<Schemas['UserCreate'], 'display_name'> & {
+  email?: string | null
+}
+export type UserPatch = Omit<Schemas['UserPatch'], 'display_name'> & {
+  email?: string | null
+}
 
 /** The fixed backend role matrix (D1). */
 export const ROLES = ['read_only', 'auditor', 'coordinator', 'admin'] as const

@@ -176,18 +176,112 @@ export interface paths {
         };
         /**
          * Me
-         * @description Return the authenticated identity and CSRF token.
+         * @description Return the session status: identity when signed in, else 200.
+         *
+         *     The anonymous answer is ``authenticated=False`` rather than 401:
+         *     the SPA probes this route on every cold load and on the login
+         *     page, and those probes must not look like failed authorization.
          *
          *     Args:
-         *         user: The authenticated identity.
+         *         request: The current request.
          *
          *     Returns:
          *         The identity view (the CSRF token is same-origin-readable by
-         *         design; the session cookie itself is HttpOnly).
+         *         design; the session cookie itself is HttpOnly), or the
+         *         anonymous status.
          */
         get: operations["me_api_v1_auth_me_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mode
+         * @description Return the configured auth mode.
+         *
+         *     Args:
+         *         request: The current request.
+         *
+         *     Returns:
+         *         The mode the SPA should render a login form for.
+         */
+        get: operations["mode_api_v1_auth_mode_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/request-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Code
+         * @description Email one 6-digit sign-in code to an allowlisted account.
+         *
+         *     Args:
+         *         body: The requested email.
+         *         request: The current request.
+         *
+         *     Returns:
+         *         An empty 204 response.
+         *
+         *     Raises:
+         *         ApiError: 403 for an email outside the allowlist; 429 over the
+         *             rate limit; 503 when the mail account is not usable.
+         */
+        post: operations["request_code_api_v1_auth_request_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/verify-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify Code
+         * @description Verify one emailed code and issue a session.
+         *
+         *     Args:
+         *         body: The email, the code, and the "remember me" box.
+         *         request: The current request.
+         *         response: The response receiving the cookie.
+         *
+         *     Returns:
+         *         An empty 204 response.
+         *
+         *     Raises:
+         *         ApiError: 401 for an unknown, wrong, or expired code; 429 when
+         *             the code's attempt cap or the rate limit is reached.
+         */
+        post: operations["verify_code_api_v1_auth_verify_code_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2313,7 +2407,7 @@ export interface paths {
         head?: never;
         /**
          * Patch User
-         * @description Patch one account's display name, active flag, or roles (admin).
+         * @description Patch one account's email, active flag, or roles (admin).
          *
          *     An admin cannot deactivate their own account (lockout guard).
          *
@@ -4376,19 +4470,34 @@ export interface components {
         };
         /**
          * MeView
-         * @description The authenticated identity plus its CSRF token (§8).
+         * @description The session status: identity plus CSRF token when signed in (§8).
+         *
+         *     ``authenticated=False`` is the anonymous answer (200, not 401), so
+         *     the SPA's session probe never produces 401 log noise on a cold
+         *     load or on the login page.
          */
         MeView: {
-            /** Csrf Token */
+            /** Authenticated */
+            authenticated?: boolean | null;
+            /**
+             * Csrf Token
+             * @default
+             */
             csrf_token: string;
-            /** Display Name */
-            display_name?: string | null;
             /** Roles */
             roles?: string[];
             /** Username */
-            username: string;
+            username?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * ModeView
+         * @description The configured auth mode, so the SPA renders the right form.
+         */
+        ModeView: {
+            /** Auth Mode */
+            auth_mode: string;
         };
         /**
          * NeighbourView
@@ -4443,6 +4552,14 @@ export interface components {
             season: string;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * RequestCodeRequest
+         * @description Request-code body: the allowlisted email.
+         */
+        RequestCodeRequest: {
+            /** Email */
+            email: string;
         };
         /**
          * RunSettingsView
@@ -4509,8 +4626,8 @@ export interface components {
              * @default true
              */
             active: boolean;
-            /** Display Name */
-            display_name?: string | null;
+            /** Email */
+            email?: string | null;
             /** Roles */
             roles?: ("read_only" | "auditor" | "coordinator" | "admin")[];
             /** Username */
@@ -4523,8 +4640,8 @@ export interface components {
         UserPatch: {
             /** Active */
             active?: boolean | null;
-            /** Display Name */
-            display_name?: string | null;
+            /** Email */
+            email?: string | null;
             /** Roles */
             roles?: ("read_only" | "auditor" | "coordinator" | "admin")[] | null;
         };
@@ -4540,10 +4657,12 @@ export interface components {
              * @default false
              */
             dev_no_password: boolean;
-            /** Display Name */
-            display_name?: string | null;
+            /** Email */
+            email?: string | null;
             /** Id */
             id: number;
+            /** Last Login At */
+            last_login_at?: string | null;
             /** Roles */
             roles?: string[];
             /** Username */
@@ -4563,6 +4682,21 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * VerifyCodeRequest
+         * @description Verify-code body: email, the 6-digit code, and remember box.
+         */
+        VerifyCodeRequest: {
+            /** Code */
+            code: string;
+            /** Email */
+            email: string;
+            /**
+             * Remember
+             * @default false
+             */
+            remember: boolean;
         };
     };
     responses: never;
@@ -4724,6 +4858,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MeView"];
+                };
+            };
+        };
+    };
+    mode_api_v1_auth_mode_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModeView"];
+                };
+            };
+        };
+    };
+    request_code_api_v1_auth_request_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_code_api_v1_auth_verify_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

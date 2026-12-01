@@ -21,6 +21,20 @@ router = APIRouter(
 )
 
 
+def _normalize_email(email: str | None) -> str | None:
+    """Normalize one email for storage (lowercase, stripped).
+
+    Args:
+        email: The raw email, or None.
+
+    Returns:
+        The normalized address, or None for blank/absent input.
+    """
+    if email is None:
+        return None
+    return email.strip().lower() or None
+
+
 def _view(user: User) -> UserView:
     """Render one user row.
 
@@ -33,7 +47,10 @@ def _view(user: User) -> UserView:
     return UserView(
         id=user.id,
         username=user.username,
-        display_name=user.display_name,
+        email=user.email,
+        last_login_at=(
+            user.last_login_at.isoformat() if user.last_login_at else None
+        ),
         active=user.active,
         roles=list(user.roles or []),
         dev_no_password=user.dev_no_password,
@@ -102,11 +119,18 @@ async def create_user(
             raise ApiError(
                 409, "conflict", f"user {body.username!r} already exists"
             )
+        email = _normalize_email(body.email)
+        if email is not None and await session.scalar(
+            select(User).where(User.email == email)
+        ):
+            raise ApiError(
+                409, "conflict", f"email {email!r} is already in use"
+            )
         if any(role not in ROLES for role in body.roles):
             raise ApiError(422, "invalid_input", "unknown role name")
         user = User(
             username=body.username,
-            display_name=body.display_name,
+            email=email,
             roles=list(body.roles),
             active=body.active,
             dev_no_password=False,
@@ -134,7 +158,7 @@ async def patch_user(
     _admin: AuthUser = Depends(require_roles("admin")),
     _csrf: None = Depends(require_csrf),
 ) -> UserView:
-    """Patch one account's display name, active flag, or roles (admin).
+    """Patch one account's email, active flag, or roles (admin).
 
     An admin cannot deactivate their own account (lockout guard).
 
@@ -155,8 +179,17 @@ async def patch_user(
     async with uow.session() as session:
         user = await _get_user(session, user_id)
         provided = body.model_fields_set
-        if "display_name" in provided:
-            user.display_name = body.display_name
+        if "email" in provided:
+            email = _normalize_email(body.email)
+            if email is not None:
+                taken = await session.scalar(
+                    select(User).where(User.email == email, User.id != user.id)
+                )
+                if taken is not None:
+                    raise ApiError(
+                        409, "conflict", f"email {email!r} is already in use"
+                    )
+            user.email = email
         if "roles" in provided and body.roles is not None:
             if any(role not in ROLES for role in body.roles):
                 raise ApiError(422, "invalid_input", "unknown role name")

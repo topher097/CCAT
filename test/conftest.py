@@ -24,6 +24,10 @@ def _opencode_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
 def load_test_cfg(**updates: object) -> Config:
     """Load the real season config with path overrides for tests.
 
+    The auth mode is pinned to ``dev`` because the shipped deployment
+    config may select ``otp``; tests that exercise another mode override
+    ``api`` themselves.
+
     Args:
         updates: Fields overridden on the loaded config.
 
@@ -31,6 +35,9 @@ def load_test_cfg(**updates: object) -> Config:
         A Config instance pointing at temporary paths.
     """
     config = load_config(CONFIG_PATH)
+    updates.setdefault(
+        "api", config.api.model_copy(update={"auth_mode": "dev"})
+    )
     return config.model_copy(update=updates)
 
 

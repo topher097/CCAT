@@ -129,8 +129,12 @@ def create_app(cfg: "Config", config_path: str | Path | None = None) -> FastAPI:
     app = FastAPI(
         title="CCAT API",
         version="0.1.0",
-        docs_url=f"{API_PREFIX}/docs",
-        openapi_url=f"{API_PREFIX}/openapi.json",
+        # Keep the schema and docs off the unauthenticated internet in
+        # every non-dev auth mode.
+        docs_url=f"{API_PREFIX}/docs" if cfg.api.auth_mode == "dev" else None,
+        openapi_url=(
+            f"{API_PREFIX}/openapi.json" if cfg.api.auth_mode == "dev" else None
+        ),
         lifespan=lifespan,
     )
     app.state.cfg = cfg
@@ -139,7 +143,14 @@ def create_app(cfg: "Config", config_path: str | Path | None = None) -> FastAPI:
     # skip lifespan still have it; disposal happens on shutdown.
     app.state.uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
     app.state.login_limiter = LoginRateLimiter()
+    app.state.otp_request_limiter = LoginRateLimiter(
+        limit=5, window_seconds=600
+    )
+    app.state.otp_verify_limiter = LoginRateLimiter(
+        limit=10, window_seconds=600
+    )
     app.middleware("http")(_redact_and_log)
+    app.middleware("http")(_security_headers)
     register_error_handlers(app)
     from ccat.api.auth import current_user
 
@@ -213,6 +224,27 @@ async def _redact_and_log(
     return response
 
 
+async def _security_headers(
+    request: Request, call_next: Callable[..., Any]
+) -> Any:
+    """Add the deployment's fixed security headers to every response.
+
+    Args:
+        request: The current request.
+        call_next: The rest of the stack.
+
+    Returns:
+        The downstream response with the headers set.
+    """
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "same-origin"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 def _mount_frontend(app: FastAPI) -> None:
     """Mount the built SPA when ``frontend/dist`` exists (Phase 4 hook).
 
@@ -237,10 +269,21 @@ def _mount_frontend(app: FastAPI) -> None:
                 path: The requested path.
 
             Returns:
-                The file response or index.html.
+                The file response, or index.html; unknown ``api/`` paths
+                stay a 404 so the SPA never answers for the API.
             """
             from fastapi.responses import FileResponse
 
+            if path == "api" or path.startswith("api/"):
+                return JSONResponse(
+                    status_code=404,
+                    content={
+                        "detail": {
+                            "code": "http_error",
+                            "message": "Not Found",
+                        }
+                    },
+                )
             candidate = (FRONTEND_DIST / path).resolve()
             if candidate.is_file() and candidate.is_relative_to(
                 FRONTEND_DIST.resolve()
