@@ -140,8 +140,11 @@ services:
       - |
         set -euo pipefail
         if [[ -f /run/opencode-auth.json ]]; then
-          install -m 600 -o "${OPENCODE_UID:-1000}" -g "${OPENCODE_GID:-1000}" \
-            /run/opencode-auth.json /var/lib/opencode-data/auth.json
+          # `install` is not in the image; cat+chown does the same job.
+          cat /run/opencode-auth.json > /var/lib/opencode-data/auth.json
+          chown "${OPENCODE_UID:-1000}:${OPENCODE_GID:-1000}" \
+            /var/lib/opencode-data/auth.json
+          chmod 600 /var/lib/opencode-data/auth.json
         fi
         exec /usr/local/bin/opencode-entrypoint.sh opencode serve \
           --hostname 0.0.0.0 --port 4097

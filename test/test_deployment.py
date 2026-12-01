@@ -142,7 +142,7 @@ def test_compose_opencode_server_backs_ai_screening() -> None:
     assert "opencode-data:/var/lib/opencode-data" in block
     # Host credentials are copied into the container before it drops root.
     assert "/run/opencode-auth.json" in block
-    assert "install -m 600" in block
+    assert "cat /run/opencode-auth.json" in block
     # The app and the server share one URL and one basic-auth password.
     assert "OPENCODE_BASE_URL: ${OPENCODE_BASE_URL:-http://opencode:4097}" in (
         COMPOSE
