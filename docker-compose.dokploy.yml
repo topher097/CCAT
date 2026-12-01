@@ -170,7 +170,7 @@ services:
   caddy:
     image: caddy:2-alpine
     volumes:
-      - ../files/Caddyfile.dokploy:/etc/caddy/Caddyfile:ro
+      - ./Caddyfile.dokploy:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
     networks: [dokploy-network]
