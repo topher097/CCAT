@@ -129,7 +129,7 @@ services:
       args:
         CONFIG_REPO: ${OPENCODE_CONFIG_REPO:-https://github.com/roborew/opencode-config-v2.git}
         CONFIG_REF: ${OPENCODE_CONFIG_REF:-main}
-        OPENCODE_VERSION: ${OPENCODE_VERSION:-2.3.0}
+        OPENCODE_VERSION: ${OPENCODE_VERSION:-2.4.1}
     # Fallback if Dokploy cannot build from the remote git context:
     # pre-build, push to GHCR, and swap `build:` for
     # image: ghcr.io/<you>/ccat-opencode:<tag>.

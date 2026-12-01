@@ -181,10 +181,10 @@ v2** server as a service; the app reaches it at `http://opencode:4097`
   `opencode auth login` inside the container does the same interactively.
   Until that is done the server only serves the anonymous free tier (usage
   limited) and the `opencode-go` provider answers "Invalid credential".
-- **Model.** The pinned opencode v2.3.0 serves `glm-5.3-flash` through the
-  `opencode-go` provider, not through `opencode` — that is why
-  `config/ccat_docker.json` asks for `opencode-go/glm-5.3-flash`. Check
-  what the server offers with
+- **Model.** The opencode-go provider serves key-authed models (v2.4.1 also
+  offers `beam-free`); the free anonymous tier is served under the plain
+  `opencode` provider. `config/ccat_docker.json` asks for
+  `opencode-go/glm-5.3-flash`. Check what the server offers with
   `docker compose --profile prod exec opencode opencode models`.
 - **Ordering.** `worker` waits for `condition: service_healthy` on
   `opencode`, so screening jobs never start against a cold server.
