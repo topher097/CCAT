@@ -253,6 +253,31 @@ def test_save_config_writes_and_returns_validated(tmp_path: Path) -> None:
     assert load_config(path).report.filename_prefix == "edited"
 
 
+def test_env_database_url_wins_on_save_and_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CCAT_DATABASE_URL overrides storage.database_url everywhere.
+
+    Regression: a Settings-tab save rebuilt the running config from the
+    JSON file without the env override, swapping a Postgres deployment
+    back onto the file's (ephemeral) SQLite DSN.
+    """
+    monkeypatch.setenv(
+        "CCAT_DATABASE_URL", "postgresql+asyncpg://ccat:x@pg:5432/ccat"
+    )
+    data = json.loads((ROOT / "config" / "ccat_docker.json").read_text())
+    file_url = data["storage"]["database_url"]
+    path = tmp_path / "cfg.json"
+    # File keeps its own DSN verbatim; the returned config carries the env DSN.
+    assert save_config(path, data).storage.database_url == (
+        "postgresql+asyncpg://ccat:x@pg:5432/ccat"
+    )
+    assert json.loads(path.read_text())["storage"]["database_url"] == file_url
+    assert load_config(path).storage.database_url == (
+        "postgresql+asyncpg://ccat:x@pg:5432/ccat"
+    )
+
+
 def test_save_config_invalid_leaves_file_untouched(tmp_path: Path) -> None:
     """A rejected mapping raises ConfigError with paths; file unchanged."""
     data = json.loads(CONFIG_PATH.read_text())

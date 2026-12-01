@@ -916,6 +916,20 @@ def save_config(path: str | Path, data: Mapping[str, Any]) -> Config:
         raise ConfigError(
             f"config file is not writable: {target}: {error}"
         ) from error
+    return _apply_env_database_url(cfg)
+
+
+def _apply_env_database_url(cfg: Config) -> Config:
+    """Apply the ``CCAT_DATABASE_URL`` override to one built config.
+
+    Keep the Postgres DSN in the environment, not the JSON file that
+    lives on the config volume; the environment wins wherever a
+    ``Config`` is materialized (fresh load *and* Settings-tab save, so
+    a save can never swap the running app back to the file's DSN).
+    """
+    database_url = os.environ.get("CCAT_DATABASE_URL")
+    if database_url:
+        cfg.storage.database_url = database_url
     return cfg
 
 
@@ -941,9 +955,5 @@ def load_config(path: str | Path) -> Config:
         raise ConfigError(
             f"invalid configuration in {path}: {error}"
         ) from error
-    # Keep the Postgres DSN in the environment, not the JSON file that lives
-    # on the config volume; CCAT_DATABASE_URL wins over storage.database_url.
-    database_url = os.environ.get("CCAT_DATABASE_URL")
-    if database_url:
-        cfg.storage.database_url = database_url
-    return cfg
+    # CCAT_DATABASE_URL wins over storage.database_url.
+    return _apply_env_database_url(cfg)
