@@ -134,6 +134,23 @@ async def _scalar(conn: "AsyncConnection", sql: str) -> Any:
     return result.scalar()
 
 
+def _require_sqlite(conn: "AsyncConnection") -> None:
+    """Refuse a SQLite-only read path on any other dialect.
+
+    Args:
+        conn: The connection inside the request transaction.
+
+    Raises:
+        ApiError: 400 when the runtime engine is not SQLite.
+    """
+    if conn.dialect.name != "sqlite":
+        raise ApiError(
+            400,
+            "unsupported_dialect",
+            f"not supported on {conn.dialect.name}",
+        )
+
+
 async def _total_changes(conn: "AsyncConnection") -> int:
     """Return the connection's cumulative row-change count.
 
@@ -143,6 +160,7 @@ async def _total_changes(conn: "AsyncConnection") -> int:
     Returns:
         The number of rows the connection has changed so far.
     """
+    _require_sqlite(conn)
     return int(await _scalar(conn, "SELECT total_changes()") or 0)
 
 
@@ -155,6 +173,7 @@ async def _schema_version(conn: "AsyncConnection") -> int:
     Returns:
         The cookie, which changes on every schema change.
     """
+    _require_sqlite(conn)
     return int(await _scalar(conn, "PRAGMA schema_version") or 0)
 
 
@@ -186,10 +205,14 @@ async def list_tables(
 
     Returns:
         One entry per table, ordered by name.
+
+    Raises:
+        ApiError: 400 when the runtime engine is not SQLite.
     """
     uow: UnitOfWork = request.app.state.uow
     async with uow.session() as session:
         conn = await session.connection()
+        _require_sqlite(conn)
         result = await conn.exec_driver_sql(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
             " AND name NOT LIKE 'sqlite_%' ORDER BY name"
@@ -230,8 +253,8 @@ async def run_query(
         The statement's rows (read) or its affected-row count (write).
 
     Raises:
-        ApiError: 422 empty statement; 400 invalid SQL; 403 a
-            modifying statement without ``write=true``.
+        ApiError: 422 empty statement; 400 invalid SQL or a non-SQLite
+            dialect; 403 a modifying statement without ``write=true``.
     """
     sql = body.sql.strip()
     if not sql:

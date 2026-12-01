@@ -64,7 +64,7 @@ def downgrade() -> None:
         sa.text(
             "INSERT INTO users (username, display_name, active, roles,"
             " dev_no_password, otp_enrolled)"
-            " VALUES (:username, NULL, 1, :roles, 1, 0)"
+            " VALUES (:username, NULL, true, :roles, true, false)"
         ),
         {
             "username": RETIRED_USERNAME,

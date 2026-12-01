@@ -106,15 +106,11 @@ def create_app(cfg: "Config", config_path: str | Path | None = None) -> FastAPI:
         deliberately no startup reconciliation (§1.1).
         """
         try:
-            from ccat.db.engine import create_sync_engine
+            from ccat.db.engine import create_sync_engine, sync_url_from
             from ccat.db.seed import seed_bootstrap
 
             seed_bootstrap(
-                create_sync_engine(
-                    cfg.storage.database_url.replace(
-                        "sqlite+aiosqlite", "sqlite"
-                    )
-                )
+                create_sync_engine(sync_url_from(cfg.storage.database_url))
             )
         except Exception:  # noqa: BLE001 - unmigrated DB fails later
             logger.warning(

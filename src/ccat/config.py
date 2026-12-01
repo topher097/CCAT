@@ -8,6 +8,7 @@ keys, or invalid vocabulary references (see pipeline_architecture.md §3).
 
 import json
 import logging
+import os
 import tempfile
 from collections.abc import Mapping
 from datetime import date, datetime
@@ -925,7 +926,8 @@ def load_config(path: str | Path) -> Config:
         path: Path to the JSON configuration file.
 
     Returns:
-        The validated :class:`Config`.
+        The validated :class:`Config`; ``CCAT_DATABASE_URL``, when set,
+        overrides ``storage.database_url``.
 
     Raises:
         ConfigError: If the file is missing, unparseable, or violates the
@@ -934,8 +936,14 @@ def load_config(path: str | Path) -> Config:
     path = Path(path)
     data = load_config_data(path)
     try:
-        return Config(**data)
+        cfg = Config(**data)
     except ValueError as error:
         raise ConfigError(
             f"invalid configuration in {path}: {error}"
         ) from error
+    # Keep the Postgres DSN in the environment, not the JSON file that lives
+    # on the config volume; CCAT_DATABASE_URL wins over storage.database_url.
+    database_url = os.environ.get("CCAT_DATABASE_URL")
+    if database_url:
+        cfg.storage.database_url = database_url
+    return cfg

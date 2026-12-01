@@ -52,13 +52,15 @@ def sync_url_from(async_url: str) -> str:
     """Derive the sync SQLAlchemy URL from an async one.
 
     Args:
-        async_url: URL using the ``sqlite+aiosqlite`` dialect.
+        async_url: URL using the ``sqlite+aiosqlite`` or
+            ``postgresql+asyncpg`` dialect.
 
     Returns:
-        The equivalent ``sqlite`` dialect URL; a non-aiosqlite URL
-        passes through unchanged.
+        The equivalent ``sqlite`` or ``postgresql+psycopg`` dialect URL;
+        any other URL passes through unchanged.
     """
-    return async_url.replace("sqlite+aiosqlite://", "sqlite://", 1)
+    url = async_url.replace("sqlite+aiosqlite://", "sqlite://", 1)
+    return url.replace("postgresql+asyncpg://", "postgresql+psycopg://", 1)
 
 
 def _set_pragmas(dbapi_connection: Any, _record: Any) -> None:
@@ -80,19 +82,22 @@ def _set_pragmas(dbapi_connection: Any, _record: Any) -> None:
 
 
 def create_async_engine(url: str) -> AsyncEngine:
-    """Create the async engine with PRAGMAs on every connection.
+    """Create the async engine (SQLite PRAGMAs, Postgres pre-ping).
 
     Args:
-        url: Async SQLAlchemy URL (``sqlite+aiosqlite``).
+        url: Async SQLAlchemy URL (``sqlite+aiosqlite`` or
+            ``postgresql+asyncpg``).
 
     Returns:
         The engine; pair with :func:`async_session_factory`.
     """
-    engine = _sa_create_async_engine(url)
-    # The "connect" event fires on the sync engine inside the greenlet
-    # that establishes the connection; the adapted aiosqlite cursor is
-    # synchronous from that context.
-    event.listen(engine.sync_engine, "connect", _set_pragmas)
+    is_sqlite = url.startswith("sqlite")
+    engine = _sa_create_async_engine(url, pool_pre_ping=not is_sqlite)
+    if is_sqlite:
+        # SQLite only: the "connect" event fires on the sync engine inside
+        # the greenlet that establishes the connection; the adapted
+        # aiosqlite cursor is synchronous from that context.
+        event.listen(engine.sync_engine, "connect", _set_pragmas)
     return engine
 
 
@@ -110,16 +115,20 @@ def async_session_factory(engine: AsyncEngine) -> async_sessionmaker:
 
 
 def create_sync_engine(url: str) -> Engine:
-    """Create the sync engine (Alembic, CLI importer) with PRAGMAs.
+    """Create the sync engine (Alembic, CLI importer).
+
+    PRAGMAs apply to SQLite only; Postgres gets connection pre-ping.
 
     Args:
-        url: Sync SQLAlchemy URL (``sqlite``).
+        url: Sync SQLAlchemy URL (``sqlite`` or ``postgresql+psycopg``).
 
     Returns:
         The engine with the same PRAGMAs as the async runtime path.
     """
-    engine = _sa_create_engine(url)
-    event.listen(engine, "connect", _set_pragmas)
+    is_sqlite = url.startswith("sqlite")
+    engine = _sa_create_engine(url, pool_pre_ping=not is_sqlite)
+    if is_sqlite:
+        event.listen(engine, "connect", _set_pragmas)
     return engine
 
 

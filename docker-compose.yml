@@ -26,6 +26,11 @@ x-app-env: &app-env
   # is the only LLM path in Docker.
   OPENCODE_BASE_URL: ${OPENCODE_BASE_URL:-http://opencode:4097}
   OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:-}
+  # Postgres DSN (env override wins over storage.database_url in the
+  # config JSON).  NOTE: if you set POSTGRES_PASSWORD, also set
+  # CCAT_DATABASE_URL — the DSN default below carries the fallback
+  # password "ccat-dev".
+  CCAT_DATABASE_URL: postgresql+asyncpg://ccat:${POSTGRES_PASSWORD:-ccat-dev}@postgres:5432/ccat
 
 # State lives on named volumes; the repo config file is a read-only seed
 # and the templates are read-only bind mounts.
@@ -78,6 +83,8 @@ services:
     depends_on:
       db-upgrade:
         condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8650/api/v1/healthz"]
@@ -104,6 +111,8 @@ services:
         condition: service_completed_successfully
       # Screening jobs need the LLM server; wait until it answers.
       opencode:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
     restart: unless-stopped
     stop_grace_period: 150s
@@ -177,6 +186,9 @@ services:
     command: ["ccat", "db-upgrade", "--config", "/app/config/ccat_docker.json"]
     environment: *app-env
     volumes: *app-volumes
+    depends_on:
+      postgres:
+        condition: service_healthy
     restart: "no"
     logging: *logging
 
@@ -242,6 +254,8 @@ services:
     depends_on:
       db-upgrade:
         condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8650/api/v1/healthz"]
@@ -287,8 +301,31 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  # Postgres (SQLite retired).  Data lives on the ccat-pg-data named
+  # volume; the legacy ccat-db SQLite volume stays mounted but unused
+  # until cutover is confirmed, then both the mount and CCAT_DB_DIR go.
+  # Not exposed on the host: compose-network only, matching the
+  # dokploy compose file.
+  postgres:
+    image: postgres:17-alpine
+    profiles: ["prod", "dev"]
+    environment:
+      POSTGRES_USER: ccat
+      POSTGRES_DB: ccat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ccat-dev}
+    volumes:
+      - ccat-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ccat -d ccat"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+
 volumes:
   ccat-db:
+  ccat-pg-data:
   ccat-artifacts:
   ccat-logs:
   ccat-config:
