@@ -57,7 +57,23 @@ def _snapshot(source_path: Path, dest: Path) -> Path:
     try:
         snapshot = sqlite3.connect(dest)
         try:
-            source.backup(snapshot)
+            try:
+                source.backup(snapshot)
+            except sqlite3.OperationalError as exc:
+                # A backup-API output keeps the WAL journal-mode byte but
+                # ships no -wal file; on read-only media (or a read-only
+                # mount) opening it wants -shm creation and fails. The
+                # file is a closed, complete copy — safe to open
+                # immutable, which skips wal/shm entirely.
+                if "readonly" not in str(exc) and "unable to open" not in str(
+                    exc
+                ):
+                    raise
+                source.close()
+                source = sqlite3.connect(
+                    f"file:{source_path}?mode=ro&immutable=1", uri=True
+                )
+                source.backup(snapshot)
         finally:
             snapshot.close()
     finally:
