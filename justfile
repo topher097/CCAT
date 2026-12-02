@@ -6,6 +6,7 @@
 #   just run dev        # local stack (live reload, :8443 via caddy-dev)
 #   just run img        # boot the built image and smoke-test /readyz + SPA
 #   just build-opencode # build + pin the opencode LLM server image
+#   just release major  # bump version, push main, ff the releases branch
 
 set export := true
 
@@ -51,6 +52,34 @@ build-opencode:
       --build-arg CONFIG_REF=${OPENCODE_CONFIG_REF:-main} \
       --build-arg OPENCODE_VERSION=${OPENCODE_VERSION:-2.4.1} \
       https://github.com/roborew/opencode-server.git#main
+
+# Release: bump the version (bump-my-version, major|minor|patch), push
+# main, then fast-forward the releases branch (a deploy pointer: prod
+# deploys from it, never from main).  Non-fast-forward release pushes
+# fail by construction.
+release type:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ type }}" in
+        major|minor|patch) ;;
+        *)
+            echo "unknown type '{{ type }}' (expected 'major', 'minor' or 'patch')" >&2
+            exit 2
+            ;;
+    esac
+    git fetch origin
+    test -z "$(git status --porcelain)" || { echo "tree is dirty" >&2; exit 1; }
+    [ "$(git branch --show-current)" = "main" ] || { echo "must be on main" >&2; exit 1; }
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || {
+        echo "local main is not origin/main; pull or push first" >&2
+        exit 1
+    }
+    bump-my-version bump "{{ type }}"
+    version=$(bump-my-version show current_version)
+    git push origin main
+    git push origin "main:releases"
+    git push origin "v${version}"
+    echo "released v${version}: main pushed, releases fast-forwarded, tag pushed"
 
 # Export the live database (docker volume) to a workbook:
 #   just workbook-export output/ccat_2026_live.xlsx
