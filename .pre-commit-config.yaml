@@ -36,6 +36,12 @@ repos:
       pass_filenames: false
       always_run: true
       language: system
+    - id: test-fe
+      name: vitest (frontend)
+      entry: just test-fe
+      pass_filenames: false
+      always_run: true
+      language: system
 
 
 - repo: https://github.com/kynan/nbstripout

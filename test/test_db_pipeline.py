@@ -1767,9 +1767,12 @@ def test_screen_db_cancel_preserves_completed(
     def hook(record_id: str) -> None:
         # Block c2's AI call until the test has observed c1 committed
         # and armed the cancel flag; with sequential workers the
-        # inter-child check then raises before c3 ever starts.
+        # inter-child check then raises before c3 ever starts. A
+        # timeout-free wait keeps this deterministic even under heavy
+        # xdist SQLite contention that can delay c1's commit past any
+        # fixed timeout.
         if record_id == "c2":
-            unblock.wait(timeout=10)
+            unblock.wait()
             KeyedFakeOpencode.hook = None
 
     _use_fake_ai(monkeypatch, {"c1": "null", "c2": "null", "c3": "null"})
