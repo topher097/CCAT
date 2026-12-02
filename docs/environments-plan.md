@@ -692,7 +692,101 @@ safe. The release action itself (version tag) stays a human step — see
 
 ---
 
-## 8. Appendix: Dokploy inventory (as catalogued 2026-12-01)
+## 8. Decision record: where the development environment lives (2026-12-01)
+
+Three architectures were considered for the dev lane (the one that tracks
+`main` and rehearses releases):
+
+| Option | Shape | Verdict |
+|---|---|---|
+| B | second compose service (`ccat-dev`) inside the `production` environment, **sharing the production Postgres** | rejected — failure modes below are concrete and already documented in this repo |
+| A' | second Dokploy **environment** (`development`) in project `CCAT 2026`: own Postgres resource, own compose app on `main`, own domain | chosen — this is phase 3 as written |
+| A | second Dokploy **project** ("dev") with the same content | same machinery as A' with extra UI sprawl and no added isolation boundary on one host and one Traefik; rejected as strictly worse |
+
+Dokploy models project → environments → services; an environment carries its
+own env-var store, its own database resources and its own domains, which is
+exactly the axis this split needs
+([GitLab environments](https://docs.gitlab.com/ci/environments/) models the
+same thing).
+
+### Why a shared production database is disqualifying
+
+All seven failure modes below are documented behavior of this codebase, not
+theory.
+
+1. **Revision skew stops prod cold.** Dev tracks `main`, prod tracks
+   `releases`; they hold different builds. A dev deploy migrates the shared
+   DB to a revision prod's build does not contain, and prod's next
+   `db-upgrade` raises `MigrationStateError` ("the build and the database
+   are out of step") — `api`/`worker` then refuse to start
+   (`db/engine.py:165-173`, runbook §10 documents a real occurrence).
+2. **Unreviewed migrations hit production data.** With `autoDeploy` on
+   `main`, every push runs `alembic upgrade head` against children's real
+   rows before any human makes a release decision — the exact gate
+   `main` → `releases` exists to create.
+3. **Two workers, one queue.** The job claim is a CAS update with no
+   `SKIP LOCKED` and a documented one-worker rule (runbook §11); a dev
+   worker double-claims prod jobs — double emails, double artifacts.
+4. **Job exclusivity collides.** One active pipeline-class job per season is
+   enforced at enqueue: a dev screening run makes prod's a 409.
+5. **Real side effects.** The live config ships `dispatch.enabled: true`; a
+   dev worker sends real sponsor email, and a dev API writes real
+   user/role/config rows.
+6. **PII blast radius.** A second public-ish endpoint over minors' real
+   data: one auth/RBAC regression on `main` exposes it. With a separate DB
+   the dev copy can be sanitized.
+7. **It makes the expand/contract window permanent.** Two app versions
+   against one schema is the transitional state parallel change exists to
+   keep *brief*
+   ([Fowler](https://martinfowler.com/bliki/ParallelChange.html));
+   GitLab's migration guide describes the same failure shape — stale
+   schema assumptions in processes running older code
+   ([avoiding downtime in migrations](https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations/)).
+
+### Blue-green and the database
+
+Blue-green switches the **app tier**; the data tier is what it cannot switch.
+Inside one environment the colours share that environment's database safely
+because they run the same version against expand-only migrations, and there
+is exactly one writer (the worker). Across environments the versions always
+differ, so the databases must differ too
+([Fowler, BlueGreenDeployment](https://martinfowler.com/bliki/BlueGreenDeployment.html):
+"databases can often be a challenge… separate the deployment of schema
+changes from application upgrades").
+
+### Parity is similarity, not sharing
+
+Twelve-factor factor X prescribes dev/prod parity as **the same type and
+version of every backing service**
+([12factor.net/dev-prod-parity](https://12factor.net/dev-prod-parity)) —
+the same image, the same compose file, the same Postgres 18, the same
+migration runner. It never prescribes the same *instance*: sharing one
+database is not parity, it is the production database with two audiences.
+What dev additionally needs — realistic data — is served by restoring a
+`pg_dump` of prod into dev's own Postgres (a refreshable seed, never shared
+access), with the PII caveat that non-production environments should carry
+synthetic or masked data unless they are gated as tightly as production
+([Microsoft Security](https://www.microsoft.com/en-us/security/blog/2018/07/11/p-np-cloud-data-protection-in-vulnerable-non-production-environments/)):
+the plan's decision D-3 therefore prefers a synthetic seed, with a dump
+refresh as the opt-in.
+
+### Capacity (measured 2026-12-01, after v1.0.0)
+
+2 vCPU, **5.5 GiB RAM available**, 79 GB disk free. A dev stack is
+≈0.6 GiB (api + api-b ≈ 350 MiB, worker ≈ 160 MiB, its Postgres ≈ 60 MiB,
+opencode ≈ 105 MiB if not shared with prod). Builds serialize behind
+`buildsConcurrency: 1`, so a dev deploy queues behind a prod deploy instead
+of stealing its CPU. It fits with room to spare.
+
+### What may be shared across environments
+
+Only stateless services: optionally the opencode LLM server (cross-stack DNS
+on `dokploy-network`, `OPENCODE_BASE_URL`), at the cost of coupling dev's AI
+screening to prod's server. Volumes, config and databases: never.
+
+---
+
+## 9. Appendix: Dokploy inventory (as catalogued 2026-12-01)
 
 | Thing | Value |
 |---|---|
