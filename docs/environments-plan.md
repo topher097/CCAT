@@ -694,6 +694,14 @@ safe. The release action itself (version tag) stays a human step — see
 
 ## 8. Decision record: where the development environment lives (2026-12-01)
 
+> **Executed 2026-12-02.** Environment `development` created; dev Postgres
+> resource, compose app (`ccat-dev`, branch `main`, watch-paths) and domain
+> `dev.ccat2026.com` live behind an IP allowlist (`just dev-allow <ip>`);
+> dev image tags as `ccat:dev`; dev seeds config from the repo file and runs
+> with `CCAT_DISPATCH_ENABLED=false`; GitHub webhooks created for both
+> apps (ping 200). The dev database starts empty-but-migrated; restoring a
+> prod dump remains opt-in and must sanitize the job queue first.
+
 Three architectures were considered for the dev lane (the one that tracks
 `main` and rehearses releases):
 
