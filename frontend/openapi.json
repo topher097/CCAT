@@ -4545,7 +4545,7 @@
   "paths": {
     "/api/v1/admin/db/query": {
       "post": {
-        "description": "Run one SQL statement against the live database (admin only).\n\nArgs:\n    body: The statement and the write flag.\n    request: The current request.\n    _admin: Admin guard.\n    _csrf: CSRF guard.\n\nReturns:\n    The statement's rows (read) or its affected-row count (write).\n\nRaises:\n    ApiError: 422 empty statement; 400 invalid SQL; 403 a\n        modifying statement without ``write=true``.",
+        "description": "Run one SQL statement against the live database (admin only).\n\nArgs:\n    body: The statement and the write flag.\n    request: The current request.\n    _admin: Admin guard.\n    _csrf: CSRF guard.\n\nReturns:\n    The statement's rows (read) or its affected-row count (write).\n\nRaises:\n    ApiError: 422 empty statement; 400 invalid SQL or a non-SQLite\n        dialect; 403 a modifying statement without ``write=true``.",
         "operationId": "run_query_api_v1_admin_db_query_post",
         "requestBody": {
           "content": {
@@ -4587,7 +4587,7 @@
     },
     "/api/v1/admin/db/tables": {
       "get": {
-        "description": "List every table with its columns and row count (admin only).\n\nArgs:\n    request: The current request.\n    _admin: Admin guard.\n\nReturns:\n    One entry per table, ordered by name.",
+        "description": "List every table with its columns and row count (admin only).\n\nArgs:\n    request: The current request.\n    _admin: Admin guard.\n\nReturns:\n    One entry per table, ordered by name.\n\nRaises:\n    ApiError: 400 when the runtime engine is not SQLite.",
         "operationId": "list_tables_api_v1_admin_db_tables_get",
         "responses": {
           "200": {
