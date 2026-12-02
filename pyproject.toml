@@ -45,6 +45,34 @@ ccat = "ccat:main"
 gdrive = "ccat.gdrive:cli"
 zite = "ccat.zite:cli"
 
+[tool.bumpversion]
+parse = """(?x)
+    (?P<major>0|[1-9]\\d*)\\.
+    (?P<minor>0|[1-9]\\d*)\\.
+    (?P<patch>0|[1-9]\\d*)
+"""
+serialize = [
+    #"{major}.{minor}.{patch}.{pre_l}{pre_n}", #+{short_branch_name}",
+    "{major}.{minor}.{patch}",
+]
+search = "{current_version}"
+replace = "{new_version}"
+regex = true
+ignore_missing_version = false
+ignore_missing_files = false
+tag = true
+tag_name = "v{new_version}"
+moveable_tags = [
+    "latest",
+]
+allow_dirty = false
+commit = true
+sign_tags = false
+tag_message = "Bump version: {current_version} → {new_version}"
+message = "Bump version: {current_version} → {new_version}"
+commit_args = "--no-verify"
+pre_commit_hooks = ["uv sync", "git add uv.lock"]
+
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]
 build-backend = "uv_build"
