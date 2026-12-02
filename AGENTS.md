@@ -4,6 +4,11 @@ A file for [guiding coding agents](https://agents.md/).
 
 ## Commands
 
+- **Dokploy MCP**: project config in `opencode.json` exposes the Dokploy API
+  (`@dokploy/mcp`, `deploy` preset) as the `tools.dokploy.*` tool namespace.
+  It reads `DOKPLOY_CCAT_API_KEY` from `.envrc.private`, so launch agents from
+  a direnv-enabled shell (`direnv allow` once). Deployment context:
+  `docs/environments-plan.md`.
 - **Formatting (Python)**: `pre-commit run ruff-format --all-files`
 - **Linting (Python)**: `pre-commit run ruff --all-files` (the hook runs
   `ruff check --fix`)

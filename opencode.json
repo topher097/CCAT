@@ -1,0 +1,15 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "dokploy": {
+      "type": "local",
+      "command": ["npx", "-y", "@dokploy/mcp@latest"],
+      "environment": {
+        "DOKPLOY_URL": "https://dokploy.ccat2026.com",
+        "DOKPLOY_API_KEY": "{env:DOKPLOY_CCAT_API_KEY}",
+        "DOKPLOY_TOOL_PRESET": "deploy"
+      },
+      "enabled": true
+    }
+  }
+}
