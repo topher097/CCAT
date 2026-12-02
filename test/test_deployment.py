@@ -179,8 +179,8 @@ def test_compose_opencode_server_is_pinned_not_built() -> None:
     assert "github.com/roborew/opencode-server" not in block
     assert "image: ccat-opencode:${OPENCODE_VERSION:-2.4.1}" in block
     assert "opencode-data:/var/lib/opencode-data" in block
-    assert "/run/opencode-auth.json" in block
-    assert "cat /run/opencode-auth.json" in block
+    assert "/run/opencode-auth.json" not in block
+    assert "OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}" in block
     assert "OPENCODE_BASE_URL: ${OPENCODE_BASE_URL:-http://opencode:4097}" in (
         COMPOSE
     )
@@ -227,7 +227,6 @@ def test_envrc_holds_public_settings_and_points_at_private_secrets() -> None:
         "CCAT_DEV_TAILSCALE_HOSTS",
         "CCAT_IMAGE_TAG",
         "OPENCODE_BASE_URL",
-        "OPENCODE_AUTH_FILE",
     ):
         assert re.search(rf"^export {variable}=", ENVRC, re.MULTILINE), variable
     assert "source_env .envrc.private" in ENVRC

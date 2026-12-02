@@ -167,31 +167,24 @@ v2** server as a service; the app reaches it at `http://opencode:4097`
   then requires basic auth and the same value is handed to api/worker. The
   variable is **not optional** — with an empty value opencode invents a
   random password and every client request is rejected with 401.
-- **Credentials.** The host's `~/.local/share/opencode/auth.json` (provider
-  API keys of the local opencode install) is mounted read-only at
-  `/run/opencode-auth.json` and copied into the container's own credential
-  store on every start — the host file is mode 600, so only root can read it
-  and the copy happens before the upstream entrypoint drops privileges.
-  Point `OPENCODE_AUTH_FILE` at another file to override.
-- **Account.** A key alone is not an account: opencode also needs the
-  console session that carries the workspace (`x-opencode-org-id`), and it
-  keeps that in its own store, not in `auth.json`. Copy the host's
-  credentials into the container once (the container keeps them in the
-  `opencode-data` volume):
+- **Credentials.** The provider key is an env var, not a file: both
+  `opencode` and `opencode-go` read `OPENCODE_API_KEY` (models.dev catalog
+  `env`), so compose passes `${OPENCODE_API_KEY:-}` straight into the
+  container. Generate the key in the [opencode console](https://opencode.ai/console)
+  and set it in `.envrc.private` (local) and the Dokploy env editor
+  (deployed lanes). Check it before wiring it in:
 
   ```sh
-  opencode auth export > /tmp/creds.json          # on the host
-  docker compose --profile prod cp /tmp/creds.json opencode:/tmp/creds.json
-  docker compose --profile prod exec opencode opencode auth import /tmp/creds.json
-  docker compose --profile prod restart opencode
+  curl -s -H "Authorization: Bearer $OPENCODE_API_KEY" \
+    https://opencode.ai/inference/go/v1/usage
   ```
 
-  `opencode auth login` inside the container does the same interactively.
-  Until that is done the server only serves the anonymous free tier (usage
-  limited) and the `opencode-go` provider answers "Invalid credential".
-- **Model.** The opencode-go provider serves key-authed models (v2.4.1 also
-  offers `beam-free`); the free anonymous tier is served under the plain
-  `opencode` provider. `config/ccat_docker.json` asks for
+  A 401 means the key is dead/revoked; a 403 with `EntitlementError` means
+  the key is valid but the workspace has no active Go subscription.
+- **Model.** The opencode-go provider serves key-authed models, including
+  the free `iceman-contributor-free`; the keyless anonymous free tier
+  (e.g. `opencode/iceman-free`) is served under the plain `opencode`
+  provider. `config/ccat_docker.json` asks for
   `opencode-go/glm-5.3-flash`. Check what the server offers with
   `docker compose --profile prod exec opencode opencode models`.
 - **Ordering.** `worker` waits for `condition: service_healthy` on

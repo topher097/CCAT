@@ -147,45 +147,29 @@ services:
   # Headless opencode server (the LLM behind AI screening and the clarify
   # writer).  Built once with `just build-opencode` and pinned to a local
   # tag, so a deploy never triggers a remote git build
-  # (docs/environments-plan.md D13).  v2.4.1 reads the current auth.json
-  # format and serves the opencode-go provider (2.3.0 rejects it).  Its
-  # entrypoint drops to OPENCODE_UID/GID, so the credential copy below
-  # runs first (as root).
+  # (docs/environments-plan.md D13).  v2.4.1 serves the opencode-go
+  # provider (2.3.0 rejects it).  The provider key arrives via the
+  # OPENCODE_API_KEY env var (models.dev catalog env), not an auth file.
+  # The image's CMD already serves on 0.0.0.0:4097.
   opencode:
     image: ccat-opencode:${OPENCODE_VERSION:-2.4.1}
     pull_policy: never
     working_dir: /home/opencode
-    entrypoint:
-      - /bin/bash
-      - -c
-      - |
-        set -euo pipefail
-        # The host credential file is mode 600 and owned by the host user, so
-        # only root can read it here.  Copy it into the container's own store
-        # before the upstream entrypoint drops privileges.  `install` is not
-        # in the image; cat+chown does the same job.
-        if [[ -f /run/opencode-auth.json ]]; then
-          cat /run/opencode-auth.json > /var/lib/opencode-data/auth.json
-          chown "${OPENCODE_UID:-1000}:${OPENCODE_GID:-1000}" \
-            /var/lib/opencode-data/auth.json
-          chmod 600 /var/lib/opencode-data/auth.json
-        fi
-        exec /usr/local/bin/opencode-entrypoint.sh opencode serve \
-          --hostname 0.0.0.0 --port 4097
     environment:
       OPENCODE_UID: ${OPENCODE_UID:-1000}
       OPENCODE_GID: ${OPENCODE_GID:-1000}
       # Basic auth for the server; the SDK client reads the same variable.
       # Empty -> opencode generates a random password nobody knows, so set it.
       OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:-}
+      # Provider key for the opencode/opencode-go inference providers
+      # (opencode.ai console API key).  Without it only the anonymous
+      # free tier under plain `opencode` works.
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
       XDG_DATA_HOME: /var/opencode-xdg
       OPENCODE_CONTAINER_XDG: /var/opencode-xdg
     networks: [dokploy-network]
     volumes:
       - opencode-data:/var/lib/opencode-data
-      # Host opencode credentials (provider API keys), copied in on start.
-      # Deployed lanes set OPENCODE_AUTH_FILE to the staged file.
-      - ${OPENCODE_AUTH_FILE:-${HOME:-.}/.local/share/opencode/auth.json}:/run/opencode-auth.json:ro
     healthcheck:
       # 401 = the server is up and asking for the basic-auth password.
       test: ["CMD-SHELL", "status=$$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:4097/api/info || true); test \"$$status\" = 401 -o \"$$status\" = 200"]
