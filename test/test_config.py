@@ -486,3 +486,18 @@ def test_dispatch_enabled_env_override(
     assert load_config(path).dispatch.enabled is True
     monkeypatch.delenv("CCAT_DISPATCH_ENABLED")
     assert load_config(path).dispatch.enabled is True
+
+
+def test_environment_lane_env_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``CCAT_ENVIRONMENT`` overrides ``api.environment``.
+
+    The SPA warns on a non-production lane; the name must come from the
+    environment so one image serves every lane.
+    """
+    monkeypatch.delenv("CCAT_CONFIG", raising=False)
+    monkeypatch.delenv("CCAT_ENVIRONMENT", raising=False)
+    assert load_config(CONFIG_PATH).api.environment == "production"
+    monkeypatch.setenv("CCAT_ENVIRONMENT", "development")
+    assert load_config(CONFIG_PATH).api.environment == "development"

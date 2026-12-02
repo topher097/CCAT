@@ -4,13 +4,17 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 
 import { useSessionStore } from './stores/session'
 import { useOverviewStore } from './stores/overview'
+import { fetchEnvironment, shouldWarn } from './api/environment'
 import JobPopup from './components/JobPopup.vue'
+import DevWarningModal from './components/DevWarningModal.vue'
 
 const session = useSessionStore()
 const overview = useOverviewStore()
 const router = useRouter()
 const route = useRoute()
 const online = ref(typeof navigator === 'undefined' ? true : navigator.onLine)
+/** Dev (or any non-production lane) warns its users on every app open. */
+const devWarning = ref(false)
 
 const nav = [
   { to: '/', label: 'Overview' },
@@ -53,6 +57,9 @@ onMounted(() => {
   window.addEventListener('online', onOnline)
   window.addEventListener('offline', onOffline)
   if (session.authenticated && !session.season) void session.loadSeason()
+  void fetchEnvironment().then((lane) => {
+    if (shouldWarn(lane)) devWarning.value = true
+  })
 })
 
 onUnmounted(() => {
@@ -95,6 +102,7 @@ onUnmounted(() => {
     <main class="app-main" :class="{ 'app-main--wide': route.meta.wide }">
       <RouterView />
     </main>
+    <DevWarningModal :open="devWarning" @close="devWarning = false" />
     <JobPopup />
   </div>
 </template>

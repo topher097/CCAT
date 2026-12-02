@@ -4894,6 +4894,32 @@
         ]
       }
     },
+    "/api/v1/environment": {
+      "get": {
+        "description": "Report the deployment lane name so the SPA can warn dev users.\n\nArgs:\n    request: The current request (carries the loaded config).\n\nReturns:\n    ``{\"environment\": \"<name>\"}`` \u2014 ``production`` unless the\n    deployment's environment overrides it.",
+        "operationId": "environment_api_v1_environment_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Environment Api V1 Environment Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Environment",
+        "tags": [
+          "health"
+        ]
+      }
+    },
     "/api/v1/healthz": {
       "get": {
         "description": "Liveness: the process serves requests; no dependency checks.",

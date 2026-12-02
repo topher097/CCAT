@@ -580,6 +580,9 @@ class ApiSpec(BaseModel):
 
     host: str = "127.0.0.1"
     port: int = 8650
+    # Deployment lane name surfaced to the SPA (`GET /api/v1/environment`)
+    # so a dev deployment can warn its users; never used for behaviour.
+    environment: str = "production"
     auth_mode: Literal["dev", "oidc", "otp"] = "dev"
     session_secret_env: str = "CCAT_SESSION_SECRET"
     session_ttl_hours: int = 12
@@ -932,6 +935,8 @@ def _apply_env_overrides(cfg: Config) -> Config:
       ``dispatch.enabled``.  A dev lane must not send real sponsor mail:
       the override lets one env editor flip sending off without a second
       config file.
+    - ``CCAT_ENVIRONMENT`` overrides ``api.environment`` (the lane name
+      the SPA warns about; empty leaves the config value).
 
     A containerized process (``CCAT_CONFIG`` set, as the image and
     compose always do) must not fall back to the SQLite default when the
@@ -957,6 +962,9 @@ def _apply_env_overrides(cfg: Config) -> Config:
             "yes",
             "on",
         )
+    lane = os.environ.get("CCAT_ENVIRONMENT")
+    if lane and lane.strip():
+        cfg.api.environment = lane.strip()
     return cfg
 
 

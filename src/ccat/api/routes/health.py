@@ -60,6 +60,21 @@ async def healthz() -> HealthView:
     return HealthView(status="ok")
 
 
+@router.get("/environment")
+async def environment(request: Request) -> dict[str, str]:
+    """Report the deployment lane name so the SPA can warn dev users.
+
+    Args:
+        request: The current request (carries the loaded config).
+
+    Returns:
+        ``{"environment": "<name>"}`` — ``production`` unless the
+        deployment's environment overrides it.
+    """
+    cfg: Config = request.app.state.cfg
+    return {"environment": cfg.api.environment}
+
+
 @router.get("/readyz")
 async def readyz(request: Request) -> dict[str, Any]:
     """Readiness: DB reachable, migration at head, artifact root writable.

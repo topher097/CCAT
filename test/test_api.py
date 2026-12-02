@@ -2313,7 +2313,29 @@ async def test_healthz_readyz(app: Any) -> None:
     ready = await anonymous_client.client.get("/api/v1/readyz")
     assert ready.status_code == 200
     assert ready.json()["status"] == "ok"
+    lane = await anonymous_client.client.get("/api/v1/environment")
+    assert lane.status_code == 200
+    assert lane.json() == {"environment": "production"}
     await anonymous_client.close()
+
+
+async def test_environment_lane_is_reported(app: Any) -> None:
+    """The lane name comes from the config, so dev can warn its users."""
+    cfg = app.state.cfg.model_copy(
+        update={
+            "api": app.state.cfg.api.model_copy(
+                update={"environment": "development"}
+            )
+        }
+    )
+    application = create_app(cfg)
+    client = Client(application)
+    try:
+        response = await client.client.get("/api/v1/environment")
+        assert response.status_code == 200
+        assert response.json() == {"environment": "development"}
+    finally:
+        await client.close()
 
 
 async def test_openapi_contract(app: Any, anonymous: Client) -> None:

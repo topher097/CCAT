@@ -27,8 +27,8 @@ export interface paths {
          *         The statement's rows (read) or its affected-row count (write).
          *
          *     Raises:
-         *         ApiError: 422 empty statement; 400 invalid SQL; 403 a
-         *             modifying statement without ``write=true``.
+         *         ApiError: 422 empty statement; 400 invalid SQL or a non-SQLite
+         *             dialect; 403 a modifying statement without ``write=true``.
          */
         post: operations["run_query_api_v1_admin_db_query_post"];
         delete?: never;
@@ -54,6 +54,9 @@ export interface paths {
          *
          *     Returns:
          *         One entry per table, ordered by name.
+         *
+         *     Raises:
+         *         ApiError: 400 when the runtime engine is not SQLite.
          */
         get: operations["list_tables_api_v1_admin_db_tables_get"];
         put?: never;
@@ -332,6 +335,33 @@ export interface paths {
          *             500 when the file cannot be written.
          */
         put: operations["put_config_api_v1_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/environment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Environment
+         * @description Report the deployment lane name so the SPA can warn dev users.
+         *
+         *     Args:
+         *         request: The current request (carries the loaded config).
+         *
+         *     Returns:
+         *         ``{"environment": "<name>"}`` — ``production`` unless the
+         *         deployment's environment overrides it.
+         */
+        get: operations["environment_api_v1_environment_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -4999,6 +5029,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    environment_api_v1_environment_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
         };

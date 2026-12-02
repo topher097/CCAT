@@ -35,6 +35,9 @@ x-app-env: &app-env
   # Dev lanes set this to false so a dev worker can never send real
   # sponsor mail; production leaves it unset (config file wins).
   CCAT_DISPATCH_ENABLED: ${CCAT_DISPATCH_ENABLED:-}
+  # Lane name surfaced to the SPA for the dev warning modal; production
+  # leaves it unset (default: production).
+  CCAT_ENVIRONMENT: ${CCAT_ENVIRONMENT:-}
 
 # State lives on named volumes; the repo/seed config files are read-only.
 x-app-volumes: &app-volumes
