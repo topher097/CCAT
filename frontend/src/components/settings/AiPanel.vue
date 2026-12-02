@@ -100,6 +100,7 @@ function freeLabel(entry: AiModel): string {
         <input
           v-model="testModel"
           type="text"
+          list="ai-model-options"
           :placeholder="configuredModel"
           spellcheck="false"
           data-testid="ai-test-model"
@@ -121,6 +122,9 @@ function freeLabel(entry: AiModel): string {
       testReply
     }}</pre>
 
+    <datalist v-if="models" id="ai-model-options">
+      <option v-for="entry in models" :key="entry.id" :value="entry.id" />
+    </datalist>
     <p v-if="modelsError" class="muted error" data-testid="ai-models-error">
       {{ modelsError }}
     </p>
