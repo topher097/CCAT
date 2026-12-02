@@ -916,16 +916,22 @@ def save_config(path: str | Path, data: Mapping[str, Any]) -> Config:
         raise ConfigError(
             f"config file is not writable: {target}: {error}"
         ) from error
-    return _apply_env_database_url(cfg)
+    return _apply_env_overrides(cfg)
 
 
-def _apply_env_database_url(cfg: Config) -> Config:
-    """Apply the ``CCAT_DATABASE_URL`` override to one built config.
+def _apply_env_overrides(cfg: Config) -> Config:
+    """Apply environment overrides to one built config.
 
-    Keep the Postgres DSN in the environment, not the JSON file that
-    lives on the config volume; the environment wins wherever a
-    ``Config`` is materialized (fresh load *and* Settings-tab save, so
-    a save can never swap the running app back to the file's DSN).
+    Keep deployment-specific values in the environment, not in the JSON
+    file that lives on the config volume; the environment wins wherever a
+    ``Config`` is materialized (fresh load *and* Settings-tab save, so a
+    save can never swap the running app back to the file's DSN).
+
+    - ``CCAT_DATABASE_URL`` overrides ``storage.database_url``.
+    - ``CCAT_DISPATCH_ENABLED`` (when set to 1/true/yes/on) overrides
+      ``dispatch.enabled``.  A dev lane must not send real sponsor mail:
+      the override lets one env editor flip sending off without a second
+      config file.
 
     A containerized process (``CCAT_CONFIG`` set, as the image and
     compose always do) must not fall back to the SQLite default when the
@@ -938,11 +944,18 @@ def _apply_env_database_url(cfg: Config) -> Config:
     database_url = os.environ.get("CCAT_DATABASE_URL")
     if database_url:
         cfg.storage.database_url = database_url
-        return cfg
-    if os.environ.get("CCAT_CONFIG"):
+    elif os.environ.get("CCAT_CONFIG"):
         raise ConfigError(
             "no database URL: set CCAT_DATABASE_URL — the containerized"
             " config file carries no DSN"
+        )
+    dispatch_enabled = os.environ.get("CCAT_DISPATCH_ENABLED")
+    if dispatch_enabled is not None:
+        cfg.dispatch.enabled = dispatch_enabled.strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
         )
     return cfg
 
@@ -970,4 +983,4 @@ def load_config(path: str | Path) -> Config:
             f"invalid configuration in {path}: {error}"
         ) from error
     # CCAT_DATABASE_URL wins over storage.database_url.
-    return _apply_env_database_url(cfg)
+    return _apply_env_overrides(cfg)

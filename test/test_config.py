@@ -466,3 +466,23 @@ def test_local_config_keeps_the_sqlite_default(
     monkeypatch.delenv("CCAT_DATABASE_URL", raising=False)
     config = load_config(path)
     assert config.storage.database_url.startswith("sqlite+aiosqlite:")
+
+
+def test_dispatch_enabled_env_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``CCAT_DISPATCH_ENABLED`` wins over the config file.
+
+    A dev lane must be able to switch sending off without carrying a
+    second config file (environments-plan.md §8).
+    """
+    data = json.loads(CONFIG_PATH.read_text())
+    data.setdefault("dispatch", {})["enabled"] = True
+    path = _write(tmp_path, data)
+    monkeypatch.delenv("CCAT_CONFIG", raising=False)
+    monkeypatch.setenv("CCAT_DISPATCH_ENABLED", "false")
+    assert load_config(path).dispatch.enabled is False
+    monkeypatch.setenv("CCAT_DISPATCH_ENABLED", "1")
+    assert load_config(path).dispatch.enabled is True
+    monkeypatch.delenv("CCAT_DISPATCH_ENABLED")
+    assert load_config(path).dispatch.enabled is True

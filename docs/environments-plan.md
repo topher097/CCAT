@@ -376,7 +376,7 @@ environment tracks `main`, so every push deploys and must be green.
 
 1. **Config, not files (D5, D8).**
    - `config.py` refuses to start a containerized process without a DSN:
-     `_apply_env_database_url` raises `ConfigError` when
+     `_apply_env_overrides` raises `ConfigError` when
      `CCAT_DATABASE_URL` is unset and `CCAT_CONFIG` is set (the image and
      compose always set it), so the SQLite default can never silently
      serve a deployment. Remove the SQLite DSN from

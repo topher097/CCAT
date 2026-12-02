@@ -32,6 +32,9 @@ x-app-env: &app-env
   # service; the CCAT image ships no opencode CLI.
   OPENCODE_BASE_URL: ${OPENCODE_BASE_URL:-http://opencode:4097}
   OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:-}
+  # Dev lanes set this to false so a dev worker can never send real
+  # sponsor mail; production leaves it unset (config file wins).
+  CCAT_DISPATCH_ENABLED: ${CCAT_DISPATCH_ENABLED:-}
 
 # State lives on named volumes; the repo/seed config files are read-only.
 x-app-volumes: &app-volumes
