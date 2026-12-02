@@ -7,6 +7,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import { sectionsFor, sectionBySlug, SETTINGS_SECTIONS } from '../../settings/sections'
 import { getAt, type Path } from '../../settings/tree'
 import SettingsNode from '../../components/settings/SettingsNode.vue'
+import AiPanel from '../../components/settings/AiPanel.vue'
 import SettingsSectionNav from '../../components/settings/SettingsSectionNav.vue'
 import { useSettingsStore } from '../../stores/settings'
 
@@ -59,6 +60,8 @@ function topPath(key: string): Path {
     </header>
 
     <SettingsSectionNav :sections="sections" />
+
+    <AiPanel v-if="slug === 'ai'" />
 
     <div class="section-groups">
       <div

@@ -4313,6 +4313,25 @@
         "title": "SeasonView",
         "type": "object"
       },
+      "TestPromptBody": {
+        "description": "Body of the prompt test request.",
+        "properties": {
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "prompt": {
+            "default": "Reply with exactly one word: OK",
+            "title": "Prompt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "TestPromptBody",
+        "type": "object"
+      },
       "UserCreate": {
         "additionalProperties": false,
         "description": "Create one staff account (admin only).",
@@ -4608,6 +4627,74 @@
         "summary": "List Tables",
         "tags": [
           "database"
+        ]
+      }
+    },
+    "/api/v1/ai/models": {
+      "get": {
+        "description": "List the models the opencode server offers, free ones marked.\n\nA model counts as free when every cost tier prices input and output\nat zero.\n\nArgs:\n    _admin: Admin guard.\n\nReturns:\n    ``{\"models\": [{id, name, provider, free, enabled}, ...]}``\n    sorted by id.\n\nRaises:\n    ApiError: 503 without a configured server; 502 when the server\n        cannot be reached.",
+        "operationId": "list_models_api_v1_ai_models_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Models Api V1 Ai Models Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Models",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/test": {
+      "post": {
+        "description": "Send one test prompt to one model and return the reply.\n\nArgs:\n    body: The model reference (``provider/model``) and the prompt.\n    _admin: Admin guard.\n    _csrf: CSRF guard.\n\nReturns:\n    ``{\"model\": ..., \"prompt\": ..., \"reply\": ...}``.\n\nRaises:\n    ApiError: 422 on a malformed model reference; 503 without a\n        configured server; 502 when the server or model fails.",
+        "operationId": "test_prompt_api_v1_ai_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestPromptBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Test Prompt Api V1 Ai Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Prompt",
+        "tags": [
+          "ai"
         ]
       }
     },

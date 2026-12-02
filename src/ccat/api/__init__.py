@@ -28,6 +28,9 @@ from ccat.api.routes import (
     artifacts as artifacts_routes,
 )
 from ccat.api.routes import (
+    ai as ai_routes,
+)
+from ccat.api.routes import (
     audit as audit_routes,
 )
 from ccat.api.routes import (
@@ -192,6 +195,7 @@ def create_app(cfg: "Config", config_path: str | Path | None = None) -> FastAPI:
         (clarify_routes.router, current_user),
         (audit_routes.router, current_user),
         (config_routes.router, current_user),
+        (ai_routes.router, current_user),
         (dbconsole_routes.router, current_user),
     ):
         # Router-level auth runs before route dependencies (season
