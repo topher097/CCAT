@@ -7,6 +7,7 @@
 #   just run img        # boot the built image and smoke-test /readyz + SPA
 #   just build-opencode # build + pin the opencode LLM server image
 #   just release major  # bump version, push main, ff the releases branch
+#   just dev-allow ip   # allow one more source IP on dev.ccat2026.com
 
 set export := true
 
@@ -80,6 +81,12 @@ release type:
     git push origin "main:releases"
     git push origin "v${version}"
     echo "released v${version}: main pushed, releases fast-forwarded, tag pushed"
+
+# Allow one more source IP through dev.ccat2026.com's Traefik allowlist
+# (minors' data lives in the dev database too, so dev stays gated).  The
+# middleware file is global: redirect-to-https must always be re-included.
+dev-allow ip="":
+    python3 scripts/dev_allow.py "{{ ip }}"
 
 # Export the live database (docker volume) to a workbook:
 #   just workbook-export output/ccat_2026_live.xlsx
