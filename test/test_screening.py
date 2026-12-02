@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import polars as pl
 import pytest
 
@@ -416,6 +417,50 @@ def test_screen_child_gives_up_after_second_failure(screen_cfg: Config) -> None:
     """After a failed retry the child is left unscreened (§6.2)."""
     send = lambda prompt: "still garbage"  # noqa: E731
     assert screen_child(child(), screen_cfg, send) is None
+
+
+def test_screen_targets_recreates_session_after_not_found(
+    screen_cfg: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cached session id that 404s is dropped and re-created once."""
+    import opencode
+    from opencode import SessionNotFoundError
+
+    calls = {"create": 0, "generate": 0}
+
+    class FlakySession:
+        def create(self, model: Any) -> SimpleNamespace:
+            calls["create"] += 1
+            return SimpleNamespace(id=f"ses_{calls['create']}")
+
+        def generate(self, session_id: str, prompt: str) -> SimpleNamespace:
+            calls["generate"] += 1
+            if calls["generate"] == 1:
+                request = httpx.Request("POST", "http://opencode:4097/generate")
+                raise SessionNotFoundError(
+                    f"Session not found: {session_id}",
+                    response=httpx.Response(404, request=request),
+                    body={"error": {"message": "Session not found"}},
+                )
+            return SimpleNamespace(text=json.dumps(full_response()))
+
+    class FlakyOpencode:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self.session = FlakySession()
+
+        def __enter__(self) -> "FlakyOpencode":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+    monkeypatch.setenv("OPENCODE_BASE_URL", "http://opencode:4097")
+    monkeypatch.setattr(opencode, "Opencode", FlakyOpencode)
+
+    rows = screening._screen_targets([child()], screen_cfg)
+    assert len(rows) == 1
+    assert calls["create"] == 2
+    assert calls["generate"] == 2
 
 
 class FakeOpencode:

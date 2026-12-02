@@ -1034,7 +1034,12 @@ def _screen_targets(
     Raises:
         ScreeningError: If the opencode server cannot be started.
     """
-    from opencode import Opencode, OpencodeServer, ServerStartError
+    from opencode import (
+        Opencode,
+        OpencodeServer,
+        ServerStartError,
+        SessionNotFoundError,
+    )
     from opencode.types import ModelRef
 
     model_ref = cfg.ai_screening.model
@@ -1056,17 +1061,31 @@ def _screen_targets(
         sessions: dict[int, str] = {}
         sessions_lock = threading.Lock()
 
+        def _create() -> str:
+            return client.session.create(
+                model=ModelRef(id=model_id, provider_id=provider_id)
+            ).id
+
         def send(prompt: str) -> str:
             thread_id = threading.get_ident()
             with sessions_lock:
                 session_id = sessions.get(thread_id)
             if session_id is None:
-                session_id = client.session.create(
-                    model=ModelRef(id=model_id, provider_id=provider_id)
-                ).id
+                session_id = _create()
                 with sessions_lock:
                     sessions[thread_id] = session_id
-            return client.session.generate(session_id, prompt=prompt).text
+            try:
+                return client.session.generate(session_id, prompt=prompt).text
+            except SessionNotFoundError:
+                # Cached id outlived its server (opencode restarted or was
+                # redeployed mid-job); drop it and re-create exactly once.
+                with sessions_lock:
+                    if sessions.get(thread_id) == session_id:
+                        sessions.pop(thread_id, None)
+                session_id = _create()
+                with sessions_lock:
+                    sessions[thread_id] = session_id
+                return client.session.generate(session_id, prompt=prompt).text
 
         return screen_children(
             targets,

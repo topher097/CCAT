@@ -158,6 +158,15 @@ The CCAT image ships no opencode CLI, so compose runs a headless **opencode
 v2** server as a service; the app reaches it at `http://opencode:4097`
 (`OPENCODE_BASE_URL`, set for api/worker by compose).
 
+On Dokploy, **override `OPENCODE_BASE_URL` per environment with the
+container name** (e.g. `http://compose-...-opencode-1:4097`). Every Dokploy
+stack joins the shared `dokploy-network`, where the service name `opencode`
+is a DNS alias claimed by *each* stack's opencode container — Docker
+round-robins between them, so one request can create a session on dev's
+server and the next one hit prod's (404 `SessionNotFoundError`, or a 503
+"Invalid credential" from the other environment's key). Container names are
+unique per stack, so they pin the client to the right server.
+
 - **Image.** Built by compose from
   [`roborew/opencode-server`](https://github.com/roborew/opencode-server)
   (git build context). The first build clones that repo and its config repo
