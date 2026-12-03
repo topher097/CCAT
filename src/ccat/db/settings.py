@@ -12,10 +12,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, update
+from sqlalchemy import func, select, update
 
 from ccat.db.errors import DbStoreError
-from ccat.db.models import Setting, SettingHistory
+from ccat.db.models import Setting, SettingHistory, User
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -24,6 +24,22 @@ if TYPE_CHECKING:
 
 #: The singleton row's primary key.
 SETTINGS_KEY = "current"
+
+
+def _actor_id(session: Session, username: str | None) -> int | None:
+    """Resolve one username to its user id; None for system/migration actors.
+
+    Args:
+        session: The sync session owning the write.
+        username: Username snapshot being written, or None.
+
+    Returns:
+        The matching ``users.id``, or None when the snapshot is missing,
+        not a user row, or a reserved system/migration identity.
+    """
+    if username is None or username in {"system", "migration"}:
+        return None
+    return session.scalar(select(User.id).where(User.username == username))
 
 
 @dataclass(frozen=True)
@@ -128,6 +144,7 @@ class SettingsRepository:
                 ``seen_version``; no write happens then.
         """
         next_version = seen_version + 1
+        actor_id = _actor_id(self.session, updated_by)
         result = self.session.execute(
             update(Setting)
             .where(
@@ -138,6 +155,7 @@ class SettingsRepository:
                 value=dict(value),
                 row_version=next_version,
                 updated_by=updated_by,
+                updated_by_id=actor_id,
                 updated_at=func.now(),
             )
         )
@@ -152,6 +170,7 @@ class SettingsRepository:
                 value=dict(value),
                 row_version=next_version,
                 updated_by=updated_by,
+                updated_by_id=actor_id,
             )
         )
         self.session.commit()

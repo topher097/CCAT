@@ -120,7 +120,9 @@ FINAL_CHILD_COLUMNS = frozenset(
         "audited_at",
         "row_version",
         "created_by",
+        "created_by_id",
         "last_updated_by",
+        "last_updated_by_id",
         "created_at",
         "last_updated_at",
     }
@@ -160,7 +162,9 @@ FINAL_FAMILY_COLUMNS = frozenset(
         "ignore",
         "row_version",
         "created_by",
+        "created_by_id",
         "last_updated_by",
+        "last_updated_by_id",
         "created_at",
         "last_updated_at",
     }
@@ -201,7 +205,9 @@ FINAL_SPONSOR_COLUMNS = frozenset(
         "ignore",
         "row_version",
         "created_by",
+        "created_by_id",
         "last_updated_by",
+        "last_updated_by_id",
         "created_at",
         "last_updated_at",
     }
@@ -216,9 +222,11 @@ FAMILY_HOLDS_COLUMNS = frozenset(
         "family_id",
         "note",
         "created_by",
+        "created_by_id",
         "created_at",
         "released_at",
         "released_by",
+        "released_by_id",
     }
 )
 

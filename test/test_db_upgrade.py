@@ -231,6 +231,73 @@ def test_db_upgrade_settles_walmart_claim_takeovers(tmp_path: Path) -> None:
     assert families[36] == (55, "36A")
 
 
+def test_db_upgrade_backfills_attribution_ids(tmp_path: Path) -> None:
+    """Username snapshots resolve to user ids; system actors stay NULL."""
+    from alembic import command
+    from alembic.config import Config as AlembicConfig
+
+    from ccat.db.engine import ALEMBIC_DIR
+
+    url = f"sqlite:///{tmp_path / 'ccat.sqlite3'}"
+    config = AlembicConfig()
+    config.set_main_option("script_location", str(ALEMBIC_DIR))
+    config.set_main_option("sqlalchemy.url", url)
+    command.upgrade(config, "20261202_0017")
+    connection = sqlite3.connect(tmp_path / "ccat.sqlite3")
+    connection.executescript(
+        """
+        INSERT INTO users (username, active, dev_no_password, otp_enrolled)
+        VALUES ('alice', 1, 0, 0);
+        INSERT INTO seasons (id, name, xmas_date, config_hash, config_json)
+        VALUES (1, '2026', '12/25/2026', 'hash', '{}');
+        INSERT INTO jobs (job_type, status, requester)
+        VALUES ('report', 'queued', 'alice');
+        INSERT INTO acquisition_runs (season_id, table_name, actor)
+        VALUES (1, 'child', 'alice'), (1, 'family', 'system');
+        INSERT INTO artifacts (season_id, kind, created_by)
+        VALUES (1, 'csv_export', 'migration');
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    cfg = _cfg(tmp_path)
+    db_upgrade(cfg)
+
+    path = tmp_path / "ccat.sqlite3"
+    connection = sqlite3.connect(path)
+    alice_id = connection.execute(
+        "SELECT id FROM users WHERE username = 'alice'"
+    ).fetchone()[0]
+    requester = connection.execute(
+        "SELECT requester, requester_id FROM jobs"
+    ).fetchone()
+    actors = {
+        row[0]: row[1]
+        for row in connection.execute(
+            "SELECT actor, actor_id FROM acquisition_runs"
+        )
+    }
+    artifact = connection.execute(
+        "SELECT created_by, created_by_id FROM artifacts"
+    ).fetchone()
+    connection.close()
+
+    assert requester == ("alice", alice_id)
+    assert actors == {"alice": alice_id, "system": None}
+    # The snapshot text is frozen and untouched by the migration.
+    assert artifact == ("migration", None)
+
+    # A second run is a no-op: alembic is already at head.
+    db_upgrade(cfg)
+    connection = sqlite3.connect(path)
+    assert (
+        connection.execute("SELECT requester_id FROM jobs").fetchone()[0]
+        == alice_id
+    )
+    connection.close()
+
+
 def test_cli_exposes_db_upgrade_command() -> None:
     """The Fire dispatch advertises the new command."""
     import ccat
