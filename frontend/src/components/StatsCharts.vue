@@ -1,9 +1,18 @@
 <script setup lang="ts">
 /** Live stats-report panel: daily admissions, distributions, location table. */
 
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import {
+  computed,
+  onMounted,
+  onUnmounted,
+  ref,
+  watch,
+} from 'vue'
 
-import { fetchStatsData } from '../api/statsData'
+import {
+  fetchStatsData,
+  type StatsPopulation,
+} from '../api/statsData'
 import type { StatsData, StatsTableRow } from '../api/statsData'
 
 const props = defineProps<{ season: string }>()
@@ -26,6 +35,9 @@ const error = ref<string | null>(null)
 const hiddenSeries = ref<string[]>([])
 const hoverDay = ref<number | null>(null)
 const distTip = ref<string | null>(null)
+// Which rows the statistics count: valid (non-ignored, default),
+// audit (audited only), or all rows.
+const population = ref<StatsPopulation>('valid')
 let timer: ReturnType<typeof setInterval> | null = null
 
 async function refresh(): Promise<void> {
@@ -33,7 +45,7 @@ async function refresh(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    report.value = await fetchStatsData(props.season)
+    report.value = await fetchStatsData(props.season, population.value)
   } catch (failure) {
     error.value =
       failure instanceof Error ? failure.message : 'stats data unavailable'
@@ -201,6 +213,10 @@ onMounted(async () => {
   }, POLL_MS)
 })
 
+watch(population, () => {
+  void refresh()
+})
+
 onUnmounted(() => {
   if (timer !== null) clearInterval(timer)
   timer = null
@@ -211,9 +227,21 @@ onUnmounted(() => {
   <section data-testid="stats-charts">
     <div class="status-line" style="justify-content: space-between">
       <h2 style="margin: 0">Season statistics</h2>
-      <button type="button" :disabled="loading" @click="refresh">
-        Refresh
-      </button>
+      <span class="status-line">
+        <label for="stats-population" class="muted">Rows</label>
+        <select
+          id="stats-population"
+          v-model="population"
+          data-testid="stats-population"
+        >
+          <option value="valid">valid</option>
+          <option value="audit">audit</option>
+          <option value="all">all</option>
+        </select>
+        <button type="button" :disabled="loading" @click="refresh">
+          Refresh
+        </button>
+      </span>
     </div>
 
     <p v-if="loading && !report" data-testid="stats-loading">

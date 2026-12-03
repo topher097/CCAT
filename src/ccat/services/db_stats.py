@@ -36,7 +36,11 @@ import polars as pl
 from jinja2 import Environment
 
 from ccat import stats as stats_module
-from ccat.audit.store import build_final_frame, eligible_output_rows
+from ccat.audit.store import (
+    as_bool,
+    build_final_frame,
+    eligible_output_rows,
+)
 from ccat.config import Config
 from ccat.db.artifacts import artifact_root, register_file
 from ccat.preparation import PreparationError, prepare_rows
@@ -81,12 +85,34 @@ def _eligible_frame(entity: str, rows: "list[dict[str, Any]]") -> pl.DataFrame:
     return build_final_frame(entity, eligible_output_rows(rows, entity))
 
 
+def _population_frame(
+    entity: str, rows: "list[dict[str, Any]]", population: str
+) -> pl.DataFrame:
+    """Build one typed frame for the requested population.
+
+    "all" keeps ignored rows too (the legacy eligible-output filter
+    only applies to the other populations).
+
+    Args:
+        entity: "child", "family", or "sponsor".
+        rows: The population's final rows.
+        population: "valid", "audit", or "all".
+
+    Returns:
+        The population as a typed full-schema frame.
+    """
+    if population == "all":
+        return build_final_frame(entity, rows)
+    return _eligible_frame(entity, rows)
+
+
 def _load_enriched(
     cfg: Config,
     finals: "dict[str, list[dict[str, Any]]]",
     raw_rows: "dict[str, list[dict[str, Any]]] | None" = None,
     *,
     raw: bool = False,
+    population: str = "valid",
 ) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame, "list[str]"]:
     """Read/prepare the report populations and join them (§9.6).
 
@@ -101,6 +127,8 @@ def _load_enriched(
         raw_rows: Verbatim raw rows keyed by entity (raw mode only).
         raw: Prepare the raw rows ephemerally instead of reading
             eligible finals.
+        population: "valid" (non-ignored), "audit" (audited-only), or
+            "all" (unfiltered); final mode only.
 
     Returns:
         A tuple of (enriched child frame with normalized
@@ -131,9 +159,9 @@ def _load_enriched(
         sponsor_label = "prepared sponsor rows"
         prerequisite = "acquire"
     else:
-        child = _eligible_frame("child", finals["child"])
-        family = _eligible_frame("family", finals["family"])
-        sponsor = _eligible_frame("sponsor", finals["sponsor"])
+        child = _population_frame("child", finals["child"], population)
+        family = _population_frame("family", finals["family"], population)
+        sponsor = _population_frame("sponsor", finals["sponsor"], population)
         child_label = "final_child sheet"
         family_label = "final_family sheet"
         sponsor_label = "final_sponsor sheet"
@@ -507,20 +535,29 @@ def _stats_payload(
     }
 
 
-def _audited_only(
+def _population_rows(
     finals: "dict[str, list[dict[str, Any]]]",
+    population: str,
 ) -> "dict[str, list[dict[str, Any]]]":
-    """Keep only audited rows per entity (overview statistics rule).
+    """Filter final rows per the overview population option.
 
     Args:
         finals: Complete final rows keyed by entity.
+        population: "valid" keeps non-ignored rows, "audit" keeps only
+            audited rows, "all" keeps every row.
 
     Returns:
-        The same mapping with every row whose status is not "audited"
-        dropped.
+        The same mapping with the selected population per entity.
     """
+    if population == "audit":
+        return {
+            entity: [row for row in rows if row.get("status") == "audited"]
+            for entity, rows in finals.items()
+        }
+    if population == "all":
+        return finals
     return {
-        entity: [row for row in rows if row.get("status") == "audited"]
+        entity: [row for row in rows if not as_bool(row.get("ignore"))]
         for entity, rows in finals.items()
     }
 
@@ -533,15 +570,16 @@ async def stats_data(
 ) -> "dict[str, Any]":
     """Compute the statistics report as JSON instead of HTML/PDF (§9.6).
 
-    Same source modes as :func:`stats`, but final mode counts only
-    audited entries for child, family, and sponsor (the overview
-    rule); the rendered report keeps the legacy eligible-finals rule.
-    Only the figures and artifact writing are skipped.
+    Same source modes as :func:`stats`; final mode filters rows per
+    ``population`` ("valid" non-ignored, "audit" audited-only, "all"
+    unfiltered).  Only the figures and artifact writing are skipped.
 
     Args:
         cfg: Pipeline configuration.
         actor: Requesting user/job identity.
-        options: ``raw`` (ephemeral prepared mode).
+        options: ``raw`` (ephemeral prepared mode) and ``population``
+            ("valid" non-ignored, "audit" audited-only, "all" unfiltered;
+            final mode only).
         progress: Progress reporter.
 
     Returns:
@@ -552,6 +590,7 @@ async def stats_data(
         StatsError: When the sources are unusable.
     """
     raw = bool(options.get("raw"))
+    population = str(options.get("population") or "valid")
     async with _store(cfg, actor) as repo:
         raw_data = (
             {table: await repo.raw_rows(table) for table in _ENTITIES}
@@ -560,10 +599,10 @@ async def stats_data(
         )
         finals = {entity: await repo.final_rows(entity) for entity in _ENTITIES}
     if not raw:
-        finals = _audited_only(finals)
+        finals = _population_rows(finals, population)
     progress("prepare")
     enriched, family, sponsor, locations = await asyncio.to_thread(
-        _load_enriched, cfg, finals, raw_data, raw=raw
+        _load_enriched, cfg, finals, raw_data, raw=raw, population=population
     )
     source = "prepared child rows" if raw else "final_child"
     payload = await asyncio.to_thread(

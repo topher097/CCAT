@@ -48,9 +48,15 @@ export type StatsData = {
   table: StatsTableRow[]
 }
 
+/** Overview population filter (rows the statistics count). */
+export type StatsPopulation = 'valid' | 'audit' | 'all'
+
 /** GET the computed stats-report data for one season (final mode). */
-export function fetchStatsData(season: string): Promise<StatsData> {
+export function fetchStatsData(
+  season: string,
+  population: StatsPopulation = 'valid',
+): Promise<StatsData> {
   return api.get<StatsData>(
-    `/api/v1/seasons/${encodeURIComponent(season)}/stats-data?raw=0`,
+    `/api/v1/seasons/${encodeURIComponent(season)}/stats-data?raw=0&population=${population}`,
   )
 }

@@ -203,10 +203,8 @@ async def test_stats_data_matches_report(app: Any, auditor: Client) -> None:
     }
 
 
-async def test_stats_data_counts_only_audited(
-    app: Any, auditor: Client
-) -> None:
-    """Final mode keeps audited rows; other statuses stay out."""
+async def test_stats_data_population_filters(app: Any, auditor: Client) -> None:
+    """Valid keeps non-ignored, audit keeps audited, all keeps everything."""
     await _seed_app(
         app,
         children=[
@@ -216,20 +214,34 @@ async def test_stats_data_counts_only_audited(
                 created="2026-02-01T09:00:00Z",
                 age_at_xmas=8,
             ),
-            child_row("c2", family_id=2, created="2026-02-02T09:00:00Z"),
+            child_row("c2", created="2026-02-02T09:00:00Z", age_at_xmas=8),
+            child_row(
+                "c3",
+                ignore=True,
+                created="2026-02-02T09:00:00Z",
+                age_at_xmas=8,
+            ),
         ],
         families=[family_row(1, status="audited")],
         sponsors=[],
     )
+    for population, expected in (("valid", 2), ("audit", 1), ("all", 3)):
+        response = await auditor.client.get(
+            f"/api/v1/seasons/2026/stats-data?population={population}"
+        )
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["children"] == expected, (population, data)
+        assert data["ages"] == [{"age": 8, "count": expected}]
+        assert data["table"][-1]["children"] == expected
+
+    # The default population is "valid"; unknown values fail validation.
     response = await auditor.client.get("/api/v1/seasons/2026/stats-data")
-    assert response.status_code == 200, response.text
-    data = response.json()
-    assert data["children"] == 1
-    assert data["families"] == 1
-    assert data["ages"] == [{"age": 8, "count": 1}]
-    totals = data["table"][-1]
-    assert totals["children"] == 1
-    assert totals["families"] == 1
+    assert response.json()["children"] == 2
+    response = await auditor.client.get(
+        "/api/v1/seasons/2026/stats-data?population=nope"
+    )
+    assert response.status_code == 422
 
 
 async def test_stats_data_raw_mode(app: Any, auditor: Client) -> None:

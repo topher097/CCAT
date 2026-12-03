@@ -9909,7 +9909,7 @@
     },
     "/api/v1/seasons/{season}/stats-data": {
       "get": {
-        "description": "Return the statistics report data as JSON (\u00a79.6).\n\nSame populations and calculations as the rendered report, without\nthe figures or artifacts.  A missing/unusable population answers\n200 with ``available=False`` and the reason, never a 500.\n\nArgs:\n    request: The current request.\n    user: The authenticated identity (write attribution).\n    _repo: The season-bound repository (validates/binds the season).\n    raw: 1 to use the ephemeral prepared raw snapshot.\n\nReturns:\n    The report data, or the unavailable form with empty lists and\n    zero counts.",
+        "description": "Return the statistics report data as JSON (\u00a79.6).\n\nSame populations and calculations as the rendered report, without\nthe figures or artifacts.  A missing/unusable population answers\n200 with ``available=False`` and the reason, never a 500.\n\nArgs:\n    request: The current request.\n    user: The authenticated identity (write attribution).\n    _repo: The season-bound repository (validates/binds the season).\n    raw: 1 to use the ephemeral prepared raw snapshot.\n    population: \"valid\" (non-ignored), \"audit\" (audited-only), or\n        \"all\" (unfiltered); final mode only.\n\nReturns:\n    The report data, or the unavailable form with empty lists and\n    zero counts.",
         "operationId": "stats_data_api_v1_seasons__season__stats_data_get",
         "parameters": [
           {
@@ -9929,6 +9929,21 @@
               "default": 0,
               "title": "Raw",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "population",
+            "required": false,
+            "schema": {
+              "default": "valid",
+              "enum": [
+                "valid",
+                "audit",
+                "all"
+              ],
+              "title": "Population",
+              "type": "string"
             }
           }
         ],
