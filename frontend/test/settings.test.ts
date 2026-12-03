@@ -9,6 +9,7 @@ import { bodyOf, jsonResponse, mockRoutes, mountRouted } from './helpers'
 
 const CONFIG = {
   path: 'config/ccat_2026.json',
+  row_version: 1,
   config: {
     season: '2026',
     excel_file: './output/ccat_2026.xlsx',
@@ -49,26 +50,34 @@ async function mountSettings(path: string) {
   return { wrapper, router }
 }
 
-/** The body of the last recorded PUT of the configuration tree. */
+/** The config tree of the last recorded PUT (the save envelope's payload). */
 function savedBody(fetchMock: ReturnType<typeof mockRoutes>) {
   const puts = fetchMock.mock.calls.filter(
     (entry) =>
       String(entry[0]).endsWith('/api/v1/config') &&
       String((entry[1] as RequestInit).method) === 'PUT',
   )
-  return puts.length > 0 ? bodyOf(puts[puts.length - 1]) : null
+  if (puts.length === 0) return null
+  return bodyOf(puts[puts.length - 1]).config as Record<string, unknown> | undefined
 }
 
 /** Config routes whose save echoes the stored tree back, as the API does. */
 function echoConfigRoutes(): ReturnType<typeof mockRoutes> {
   return mockRoutes([
-    (url, init) =>
-      url.endsWith('/api/v1/config') && init.method === 'PUT'
-        ? jsonResponse(200, {
-            path: CONFIG.path,
-            config: JSON.parse(String(init.body)),
-          })
-        : undefined,
+    (url, init) => {
+      if (!url.endsWith('/api/v1/config') || init.method !== 'PUT') {
+        return undefined
+      }
+      const body = bodyOf([url, init]) as {
+        config: Record<string, unknown>
+        row_version: number
+      }
+      return jsonResponse(200, {
+        path: CONFIG.path,
+        config: body.config,
+        row_version: body.row_version + 1,
+      })
+    },
     (url, init) =>
       url.endsWith('/api/v1/config') && init.method === 'GET'
         ? jsonResponse(200, CONFIG)
@@ -321,5 +330,38 @@ describe('settings', () => {
     const error = wrapper.get('[data-testid="settings-error"]')
     expect(error.text()).toContain('api.port')
     expect(error.text()).toContain('Input should be a valid integer')
+  })
+
+  it('keeps the edited value and warns when a save is stale', async () => {
+    mockRoutes([
+      (url, init) =>
+        url.endsWith('/api/v1/config') && init.method === 'PUT'
+          ? jsonResponse(409, {
+              detail: {
+                code: 'stale_version',
+                message: 'Settings were changed by someone else',
+                config: { ...CONFIG.config, season: '2028' },
+                row_version: 4,
+                errors: [],
+              },
+            })
+          : undefined,
+      (url, init) =>
+        url.endsWith('/api/v1/config') && init.method === 'GET'
+          ? jsonResponse(200, CONFIG)
+          : undefined,
+    ])
+    const { wrapper } = await mountSettings('/settings/general')
+
+    await wrapper.get('input[name="season"]').setValue('2027')
+    await wrapper.get('[data-testid="settings-save"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="settings-error"]').text()).toContain(
+      'changed on the server',
+    )
+    expect(
+      (wrapper.get('input[name="season"]').element as HTMLInputElement).value,
+    ).toBe('2027')
   })
 })

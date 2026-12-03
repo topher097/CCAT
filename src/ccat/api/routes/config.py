@@ -1,29 +1,32 @@
 """Admin configuration editing routes (admin only).
 
-The pipeline configuration lives in one JSON file.  This router hands
-the settings UI the effective tree (the file's values over the
+The pipeline configuration lives in the ``settings`` row.  This router
+hands the settings UI the effective tree (the row's values over the
 model's defaults), validates an edited copy against the configuration
-contract, writes it back atomically, and reloads the running
-configuration so a change takes effect without a restart.
+contract, guarded-saves it against the ``row_version`` the editor
+loaded, and swaps the running configuration so a change takes effect
+without a restart.
 
-Reading and writing the file is deliberately separate from the
-in-memory configuration: the file is the artifact operators edit, and
-the in-memory copy is what the request handlers use.  The reload step
-is what connects the two.
+Reading and writing the row is deliberately separate from the
+in-memory configuration: the row is the artifact operators edit, and
+the in-memory copy is what the request handlers use.  The swap is what
+connects the two.
 """
 
 import logging
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, Request
 
 from ccat.api.auth import AuthUser, record_event, require_csrf
 from ccat.api.auth import require_roles
+from ccat.api.dto import ConfigSaveRequest
 from ccat.api.errors import ApiError
 from ccat.config import ConfigError, effective_config, save_config
 from ccat.db.engine import create_async_engine
+from ccat.db.settings import SETTINGS_KEY, StaleSettingsError
 from ccat.db.uow import UnitOfWork
+from ccat.services.settings import read_settings_version
 
 if TYPE_CHECKING:
     from ccat.config import Config
@@ -35,28 +38,6 @@ router = APIRouter(
     tags=["config"],
     dependencies=[Depends(require_roles("admin"))],
 )
-
-
-def _config_path(request: Request) -> Path:
-    """Return the configuration file the running app was started with.
-
-    Args:
-        request: The current request.
-
-    Returns:
-        The configuration file path.
-
-    Raises:
-        ApiError: 500 when the app was started without a config path.
-    """
-    path = getattr(request.app.state, "config_path", None)
-    if not path:
-        raise ApiError(
-            500,
-            "config_unavailable",
-            "the running server has no configuration file path",
-        )
-    return Path(path)
 
 
 async def _reload_database(
@@ -82,78 +63,104 @@ async def _reload_database(
     logger.info("configuration changed the database URL; engine swapped")
 
 
+def _settings_version(request: Request) -> int:
+    """Return the current settings ``row_version``.
+
+    Args:
+        request: The current request.
+
+    Returns:
+        The stored version, or 0 when no row is readable yet.
+    """
+    version = read_settings_version(request.app.state.cfg.storage.database_url)
+    return version if version is not None else 0
+
+
 @router.get("")
 async def get_config(request: Request) -> dict[str, Any]:
     """Return the configuration tree the settings UI edits.
 
-    The tree is the file's own values over the model's defaults, so
-    every known setting appears — including the ones the file leaves
-    implicit — and any setting added to the file later appears without
-    a frontend change.
+    The tree is the row's own values over the model's defaults, so
+    every known setting appears — including the ones the row leaves
+    implicit — and any setting added later appears without a frontend
+    change.
 
     Args:
         request: The current request.
 
     Returns:
-        ``{"path": ..., "config": {...}}`` with the merged tree.
+        ``{"path": ..., "config": {...}, "row_version": ...}`` with the
+        merged tree and the version the editor must send back on save.
     """
-    path = _config_path(request)
-    try:
-        tree, dropped = effective_config(path, request.app.state.cfg)
-    except ConfigError as error:
-        logger.error("configuration file unreadable: %s", error)
-        raise ApiError(
-            500,
-            "config_unreadable",
-            "the configuration file could not be read",
-        ) from error
+    tree, dropped = effective_config(None, request.app.state.cfg)
     if dropped:
         logger.warning(
-            "configuration file holds keys the contract does not know; they"
+            "settings row holds keys the contract does not know; they"
             " are not editable: %s",
             ", ".join(dropped),
         )
-    return {"path": str(path), "config": tree}
+    return {
+        "path": request.app.state.config_path,
+        "config": tree,
+        "row_version": _settings_version(request),
+    }
 
 
 @router.put("")
 async def put_config(
-    body: dict[str, Any],
+    body: ConfigSaveRequest,
     request: Request,
     _admin: AuthUser = Depends(require_roles("admin")),
     _csrf: None = Depends(require_csrf),
 ) -> dict[str, Any]:
-    """Validate, save, and reload the configuration file.
+    """Validate, guarded-save, and reload the configuration row.
 
-    A rejected configuration leaves the file untouched: the contract is
+    A rejected configuration leaves the row untouched: the contract is
     checked before anything is written.
 
     Args:
-        body: The complete configuration mapping.
+        body: The complete configuration mapping and the version it
+            was loaded at.
         request: The current request.
-        _admin: Admin guard.
+        _admin: Admin guard (also the save's attribution).
         _csrf: CSRF guard.
 
     Returns:
-        ``{"path": ..., "config": {...}}`` with the saved mapping.
+        ``{"path": ..., "config": {...}, "row_version": ...}`` with the
+        saved tree.
 
     Raises:
         ApiError: 422 when the configuration violates the contract;
-            500 when the file cannot be written.
+            409 when another save already bumped the row; 500 when the
+            row cannot be written.
     """
-    path = _config_path(request)
     try:
-        cfg = save_config(path, body)
+        cfg = save_config(
+            None,
+            body.config,
+            seen_version=body.row_version,
+            updated_by=_admin.username,
+        )
+    except StaleSettingsError as error:
+        tree, _ = effective_config(None, request.app.state.cfg)
+        raise ApiError(
+            409,
+            "settings_stale",
+            "settings changed on the server since you loaded them",
+            config=tree,
+            row_version=error.row_version or 0,
+            errors=[],
+        ) from error
     except ConfigError as error:
         if error.errors:
             raise ApiError(
                 422, "invalid_config", str(error), errors=error.errors
             ) from error
-        logger.error("configuration file not writable: %s", error)
+        logger.error("settings row not writable: %s", error)
         raise ApiError(
             500,
             "config_write_failed",
-            "the configuration file could not be written",
+            "the configuration could not be written",
         ) from error
     previous = request.app.state.cfg
     request.app.state.cfg = cfg
@@ -162,12 +169,20 @@ async def put_config(
         "config_update",
         user_id=_admin.id,
         object_type="config",
-        object_id=path.name,
-        details={"sections": sorted(body)},
+        object_id=SETTINGS_KEY,
+        details={"sections": sorted(body.config)},
     )
     await _reload_database(request, previous, cfg)
-    logger.info("configuration reloaded from %s", path.name)
-    return {"path": str(path), "config": body}
+    tree, _ = effective_config(None, cfg)
+    version = _settings_version(request)
+    logger.info(
+        "configuration saved to the settings row (row_version %s)", version
+    )
+    return {
+        "path": request.app.state.config_path,
+        "config": tree,
+        "row_version": version,
+    }
 
 
 __all__ = ["router"]

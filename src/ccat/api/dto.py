@@ -150,6 +150,21 @@ class SeasonView(StrictModel):
     xmas_date: str
 
 
+class ConfigSaveRequest(StrictModel):
+    """An edited configuration tree plus the row_version it was loaded at.
+
+    Attributes:
+        config: The complete configuration tree.
+        row_version: The version the editor loaded; a save against an
+            older one is refused as stale.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    config: dict[str, Any]
+    row_version: int
+
+
 class EntityListPage(StrictModel):
     """One paginated entity list page (§5.2)."""
 
@@ -1111,7 +1126,8 @@ class RunSettingsView(StrictModel):
         command: The command name.
         run: The command's run flags.
         weights: The matcher's tier weights; only for "match".
-        config_path: The configuration file the flags live in.
+        config_path: The configuration file the flags were seeded
+            from; null in database mode.
         editable: Whether the caller may change them.
         saved: True when the response follows a successful write.
     """
@@ -1119,7 +1135,7 @@ class RunSettingsView(StrictModel):
     command: str
     run: dict[str, Any] = Field(default_factory=dict)
     weights: dict[str, Any] | None = None
-    config_path: str = ""
+    config_path: str | None = None
     editable: bool = False
     saved: bool = False
 
@@ -1400,6 +1416,7 @@ __all__ = [
     "ArtifactView",
     "ClarifyDraftView",
     "ClarifyFamilyView",
+    "ConfigSaveRequest",
     "ContactRequest",
     "DbQueryRequest",
     "DbQueryResult",

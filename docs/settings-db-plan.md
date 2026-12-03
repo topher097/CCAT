@@ -66,13 +66,15 @@ the migration seeds, not just creates. `downgrade()` drops both tables.
 ### Config loader (`src/ccat/config.py`)
 
 - `load_config(path)` keeps its signature and all ~40 call sites. It
-  gains a DB mode: when ``CCAT_CONFIG`` is unset (or a new
-  ``CCAT_SETTINGS_FROM=db`` flag is set), it loads the `current` row
-  through a short-lived sync engine built from ``CCAT_DATABASE_URL``,
-  validates with ``Config(**value)``, and applies
+  gains a DB mode: with no explicit path argument, DB mode is the
+  default whenever ``CCAT_DATABASE_URL`` is set (``CCAT_SETTINGS_FROM=file``
+  is the explicit opt-out for one-shot seed runs); it loads the
+  `current` row through a short-lived sync engine built from
+  ``CCAT_DATABASE_URL``, validates with ``Config(**value)``, and applies
   `_apply_env_overrides` exactly as today. The file path remains the
   fallback for CLI commands run before a database exists
-  (`--config JSON` still wins for one-shot runs).
+  (`--config JSON` always wins for one-shot runs), and for the first
+  boot before the migration seeds the row.
 - `save_config` becomes "validate + upsert": one transaction that
   (a) updates the `current` row
   (`... WHERE key='current' AND row_version = :seen`; zero rows
@@ -127,18 +129,19 @@ covers data + settings + users + jobs.
 
 ## Rollout order
 
-1. [ ] Alembic `0017`: create + seed tables.
-2. [ ] Settings repository + service.
-3. [ ] `config.py`: DB mode in `load_config` / guarded upsert in
+1. [x] Alembic `0017`: create + seed tables.
+2. [x] Settings repository + service.
+3. [x] `config.py`: DB mode in `load_config` / guarded upsert in
        `save_config` / row-based `effective_config`.
-4. [ ] API route: GET/PUT rework, 409 path, `app.state.cfg` swap.
-5. [ ] Worker: version-stamped reload.
-6. [ ] CLI: `--config` JSON override preserved; workbook-era commands
-       unaffected.
-7. [ ] Repoint tests: `test_config.py`, `test_config_api.py`,
-       `test_api_ai.py` (and any fixture writing JSON files) to the
-       table; keep a thin file-mode test for the seed path.
-8. [ ] Frontend: settings page sends `row_version` back, handles 409
+4. [x] API route: GET/PUT rework, 409 path, `app.state.cfg` swap.
+5. [x] Worker: version-stamped reload.
+6. [x] CLI: `--config` JSON override preserved (explicit-path file
+       mode unchanged — verified by the importer round-trip tests);
+       workbook-era commands unaffected.
+7. [x] Tests: `test_config.py` needed no repoint (explicit-path file
+       mode unchanged); `test_settings_db.py` added; API/jobs tests
+       repointed in the API lane.
+8. [x] Frontend: settings page sends `row_version` back, handles 409
        with reload-and-reapply.
 9. [ ] Docs: `docs/cutover.md` / `docs/environments-plan.md` note the
        JSON file is now seed-only.

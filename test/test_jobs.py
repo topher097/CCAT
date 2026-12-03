@@ -704,6 +704,55 @@ def test_shutdown_graceful_thread_based(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Configuration reload.
+# ---------------------------------------------------------------------------
+
+
+def test_reload_config_follows_row_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A changed settings row rebuilds the config; an unchanged one skips."""
+    monkeypatch.setenv(
+        "CCAT_DATABASE_URL",
+        f"sqlite+aiosqlite:///{tmp_path / 'ccat.sqlite3'}",
+    )
+    monkeypatch.delenv("CCAT_CONFIG", raising=False)
+    monkeypatch.delenv("CCAT_SETTINGS_FROM", raising=False)
+
+    async def main() -> None:
+        from sqlalchemy.orm import Session
+
+        from ccat.db.engine import create_sync_engine, sync_url_from
+        from ccat.db.settings import SettingsRepository
+
+        cfg = _prepare(tmp_path)
+        factory = _factory(cfg)
+        try:
+            worker = Worker(cfg, session_factory=factory)
+            unchanged = worker.cfg
+            await worker._reload_config()
+            assert worker.cfg is unchanged
+
+            engine = create_sync_engine(sync_url_from(cfg.storage.database_url))
+            try:
+                with Session(engine) as session:
+                    repo = SettingsRepository(session)
+                    tree = repo.get()
+                    assert tree is not None
+                    tree["season"] = "2027"
+                    repo.save(tree, 1, "cmendres")
+            finally:
+                engine.dispose()
+
+            await worker._reload_config()
+            assert worker.cfg.season == "2027"
+        finally:
+            await _dispose(factory)
+
+    asyncio.run(main())
+
+
+# ---------------------------------------------------------------------------
 # Observation.
 # ---------------------------------------------------------------------------
 

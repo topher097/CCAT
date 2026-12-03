@@ -260,9 +260,12 @@ def _db_is_nonempty(db_path: Path) -> bool:
             )
         ]
         for name in tables:
-            if name in {"alembic_version", "import_batches"} or name.startswith(
-                "sqlite_"
-            ):
+            if name in {
+                "alembic_version",
+                "import_batches",
+                "settings",
+                "settings_history",
+            } or name.startswith("sqlite_"):
                 continue
             row = conn.execute(f'SELECT 1 FROM "{name}" LIMIT 1').fetchone()
             if row:

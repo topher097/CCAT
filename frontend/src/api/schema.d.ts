@@ -67,6 +67,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Models
+         * @description List the models the opencode server offers, free ones marked.
+         *
+         *     A model counts as free when every cost tier prices input and output
+         *     at zero.
+         *
+         *     Args:
+         *         _admin: Admin guard.
+         *
+         *     Returns:
+         *         ``{"models": [{id, name, provider, free, enabled}, ...]}``
+         *         sorted by id.
+         *
+         *     Raises:
+         *         ApiError: 503 without a configured server; 502 when the server
+         *             cannot be reached.
+         */
+        get: operations["list_models_api_v1_ai_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Prompt
+         * @description Send one test prompt to one model and return the reply.
+         *
+         *     Args:
+         *         body: The model reference (``provider/model``) and the prompt.
+         *         _admin: Admin guard.
+         *         _csrf: CSRF guard.
+         *
+         *     Returns:
+         *         ``{"model": ..., "prompt": ..., "reply": ...}``.
+         *
+         *     Raises:
+         *         ApiError: 422 on a malformed model reference; 503 without a
+         *             configured server; 502 when the server or model fails.
+         */
+        post: operations["test_prompt_api_v1_ai_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/artifacts/{artifact_id}/download": {
         parameters: {
             query?: never;
@@ -302,37 +368,41 @@ export interface paths {
          * Get Config
          * @description Return the configuration tree the settings UI edits.
          *
-         *     The tree is the file's own values over the model's defaults, so
-         *     every known setting appears — including the ones the file leaves
-         *     implicit — and any setting added to the file later appears without
-         *     a frontend change.
+         *     The tree is the row's own values over the model's defaults, so
+         *     every known setting appears — including the ones the row leaves
+         *     implicit — and any setting added later appears without a frontend
+         *     change.
          *
          *     Args:
          *         request: The current request.
          *
          *     Returns:
-         *         ``{"path": ..., "config": {...}}`` with the merged tree.
+         *         ``{"path": ..., "config": {...}, "row_version": ...}`` with the
+         *         merged tree and the version the editor must send back on save.
          */
         get: operations["get_config_api_v1_config_get"];
         /**
          * Put Config
-         * @description Validate, save, and reload the configuration file.
+         * @description Validate, guarded-save, and reload the configuration row.
          *
-         *     A rejected configuration leaves the file untouched: the contract is
+         *     A rejected configuration leaves the row untouched: the contract is
          *     checked before anything is written.
          *
          *     Args:
-         *         body: The complete configuration mapping.
+         *         body: The complete configuration mapping and the version it
+         *             was loaded at.
          *         request: The current request.
-         *         _admin: Admin guard.
+         *         _admin: Admin guard (also the save's attribution).
          *         _csrf: CSRF guard.
          *
          *     Returns:
-         *         ``{"path": ..., "config": {...}}`` with the saved mapping.
+         *         ``{"path": ..., "config": {...}, "row_version": ...}`` with the
+         *         saved tree.
          *
          *     Raises:
          *         ApiError: 422 when the configuration violates the contract;
-         *             500 when the file cannot be written.
+         *             409 when another save already bumped the row; 500 when the
+         *             row cannot be written.
          */
         put: operations["put_config_api_v1_config_put"];
         post?: never;
@@ -569,7 +639,7 @@ export interface paths {
         head?: never;
         /**
          * Patch Run Settings
-         * @description Persist one command's run flags to the configuration file.
+         * @description Persist one command's run flags to the settings row.
          *
          *     Args:
          *         command: ``match``, ``generate``, or ``screen``.
@@ -582,8 +652,9 @@ export interface paths {
          *
          *     Raises:
          *         ApiError: 404 for an unknown command; 422 when the body or the
-         *             resulting tree violates the contract; 500 when the file
-         *             cannot be read or written.
+         *             resulting tree violates the contract; 409 when another save
+         *             already bumped the row; 500 when the row cannot be read or
+         *             written.
          */
         patch: operations["patch_run_settings_api_v1_runs__command__settings_patch"];
         trace?: never;
@@ -2558,6 +2629,23 @@ export interface components {
             updated_by?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * ConfigSaveRequest
+         * @description An edited configuration tree plus the row_version it was loaded at.
+         *
+         *     Attributes:
+         *         config: The complete configuration tree.
+         *         row_version: The version the editor loaded; a save against an
+         *             older one is refused as stale.
+         */
+        ConfigSaveRequest: {
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /** Row Version */
+            row_version: number;
         };
         /**
          * ContactRequest
@@ -4599,18 +4687,16 @@ export interface components {
          *         command: The command name.
          *         run: The command's run flags.
          *         weights: The matcher's tier weights; only for "match".
-         *         config_path: The configuration file the flags live in.
+         *         config_path: The configuration file the flags were seeded
+         *             from; null in database mode.
          *         editable: Whether the caller may change them.
          *         saved: True when the response follows a successful write.
          */
         RunSettingsView: {
             /** Command */
             command: string;
-            /**
-             * Config Path
-             * @default
-             */
-            config_path: string;
+            /** Config Path */
+            config_path?: string | null;
             /**
              * Editable
              * @default false
@@ -4645,6 +4731,19 @@ export interface components {
             xmas_date: string;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * TestPromptBody
+         * @description Body of the prompt test request.
+         */
+        TestPromptBody: {
+            /** Model */
+            model: string;
+            /**
+             * Prompt
+             * @default Reply with exactly one word: OK
+             */
+            prompt: string;
         };
         /**
          * UserCreate
@@ -4786,6 +4885,63 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DbTableView"][];
+                };
+            };
+        };
+    };
+    list_models_api_v1_ai_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    test_prompt_api_v1_ai_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestPromptBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -5005,9 +5161,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["ConfigSaveRequest"];
             };
         };
         responses: {

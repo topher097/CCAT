@@ -320,6 +320,27 @@
         "title": "ClarifyFamilyView",
         "type": "object"
       },
+      "ConfigSaveRequest": {
+        "additionalProperties": false,
+        "description": "An edited configuration tree plus the row_version it was loaded at.\n\nAttributes:\n    config: The complete configuration tree.\n    row_version: The version the editor loaded; a save against an\n        older one is refused as stale.",
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "row_version": {
+            "title": "Row Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "config",
+          "row_version"
+        ],
+        "title": "ConfigSaveRequest",
+        "type": "object"
+      },
       "ContactRequest": {
         "additionalProperties": false,
         "description": "Contact-flag action body; ``null`` is rejected (422).",
@@ -4237,16 +4258,22 @@
       },
       "RunSettingsView": {
         "additionalProperties": true,
-        "description": "One command's effective run settings.\n\nAttributes:\n    command: The command name.\n    run: The command's run flags.\n    weights: The matcher's tier weights; only for \"match\".\n    config_path: The configuration file the flags live in.\n    editable: Whether the caller may change them.\n    saved: True when the response follows a successful write.",
+        "description": "One command's effective run settings.\n\nAttributes:\n    command: The command name.\n    run: The command's run flags.\n    weights: The matcher's tier weights; only for \"match\".\n    config_path: The configuration file the flags were seeded\n        from; null in database mode.\n    editable: Whether the caller may change them.\n    saved: True when the response follows a successful write.",
         "properties": {
           "command": {
             "title": "Command",
             "type": "string"
           },
           "config_path": {
-            "default": "",
-            "title": "Config Path",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Path"
           },
           "editable": {
             "default": false,
@@ -4915,7 +4942,7 @@
     },
     "/api/v1/config": {
       "get": {
-        "description": "Return the configuration tree the settings UI edits.\n\nThe tree is the file's own values over the model's defaults, so\nevery known setting appears \u2014 including the ones the file leaves\nimplicit \u2014 and any setting added to the file later appears without\na frontend change.\n\nArgs:\n    request: The current request.\n\nReturns:\n    ``{\"path\": ..., \"config\": {...}}`` with the merged tree.",
+        "description": "Return the configuration tree the settings UI edits.\n\nThe tree is the row's own values over the model's defaults, so\nevery known setting appears \u2014 including the ones the row leaves\nimplicit \u2014 and any setting added later appears without a frontend\nchange.\n\nArgs:\n    request: The current request.\n\nReturns:\n    ``{\"path\": ..., \"config\": {...}, \"row_version\": ...}`` with the\n    merged tree and the version the editor must send back on save.",
         "operationId": "get_config_api_v1_config_get",
         "responses": {
           "200": {
@@ -4937,15 +4964,13 @@
         ]
       },
       "put": {
-        "description": "Validate, save, and reload the configuration file.\n\nA rejected configuration leaves the file untouched: the contract is\nchecked before anything is written.\n\nArgs:\n    body: The complete configuration mapping.\n    request: The current request.\n    _admin: Admin guard.\n    _csrf: CSRF guard.\n\nReturns:\n    ``{\"path\": ..., \"config\": {...}}`` with the saved mapping.\n\nRaises:\n    ApiError: 422 when the configuration violates the contract;\n        500 when the file cannot be written.",
+        "description": "Validate, guarded-save, and reload the configuration row.\n\nA rejected configuration leaves the row untouched: the contract is\nchecked before anything is written.\n\nArgs:\n    body: The complete configuration mapping and the version it\n        was loaded at.\n    request: The current request.\n    _admin: Admin guard (also the save's attribution).\n    _csrf: CSRF guard.\n\nReturns:\n    ``{\"path\": ..., \"config\": {...}, \"row_version\": ...}`` with the\n    saved tree.\n\nRaises:\n    ApiError: 422 when the configuration violates the contract;\n        409 when another save already bumped the row; 500 when the\n        row cannot be written.",
         "operationId": "put_config_api_v1_config_put",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "title": "Body",
-                "type": "object"
+                "$ref": "#/components/schemas/ConfigSaveRequest"
               }
             }
           },
@@ -5282,7 +5307,7 @@
         ]
       },
       "patch": {
-        "description": "Persist one command's run flags to the configuration file.\n\nArgs:\n    command: ``match``, ``generate``, or ``screen``.\n    body: The command's run flags.\n    request: The current request.\n    user: The authenticated editor.\n\nReturns:\n    The saved run settings.\n\nRaises:\n    ApiError: 404 for an unknown command; 422 when the body or the\n        resulting tree violates the contract; 500 when the file\n        cannot be read or written.",
+        "description": "Persist one command's run flags to the settings row.\n\nArgs:\n    command: ``match``, ``generate``, or ``screen``.\n    body: The command's run flags.\n    request: The current request.\n    user: The authenticated editor.\n\nReturns:\n    The saved run settings.\n\nRaises:\n    ApiError: 404 for an unknown command; 422 when the body or the\n        resulting tree violates the contract; 409 when another save\n        already bumped the row; 500 when the row cannot be read or\n        written.",
         "operationId": "patch_run_settings_api_v1_runs__command__settings_patch",
         "parameters": [
           {

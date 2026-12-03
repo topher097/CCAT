@@ -36,11 +36,15 @@ from sqlalchemy import (
     text,
     true,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
     mapped_column,
 )
+
+#: JSON document column: JSONB on PostgreSQL, plain JSON on SQLite.
+JSON_DOCUMENT = JSON().with_variant(JSONB(), "postgresql")
 
 NAMING_CONVENTION: dict[str, str] = {
     "ix": "ix_%(column_0_label)s",
@@ -1172,3 +1176,38 @@ class SponsorSendAttempt(Base):
     started_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
     finished_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
     error: OptionalStr = mapped_column(Text)
+
+
+class Setting(Base):
+    """The application configuration tree, one singleton row.
+
+    ``key`` is always ``'current'``; the whole validated ``Config``
+    tree lives in the JSON document.  ``row_version`` guards concurrent
+    admin saves (first wins, the second reloads and reapplies).
+    """
+
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(JSON_DOCUMENT, nullable=False)
+    row_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("1")
+    )
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class SettingHistory(Base):
+    """One saved settings document, appended by every successful save."""
+
+    __tablename__ = "settings_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(JSON_DOCUMENT, nullable=False)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

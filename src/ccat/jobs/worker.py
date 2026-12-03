@@ -43,6 +43,7 @@ from ccat.jobs.errors import (
 from ccat.jobs.handlers import HANDLERS, error_json
 from ccat.jobs.logs import JobLogHandler, LogBuffer
 from ccat.jobs.registry import JobContext
+from ccat.services.settings import read_settings_version
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -87,8 +88,8 @@ class Worker:
             stop: Graceful-stop event; a fresh one is created when
                 omitted (set it from a signal handler or another
                 thread).
-            config_path: The configuration file to watch; an edited
-                file is picked up between jobs.
+            config_path: Retained for the CLI entry point; reload follows
+                the settings row, not a file.
         """
         self.cfg = cfg
         self.spec = cfg.worker
@@ -103,8 +104,7 @@ class Worker:
         else:
             self._engine = None
             self._session_factory = session_factory
-        self._config_path = Path(config_path) if config_path else None
-        self._config_mtime = self._watched_mtime()
+        self._config_version = read_settings_version(cfg.storage.database_url)
         self._cancel = CancelState()
         self._current: asyncio.Task[Any] | None = None
         self._pending: set[asyncio.Task[Any]] = set()
@@ -156,42 +156,30 @@ class Worker:
             if self._owns_engine and self._engine is not None:
                 await self._engine.dispose()
 
-    def _watched_mtime(self) -> float | None:
-        """Return the watched configuration file's mtime, if readable.
-
-        Returns:
-            The modification time, or None when there is no watched
-            file or it cannot be stat'ed.
-        """
-        if self._config_path is None:
-            return None
-        try:
-            return self._config_path.stat().st_mtime
-        except OSError:
-            return None
-
     async def _reload_config(self) -> None:
-        """Pick up an edited configuration file between jobs.
+        """Pick up a settings save between jobs.
 
-        Reloading between jobs (never mid-job) keeps a running pipeline
-        on one configuration.  A file that fails validation is ignored
-        and retried on the next change, so a bad edit never stops the
-        worker.
+        The settings row's ``row_version`` stamps the running
+        configuration: only a changed version rebuilds the ``Config``,
+        and the rebuild reapplies the environment overrides so a save
+        can never swap the worker's DSN or re-enable dispatch.  A tree
+        that fails validation is ignored and retried on the next poll,
+        so a bad save never stops the worker.
         """
-        if self._config_path is None:
+        version = await asyncio.to_thread(
+            read_settings_version, self.cfg.storage.database_url
+        )
+        if version is None or version == self._config_version:
             return
-        mtime = self._watched_mtime()
-        if mtime is None or mtime == self._config_mtime:
-            return
-        self._config_mtime = mtime
         try:
-            cfg = load_config(self._config_path)
+            cfg = await asyncio.to_thread(load_config)
         except ConfigError:
             logger.warning(
                 "configuration reload failed; keeping the running config",
                 exc_info=True,
             )
             return
+        self._config_version = version
         if (
             self._owns_engine
             and cfg.storage.database_url != self.cfg.storage.database_url
@@ -199,7 +187,10 @@ class Worker:
             await self._swap_database(cfg.storage.database_url)
         self.cfg = cfg
         self.spec = cfg.worker
-        logger.info("reloaded configuration from %s", self._config_path.name)
+        logger.info(
+            "reloaded configuration from the settings row (row_version %s)",
+            version,
+        )
 
     async def _swap_database(self, url: str) -> None:
         """Rebuild the engine after the configured database URL changed.
