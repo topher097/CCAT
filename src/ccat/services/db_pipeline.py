@@ -58,6 +58,7 @@ from ccat.match import (
     special_needs_weight,
 )
 from ccat.preparation import (
+    detect_sponsor_claim_contests,
     dob_notes_by_child,
     duplicate_note,
     prepare_rows,
@@ -98,6 +99,7 @@ if TYPE_CHECKING:
 
     from ccat.config import Config
     from ccat.db.repositories import SeasonStoreRepository
+    from ccat.preparation import Preparation
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +192,45 @@ def _apply_angel_claims(
         )
     apply_family_summary(reconciled["family"], reconciled["child"])
     apply_sponsor_summary(reconciled["sponsor"], reconciled["child"])
+
+
+def _flag_angel_conflicts(
+    reconciled: "dict[str, list[dict[str, Any]]]",
+    preparation: "Preparation",
+) -> None:
+    """Flag the sponsors of unsettleable angel-claim contests.
+
+    The claim placement has settled every contest it can; what remains
+    — two specific sponsors interested in one angel id, by claim or by
+    placement — enters the duplicate log, and each member carries the
+    pending-duplicate flag so the match pools refuse them until the
+    Duplications section resolves the group.
+
+    Args:
+        reconciled: The reconciled final stores, updated in place.
+        preparation: The prepared rows carrying the duplicate log.
+    """
+    conflicts = detect_sponsor_claim_contests(
+        reconciled["sponsor"], reconciled["child"]
+    )
+    seen = {
+        (str(row.get("sheet") or ""), str(row.get("group_key") or ""))
+        for row in preparation.duplicate_log
+    }
+    fresh = [
+        row
+        for row in conflicts
+        if (str(row["sheet"]), str(row["group_key"])) not in seen
+    ]
+    if not fresh:
+        return
+    preparation.duplicate_log.extend(fresh)
+    flagged = {str(row.get("zite_record_id") or "") for row in fresh}
+    for row in reconciled["sponsor"]:
+        if str(row.get("zite_record_id") or "") in flagged and not as_bool(
+            row.get("potential_duplicate")
+        ):
+            row["potential_duplicate"] = True
 
 
 def validate_screen_options(
@@ -764,6 +805,7 @@ async def screen(
                 True,
             )
         _apply_angel_claims(reconciled)
+        _flag_angel_conflicts(reconciled, preparation)
         for entity in _ENTITIES:
             await repo.commit_finals(
                 "screen", entity, _unversioned(reconciled[entity]), actor
@@ -1155,10 +1197,22 @@ def _match_compute(
         (dict(row) for row in eligible_output_rows(stored_family, "family")),
         key=lambda row: row["family_id"],
     )
+    eligible_sponsors = eligible_output_rows(stored_sponsor, "sponsor")
     sponsor_pool = sorted(
-        (dict(row) for row in eligible_output_rows(stored_sponsor, "sponsor")),
+        (
+            dict(row)
+            for row in eligible_sponsors
+            if not as_bool(row.get("potential_duplicate"))
+        ),
         key=lambda row: row["sponsor_id"],
     )
+    held_back = len(eligible_sponsors) - len(sponsor_pool)
+    if held_back:
+        logger.warning(
+            "excluding %d sponsor(s) pending duplicate review from the"
+            " match pool",
+            held_back,
+        )
     if not family_pool or not sponsor_pool:
         raise MatchError(
             "final_family/final_sponsor stores are empty or contain no"

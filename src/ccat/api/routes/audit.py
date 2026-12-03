@@ -699,6 +699,12 @@ def _detail_routes(segment: str, entity: str) -> None:
             )
         except StaleRowVersionError as error:
             return await _stale_response(repo, entity, key, error)
+        if entity == "sponsor" and "prior_assigned_angel_ids" in provided:
+            # The claim on the audit page places its angel right away;
+            # a contested claim queues a duplication group instead.
+            await db_duplications.apply_sponsor_angel_claims(
+                repo, user.username, int(key)
+            )
         return await _entity_detail(entity, key, request, repo)
 
     @router.post(

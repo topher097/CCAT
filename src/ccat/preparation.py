@@ -39,6 +39,32 @@ logger = logging.getLogger(__name__)
 _TABLE_NAMES = ("sponsor", "family", "child")
 
 
+def _flag(value: Any) -> bool:
+    """Coerce a row flag to bool (same rule as audit.store.as_bool).
+
+    Local copy: this module stays pure of audit-store imports.
+    """
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    if isinstance(value, int | float):
+        return value != 0
+    return str(value).strip().lower() in {"true", "1"}
+
+
+def _int_or_none(value: Any) -> int | None:
+    """Coerce a row value to int (same rule as audit.store._as_int)."""
+    if value is None or (isinstance(value, str) and value.strip() == ""):
+        return None
+    if isinstance(value, bool):
+        return int(value)
+    try:
+        return int(float(value)) if isinstance(value, float) else int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 class PreparationError(Exception):
     """Raised when raw input cannot be prepared safely."""
 
@@ -327,45 +353,71 @@ def detect_sponsor_claim_contests(
     sponsor_rows: list[dict[str, Any]],
     child_rows: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Detect sponsors claiming the same Assigned Angel ID.
+    """Detect sponsors holding or claiming the same Assigned Angel ID.
 
     A sponsor's ``prior_assigned_angel_ids`` is the free-text list of
     children it claims (the Zite "Assigned Angel ID Code").  When two
-    specific sponsors claim the same angel id, only one of them can
-    hold that child, so the claim is a contest the audit has to settle:
-    the surviving sponsor keeps the claim and the loser is ignored.  A
-    contest a specific sponsor wins over generic store placeholders
-    settles itself (the takeover rule), so it is not reported.
+    specific sponsors are interested in the same angel id — one claims
+    it, one already holds the placed child, or both claim it — only one
+    of them can keep that child, so the interest is a contest the audit
+    has to settle: the surviving sponsor keeps the angel and the loser
+    is ignored.  A contest a specific sponsor wins over generic store
+    placeholders settles itself (the takeover rule), so it is not
+    reported.
 
     Claims that name no known child are left alone (the matcher already
-    drops them), and claimants that all share one email are the same
-    person twice, which the email duplicate group already owns.
+    drops them), and contest members that all share one email are the
+    same person twice, which the email duplicate group already owns.
 
     Args:
-        sponsor_rows: Cleaned sponsor rows.
-        child_rows: Child rows carrying their angel ids.
+        sponsor_rows: Sponsor rows (claims and placements).
+        child_rows: Child rows carrying their angel ids and placements.
 
     Returns:
-        Duplicate-log rows, one per claimant of a contested angel id.
+        Duplicate-log rows, one per member of a contested angel id.
     """
     known_angels = {
-        str(row.get("angel_id")) for row in child_rows if row.get("angel_id")
+        str(row.get("angel_id"))
+        for row in child_rows
+        if row.get("angel_id") and not _flag(row.get("ignore"))
     }
-    claimants: dict[str, list[dict[str, Any]]] = {}
+    sponsors_by_id = {
+        _int_or_none(row.get("sponsor_id")): row
+        for row in sponsor_rows
+        if _int_or_none(row.get("sponsor_id")) is not None
+    }
+    # Members per angel id, keyed by zite_record_id so a sponsor that
+    # both claims and holds the angel joins the contest once.
+    members: dict[str, dict[str, dict[str, Any]]] = {}
     for row in sponsor_rows:
+        if _flag(row.get("ignore")):
+            continue
         raw = row.get("prior_assigned_angel_ids")
         if not raw:
             continue
         for angel_id in parse_prior_assigned(str(raw)):
             if angel_id in known_angels:
-                claimants.setdefault(angel_id, []).append(row)
+                members.setdefault(angel_id, {})[
+                    str(row.get("zite_record_id") or "")
+                ] = row
+    for row in child_rows:
+        if _flag(row.get("ignore")) or not row.get("angel_id"):
+            continue
+        holder = sponsors_by_id.get(
+            _int_or_none(row.get("assigned_sponsor_id"))
+        )
+        if holder is not None and not _flag(holder.get("ignore")):
+            members.setdefault(str(row["angel_id"]), {})[
+                str(holder.get("zite_record_id") or "")
+            ] = holder
     log_rows: list[dict[str, Any]] = []
-    for angel_id, group in sorted(claimants.items()):
-        if len(group) < 2:
+    for angel_id, group in sorted(members.items()):
+        contest = list(group.values())
+        if len(contest) < 2:
             continue
         specific = [
             row
-            for row in group
+            for row in contest
             if row.get("sponsor_type") != PLACEHOLDER_SPONSOR_TYPE
         ]
         if len(specific) == 1:
@@ -373,12 +425,14 @@ def detect_sponsor_claim_contests(
             # store placeholders (db_assignments._claim_takeover), so
             # this contest settles itself; the audit owes no decision.
             continue
-        emails = {str(row.get("email") or "").strip().lower() for row in group}
+        emails = {
+            str(row.get("email") or "").strip().lower() for row in contest
+        }
         if len(emails) < 2:
             # The same person twice; the email duplicate group owns it.
             continue
         ordered = sorted(
-            group,
+            contest,
             key=lambda row: (
                 _created_value(row) or "",
                 str(row.get("zite_record_id") or ""),
@@ -387,13 +441,13 @@ def detect_sponsor_claim_contests(
         )
         survivor = ordered[0]
         claimant_ids = ", ".join(
-            sorted(str(row.get("zite_record_id") or "") for row in group)
+            sorted(str(row.get("zite_record_id") or "") for row in contest)
         )
         details = (
             f"prior_assigned_angel_ids: angel {angel_id} claimed by"
-            f" {len(group)} sponsors: {claimant_ids}"
+            f" {len(contest)} sponsors: {claimant_ids}"
         )
-        for row in group:
+        for row in contest:
             log_rows.append(
                 {
                     "sheet": SPONSOR_CLAIM_SHEET,

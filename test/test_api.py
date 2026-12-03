@@ -447,6 +447,86 @@ async def test_family_sponsor_detail_baseline_shows_raw(
     assert sponsor["baseline"]["dropoff_location"] == "Hancock"
 
 
+async def _seed_claim_pair(app: Any, holder: int | None) -> None:
+    """Seed one 1A child optionally held by sponsor 1, plus claimant 2."""
+    cfg = app.state.cfg
+    engine = create_async_engine(cfg.storage.database_url)
+    try:
+        async with UnitOfWork(engine).store(cfg, "migration") as repo:
+            await _seed(
+                repo,
+                children=[
+                    child_row(
+                        "c1",
+                        angel_id="1A",
+                        # manual_match derives age_at_xmas; it must
+                        # already match or the ownership check rejects
+                        # the unrelated change.
+                        age_at_xmas=8,
+                        assigned_sponsor_id=holder,
+                        assignment_source="auto" if holder else None,
+                    )
+                ],
+                families=[family_row(1)],
+                sponsors=[sponsor_row(1), sponsor_row(2)],
+            )
+    finally:
+        await engine.dispose()
+
+
+async def _patch_sponsor_claim(
+    client: Client, sponsor_id: int, angel_id: str
+) -> Any:
+    """Save one sponsor's Assigned Angel ID claim through the API."""
+    detail = await client.client.get(
+        f"/api/v1/seasons/2026/sponsors/{sponsor_id}"
+    )
+    return await client.client.patch(
+        f"/api/v1/seasons/2026/sponsors/{sponsor_id}",
+        json={"prior_assigned_angel_ids": angel_id},
+        headers=client.headers()
+        | {"If-Match": str(detail.json()["row_version"])},
+    )
+
+
+async def test_patch_sponsor_angel_claim_places_the_free_child(
+    app: Any, auditor: Client
+) -> None:
+    """Saving a claim on a free angel assigns the child right away."""
+    await _seed_claim_pair(app, holder=None)
+    saved = await _patch_sponsor_claim(auditor, 2, "1A")
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["row"]["assigned_angel_ids"] == "1A"
+    assert saved.json()["row"]["num_angels_assigned"] == 1
+
+    child = await auditor.client.get("/api/v1/seasons/2026/children/c1")
+    assert child.json()["row"]["assigned_sponsor_id"] == 2
+    assert child.json()["row"]["assignment_source"] == "auto"
+
+
+async def test_patch_sponsor_angel_claim_on_a_held_child_queues_conflict(
+    app: Any, auditor: Client
+) -> None:
+    """A claim another sponsor already holds waits for the Duplications."""
+    await _seed_claim_pair(app, holder=1)
+    saved = await _patch_sponsor_claim(auditor, 2, "1A")
+    assert saved.status_code == 200, saved.text
+
+    child = await auditor.client.get("/api/v1/seasons/2026/children/c1")
+    assert child.json()["row"]["assigned_sponsor_id"] == 1
+    groups = await auditor.client.get("/api/v1/seasons/2026/duplications")
+    group = groups.json()["items"][0]
+    assert group["kind"] == "angel_claim_conflict"
+    assert group["status"] == "pending"
+    for sponsor_id in (1, 2):
+        row = (
+            await auditor.client.get(
+                f"/api/v1/seasons/2026/sponsors/{sponsor_id}"
+            )
+        ).json()["row"]
+        assert row["potential_duplicate"] is True
+
+
 # ---------------------------------------------------------------------------
 # Auth.
 # ---------------------------------------------------------------------------

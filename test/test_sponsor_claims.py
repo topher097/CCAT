@@ -280,6 +280,29 @@ def test_detection_suggests_the_later_submission_as_survivor() -> None:
     assert survivors == {"s2"}
 
 
+def test_detection_reports_a_claim_against_a_placed_child() -> None:
+    """A claim on an angel a specific sponsor already holds is a contest."""
+    sponsors = [
+        {
+            "zite_record_id": "s1",
+            "sponsor_id": 1,
+            "email": "walmart@example.com",
+            "prior_assigned_angel_ids": "1A",
+            "create": "2026-01-01T10:00:00Z",
+        },
+        {
+            "zite_record_id": "s2",
+            "sponsor_id": 2,
+            "email": "holder@example.com",
+            "create": "2026-02-01T10:00:00Z",
+        },
+    ]
+    children = [{"angel_id": "1A", "assigned_sponsor_id": 2}]
+    rows = detect_sponsor_claim_contests(sponsors, children)
+    assert {row["zite_record_id"] for row in rows} == {"s1", "s2"}
+    assert {row["group_key"] for row in rows} == {"1A"}
+
+
 def test_detection_ignores_a_claim_nobody_shares() -> None:
     """One sponsor claiming an angel is not a contest."""
     sponsors = [
@@ -1021,3 +1044,137 @@ def test_released_angel_letters_do_not_skip(tmp_path: Path) -> None:
             await uow.engine.dispose()
 
     _run(main())
+
+
+# ---------------------------------------------------------------------------
+# The audit-page claim application.
+# ---------------------------------------------------------------------------
+
+
+def _claim_seed_sponsors(**overrides: Any) -> list[dict[str, Any]]:
+    """Sponsor rows for the claim-application tests, keyed as saved."""
+    return [
+        sponsor_row(
+            1,
+            email="holder@example.com",
+            prior_assigned_angel_ids=overrides.get("holder_claim"),
+            sponsor_type=overrides.get("holder_type", "Individual"),
+            pref_age_min=0,
+            pref_age_max=18,
+        ),
+        sponsor_row(
+            2,
+            email="claimant@example.com",
+            prior_assigned_angel_ids=overrides.get("claimant_claim"),
+            pref_age_min=0,
+            pref_age_max=18,
+        ),
+    ]
+
+
+def _claim_seed_children(holder: int | None = None) -> list[dict[str, Any]]:
+    """One child holding angel id 1A, optionally placed with a sponsor."""
+    return [
+        child_row(
+            "c1",
+            assigned_sponsor_id=holder,
+            assignment_source="auto" if holder is not None else None,
+        )
+    ]
+
+
+def _run_claim_case(
+    tmp_path: Path,
+    sponsors: list[dict[str, Any]],
+    children: list[dict[str, Any]],
+) -> tuple[
+    dict[str, dict[str, Any]],
+    dict[int, dict[str, Any]],
+    int,
+    list[dict[str, Any]],
+]:
+    """Seed the stores, run the claim application, and read back the rows."""
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+    state: dict[str, Any] = {}
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await repo.commit_finals(
+                    "migrate", "child", children, "migration"
+                )
+                await repo.commit_finals(
+                    "migrate", "family", [family_row(1)], "migration"
+                )
+                await repo.commit_finals(
+                    "migrate", "sponsor", sponsors, "migration"
+                )
+                state[
+                    "queued"
+                ] = await db_duplications.apply_sponsor_angel_claims(
+                    repo, "topher", 2
+                )
+            async with uow.store(cfg, "test") as repo:
+                state["children"] = {
+                    row["zite_record_id"]: row
+                    for row in await repo.final_rows("child")
+                }
+                state["sponsors"] = await _sponsors(repo)
+                state["groups"] = await db_duplications.list_groups(repo)
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+    return (
+        state["children"],
+        state["sponsors"],
+        state["queued"],
+        state["groups"],
+    )
+
+
+def test_an_audit_page_claim_places_its_free_child(tmp_path: Path) -> None:
+    """A claim on an unplaced child assigns the angel right away."""
+    children, sponsors, queued, groups = _run_claim_case(
+        tmp_path,
+        _claim_seed_sponsors(claimant_claim="1A"),
+        _claim_seed_children(),
+    )
+    assert queued == 0
+    assert groups == []
+    assert children["c1"]["assigned_sponsor_id"] == 2
+    assert children["c1"]["assignment_source"] == "auto"
+    assert sponsors[2]["assigned_angel_ids"] == "1A"
+    assert sponsors[2]["num_angels_assigned"] == 1
+
+
+def test_an_audit_page_claim_takes_over_a_placeholder(tmp_path: Path) -> None:
+    """A claim on a placeholder-held child takes the angel over, quietly."""
+    children, sponsors, queued, groups = _run_claim_case(
+        tmp_path,
+        _claim_seed_sponsors(holder_type="Walmart", claimant_claim="1A"),
+        _claim_seed_children(holder=1),
+    )
+    assert queued == 0
+    assert groups == []
+    assert children["c1"]["assigned_sponsor_id"] == 2
+    assert sponsors[2]["assigned_angel_ids"] == "1A"
+
+
+def test_a_contested_audit_claim_queues_the_group_and_flags_the_sponsors(
+    tmp_path: Path,
+) -> None:
+    """A claim against a specific holder waits for the Duplications queue."""
+    children, sponsors, queued, groups = _run_claim_case(
+        tmp_path,
+        _claim_seed_sponsors(claimant_claim="1A"),
+        _claim_seed_children(holder=1),
+    )
+    assert queued == 1
+    assert children["c1"]["assigned_sponsor_id"] == 1
+    assert groups[0]["kind"] == "angel_claim_conflict"
+    assert groups[0]["status"] == "pending"
+    assert bool(sponsors[1]["potential_duplicate"])
+    assert bool(sponsors[2]["potential_duplicate"])

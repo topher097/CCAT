@@ -740,6 +740,27 @@ async def test_assign_rejections(app: Any, client: Client) -> None:
     assert (await _read(app, "child"))[0]["assigned_sponsor_id"] is None
 
 
+async def test_assign_refuses_a_pending_duplicate_sponsor(
+    app: Any, client: Client
+) -> None:
+    """A sponsor pending duplicate review cannot take assignments."""
+    await _seed(
+        app,
+        children=[child("1A", family_id=1)],
+        families=[family(1)],
+        sponsors=[sponsor(1, potential_duplicate=True)],
+    )
+    response = await client.client.post(
+        f"{BASE}/assignments",
+        json={"sponsor_id": 1, "child_ids": ["1A"]},
+        headers=client.headers(),
+    )
+    assert response.status_code == 409
+    assert "duplicate" in response.text
+    stored = await _store(app, "child", "zite_record_id", "1A")
+    assert stored["assigned_sponsor_id"] is None
+
+
 async def test_assign_expected_versions(app: Any, client: Client) -> None:
     """A missing version is 422; a stale one is 412 with the server row."""
     await _seed(

@@ -43,11 +43,13 @@ from ccat.audit.store import (
     as_bool,
 )
 from ccat.domain import SPONSOR_CLAIM_SHEET, index_to_letters
+from ccat.preparation import detect_sponsor_claim_contests
 from ccat.services import db_audit
 from ccat.services.audit import SavePatch
 from ccat.services.db_assignments import (
     apply_family_summary,
     apply_sponsor_summary,
+    place_sponsor_claims,
 )
 
 if TYPE_CHECKING:
@@ -1192,7 +1194,116 @@ async def mark_manual_duplicate(
             }
         )
     await repo.append_manual_duplicates(log_rows, actor)
+    # The pending pair carries the duplicate flag, so the match pools
+    # refuse both members until the group is resolved.
+    marked = {str(row.get("zite_record_id") or "") for row in pair}
+    changed = False
+    for row in rows:
+        if str(row.get("zite_record_id") or "") in marked and not as_bool(
+            row.get("potential_duplicate")
+        ):
+            row["potential_duplicate"] = True
+            changed = True
+    if changed:
+        await repo.commit_finals("duplication", entity, rows, actor)
     return group_id(sheet, group_key)
+
+
+async def apply_sponsor_angel_claims(
+    repo: SeasonStoreRepository, actor: str, sponsor_id: int
+) -> int:
+    """Place one sponsor's audit-page Assigned Angel ID claims.
+
+    The audit save stores the claim text; this applies it right away:
+    each claimed angel id that is free — or held only by a generic
+    store placeholder — places that child with the sponsor, and the
+    derived assignment summaries follow.  An angel id another specific
+    sponsor already holds is not placed; instead the sponsors holding
+    or claiming that id join the Duplications queue as a pending
+    angel-claim conflict group and carry the pending-duplicate flag, so
+    neither sponsor can be matched until the audit settles the contest.
+
+    Args:
+        repo: The season-bound repository.
+        actor: Requesting user identity.
+        sponsor_id: The saved sponsor.
+
+    Returns:
+        The number of duplicate groups queued.
+    """
+    sponsors = await repo.final_rows("sponsor")
+    children = await repo.final_rows("child")
+    before = {
+        str(row.get("zite_record_id")): (
+            row.get("assigned_sponsor_id"),
+            row.get("assignment_source"),
+        )
+        for row in children
+    }
+    place_sponsor_claims(sponsors, children, sponsor_id)
+    child_changed = any(
+        before[str(row.get("zite_record_id"))]
+        != (
+            row.get("assigned_sponsor_id"),
+            row.get("assignment_source"),
+        )
+        for row in children
+    )
+    if child_changed:
+        family_rows = await repo.final_rows("family")
+        apply_family_summary(family_rows, children)
+        apply_sponsor_summary(sponsors, children)
+        await repo.commit_assignments(
+            "manual_match", children, family_rows, sponsors, actor
+        )
+    return await _queue_angel_conflicts(repo, actor, sponsors, children)
+
+
+async def _queue_angel_conflicts(
+    repo: SeasonStoreRepository,
+    actor: str,
+    sponsors: list[dict[str, Any]],
+    children: list[dict[str, Any]],
+) -> int:
+    """Queue the sponsors of unsettleable angel-claim contests.
+
+    Every contest the detector reports and that the duplicate log does
+    not already carry becomes a pending group, and each member's
+    pending-duplicate flag is set so the match pools refuse them.
+
+    Args:
+        repo: The season-bound repository.
+        actor: The acting identity.
+        sponsors: The final sponsor rows.
+        children: The final child rows.
+
+    Returns:
+        The number of groups queued.
+    """
+    conflicts = detect_sponsor_claim_contests(sponsors, children)
+    existing = {
+        (str(row.get("sheet") or ""), str(row.get("group_key") or ""))
+        for row in await repo.duplicate_log_rows()
+    }
+    fresh = [
+        row
+        for row in conflicts
+        if (str(row["sheet"]), str(row["group_key"])) not in existing
+    ]
+    flagged = {str(row.get("zite_record_id") or "") for row in fresh}
+    changed = False
+    for row in sponsors:
+        if str(row.get("zite_record_id") or "") in flagged and not as_bool(
+            row.get("potential_duplicate")
+        ):
+            row["potential_duplicate"] = True
+            changed = True
+    if changed:
+        await repo.commit_finals("duplication", "sponsor", sponsors, actor)
+    if fresh:
+        await repo.append_manual_duplicates(fresh, actor)
+    # One log row per member; the count the caller wants is groups.
+    return len({(str(row["sheet"]), str(row["group_key"])) for row in fresh})
 
 
 async def sync_pending_angel_letters(
@@ -2702,6 +2813,7 @@ def _angel_sort_key(angel_id: str) -> tuple[int, str]:
 __all__ = [
     "DECISION_IGNORE",
     "DECISION_NOT_DUPLICATE",
+    "apply_sponsor_angel_claims",
     "assign_group_children",
     "decide",
     "filter_groups",
@@ -2710,6 +2822,7 @@ __all__ = [
     "group_neighbours",
     "list_groups",
     "mark_audited",
+    "mark_manual_duplicate",
     "pending_groups_by_row",
     "status_counts",
     "sync_pending_angel_letters",

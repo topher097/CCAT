@@ -182,6 +182,78 @@ def apply_angel_claims(
     return sorted(unusable)
 
 
+def place_sponsor_claims(
+    sponsors: list[dict[str, Any]],
+    children: list[dict[str, Any]],
+    sponsor_id: int,
+) -> list[str]:
+    """Place one sponsor's audit-page Assigned Angel ID claims.
+
+    The audit-page counterpart of :func:`apply_angel_claims`, scoped to
+    one freshly saved sponsor: a claim on a live unassigned child (or on
+    a child held only by a generic store placeholder) places the child
+    with the sponsor, so the claim is visible without waiting for the
+    next screening run.  The same rules apply: a manual placement is
+    never moved, and a child already placed with a specific sponsor
+    stays there — that angel id is returned as a conflict for the
+    Duplications section instead of being placed.
+
+    Args:
+        sponsors: The final sponsor rows (updated in place).
+        children: The final child rows (updated in place).
+        sponsor_id: The sponsor whose claims to place.
+
+    Returns:
+        The angel ids whose child another specific sponsor already
+        holds (contests for the duplication review).
+    """
+    sponsor = next(
+        (row for row in sponsors if row.get("sponsor_id") == sponsor_id), None
+    )
+    if sponsor is None:
+        return []
+    raw = sponsor.get("prior_assigned_angel_ids")
+    if not raw:
+        return []
+    holders = {
+        row.get("sponsor_id"): row
+        for row in sponsors
+        if row.get("sponsor_id") is not None
+    }
+    conflicts: list[str] = []
+    for angel_id in parse_prior_assigned(str(raw)):
+        child = next(
+            (
+                row
+                for row in children
+                if str(row.get("angel_id") or "") == angel_id
+                and not as_bool(row.get("ignore"))
+            ),
+            None,
+        )
+        if child is None:
+            continue
+        current = child_sponsor(child)
+        if current == sponsor_id:
+            continue
+        holder = holders.get(current) if current is not None else None
+        if holder is not None and not _is_placeholder(holder):
+            # A specific sponsor keeps its child; only a placeholder's
+            # hold is taken over (same rule as apply_angel_claims).
+            conflicts.append(angel_id)
+            continue
+        if (
+            holder is not None
+            and child.get("assignment_source") == SOURCE_MANUAL
+        ):
+            # A manual placement is never overwritten, even a
+            # placeholder's.
+            continue
+        child["assigned_sponsor_id"] = sponsor_id
+        child["assignment_source"] = SOURCE_AUTO
+    return conflicts
+
+
 def child_sponsor(child: dict[str, Any]) -> int | None:
     """Return the child's own sponsor id.
 
@@ -466,4 +538,5 @@ __all__ = [
     "backfill_child_assignments",
     "child_sponsor",
     "group_children_by_family",
+    "place_sponsor_claims",
 ]
