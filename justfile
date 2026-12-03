@@ -8,8 +8,13 @@
 #   just build-opencode # build + pin the opencode LLM server image
 #   just release major  # bump version, push main, ff the releases branch
 #   just dev-allow ip   # allow one more source IP on dev.ccat2026.com
+#   just db-reset       # reset dev (dokploy) + local DB from a prod snapshot
 
 set export := true
+
+# List the available recipes (this runs when just is given no recipe)
+list:
+    @just --list
 
 # Initialize the python project environment
 ready-py:
@@ -26,24 +31,9 @@ test-fe:
     npm install --prefix frontend --no-save --package-lock=false --no-audit --no-fund jsdom@28.1.0
     cd frontend && npx vitest run
 
-# Run the stack: just run dev | just run img
+# Run the stack: just run dev | just run img (see scripts/run_stack.sh)
 run target="dev":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    case "{{ target }}" in
-        dev)
-            exec docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
-            ;;
-        img)
-            # Boot the built runtime image the way a deploy does (image code,
-            # one Postgres, no source mounts) and smoke-test it.
-            exec ./scripts/verify_image.sh
-            ;;
-        *)
-            echo "unknown target '{{ target }}' (expected 'dev' or 'img')" >&2
-            exit 2
-            ;;
-    esac
+    bash scripts/run_stack.sh "{{ target }}"
 
 # Build the opencode LLM server image once and pin it; deploys never rebuild
 # it (docs/environments-plan.md D13).
@@ -54,36 +44,25 @@ build-opencode:
       --build-arg OPENCODE_VERSION=${OPENCODE_VERSION:-2.4.1} \
       https://github.com/roborew/opencode-server.git#main
 
-# Release: bump the version (bump-my-version, major|minor|patch), push
-# main, then fast-forward the releases branch (a deploy pointer: prod
-# deploys from it, never from main).  Non-fast-forward release pushes
-# fail by construction.
+# Release: bump the version, push main, ff the releases branch
+# (see scripts/release.sh)
 release type:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    case "{{ type }}" in
-        major|minor|patch) ;;
-        *)
-            echo "unknown type '{{ type }}' (expected 'major', 'minor' or 'patch')" >&2
-            exit 2
-            ;;
-    esac
-    git fetch origin
-    test -z "$(git status --porcelain)" || { echo "tree is dirty" >&2; exit 1; }
-    [ "$(git branch --show-current)" = "main" ] || { echo "must be on main" >&2; exit 1; }
-    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || {
-        echo "local main is not origin/main; pull or push first" >&2
-        exit 1
-    }
-    bump-my-version bump "{{ type }}"
-    version=$(bump-my-version show current_version)
-    git push origin main
-    git push origin "main:releases"
-    # Sync the local releases branch: a stale local copy is the one
-    # thing that can later force-push releases backwards.
-    git fetch origin "releases:releases"
-    git push origin "v${version}"
-    echo "released v${version}: main pushed, releases fast-forwarded, tag pushed"
+    bash scripts/release.sh "{{ type }}"
+
+# Reset a database from a fresh pg_dump snapshot of production:
+#   just db-reset          # both: the dokploy dev postgres + local postgres
+#   just db-reset dev      # dokploy dev database only (dev.ccat2026.com)
+#   just db-reset local    # local compose postgres only
+# The VPS is reached with tailscale ssh. The prod dump is streamed into
+# output/ccat-prod-<timestamp>.dump and restored into a dropped/recreated
+# database. Afterwards the restored job queue is sanitized (active jobs +
+# events deleted — a dev/local worker must never claim prod's work:
+# environments-plan §8 decision record, runbook §11 one-worker rule) and
+# email dispatch is disabled in the restored settings row so a dev/local
+# run cannot send real sponsor mail. Overrides: CCAT_VPS_SSH,
+# CCAT_PROD_PG, CCAT_DEV_PG, CCAT_DB_USER, CCAT_DB_NAME.
+db-reset target="all":
+    bash scripts/db_reset.sh "{{ target }}"
 
 # Allow one more source IP through dev.ccat2026.com's Traefik allowlist
 # (minors' data lives in the dev database too, so dev stays gated).  The
@@ -103,13 +82,4 @@ workbook-export output force="0":
 # Store the Google service account key in .envrc.private as
 # GOOGLE_SERVICE_ACCOUNT_KEY (base64 of the key file). Existing value wins.
 google-cred-to-envrc-private:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    target="{{ justfile_directory() }}/.envrc.private"
-    key="{{ justfile_directory() }}/secrets/ccat-web-service-account-key.json"
-    if grep -Eq '^[[:space:]]*(export[[:space:]]+)?GOOGLE_SERVICE_ACCOUNT_KEY[[:space:]]*=' "$target" 2>/dev/null; then
-        echo "GOOGLE_SERVICE_ACCOUNT_KEY already set in $target; leaving it untouched." >&2
-        exit 0
-    fi
-    { printf '\nexport GOOGLE_SERVICE_ACCOUNT_KEY="'; base64 < "$key" | tr -d '\n'; printf '"\n'; } >> "$target"
-    echo "Wrote GOOGLE_SERVICE_ACCOUNT_KEY to $target" >&2
+    bash scripts/google_cred_to_envrc_private.sh
