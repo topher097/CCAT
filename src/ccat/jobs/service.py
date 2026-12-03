@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from ccat.db.models import Job, JobEvent
-from ccat.db.repositories import _config_digest, ensure_season_row
+from ccat.db.repositories import _actor_id, _config_digest, ensure_season_row
 from ccat.jobs.errors import (
     JobConflictError,
     JobError,
@@ -186,6 +186,7 @@ async def enqueue_job(
                 season_id=season.id,
                 status="queued",
                 requester=requester,
+                requester_id=await _actor_id(session, requester),
                 options=normalized,
                 idempotency_key=idempotency_key,
                 request_hash=digest,

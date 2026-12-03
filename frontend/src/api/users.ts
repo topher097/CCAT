@@ -20,7 +20,7 @@ export type UserCreate = Omit<Schemas['UserCreate'], 'display_name'> & {
   email?: string | null
 }
 export type UserPatch = Omit<Schemas['UserPatch'], 'display_name'> & {
-  email?: string | null
+  username?: string | null
 }
 
 /** The fixed backend role matrix (D1). */
@@ -36,7 +36,7 @@ export function createUser(body: UserCreate): Promise<User> {
   return api.post<User>('/api/v1/users', body)
 }
 
-/** PATCH one account's roles/active/display name (admin only). */
+/** PATCH one account's username/roles/active (admin only). */
 export function patchUser(userId: number, body: UserPatch): Promise<User> {
   return api.patch<User>(`/api/v1/users/${userId}`, body)
 }

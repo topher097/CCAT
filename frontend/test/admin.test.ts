@@ -17,6 +17,15 @@ const USERS = [
     roles: ['auditor', 'coordinator'],
     dev_no_password: true,
   },
+  {
+    id: 4,
+    username: 'inactive',
+    email: 'inactive@example.com',
+    last_login_at: null,
+    active: false,
+    roles: ['read_only'],
+    dev_no_password: false,
+  },
 ]
 
 function asRole(roles: string[]): void {
@@ -101,12 +110,7 @@ describe('admin users', () => {
     })
     expect(wrapper.text()).toContain('Created newbie.')
     expect(
-      (
-        wrapper
-          .findAll('[data-testid="admin-email"]')
-          .at(-1)!
-          .element as HTMLInputElement
-      ).value,
+      wrapper.findAll('[data-testid="admin-email"]').at(-1)!.text(),
     ).toBe('newbie@example.com')
     expect(
       wrapper.findAll('[data-testid="admin-last-login"]').at(-1)!.text(),
@@ -134,12 +138,12 @@ describe('admin users', () => {
     await flushPromises()
 
     const row = wrapper.get('[data-testid="admin-users"] tbody tr')
-    expect(
-      (row.get('[data-testid="admin-email"]').element as HTMLInputElement)
-        .value,
-    ).toBe('lmboswell@example.com')
+    const email = row.get('[data-testid="admin-email"]')
+    expect(email.text()).toBe('lmboswell@example.com')
+    const username = row.get('[data-testid="admin-username"]')
+    expect((username.element as HTMLInputElement).value).toBe('lmboswell')
     expect(row.get('[data-testid="admin-last-login"]').text()).not.toBe('—')
-    await row.get('[data-testid="admin-email"]').setValue('new@example.com')
+    await username.setValue('lmboswell2')
     await row.find('input[value="admin"]').setValue(true)
     const active = row.findAll('input[type="checkbox"]').at(-1)
     await active!.setValue(false)
@@ -150,9 +154,33 @@ describe('admin users', () => {
       String(entry[0]).endsWith('/api/v1/users/2'),
     )
     expect(bodyOf(call!)).toEqual({
-      email: 'new@example.com',
+      username: 'lmboswell2',
       active: false,
       roles: ['auditor', 'coordinator', 'admin'],
     })
+  })
+
+  it('hides inactive accounts while the show-inactive toggle is off', async () => {
+    mockRoutes([
+      (url) =>
+        url.endsWith('/api/v1/users') ? jsonResponse(200, USERS) : undefined,
+    ])
+    const { wrapper } = await mountRouted(AdminView, {
+      path: '/admin',
+      setup: () => asRole(['admin']),
+    })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="admin-users"]').text()).toContain(
+      'inactive',
+    )
+    await wrapper.get('[data-testid="admin-show-inactive"]').setValue(false)
+    expect(wrapper.get('[data-testid="admin-users"]').text()).not.toContain(
+      'inactive@example.com',
+    )
+    await wrapper.get('[data-testid="admin-show-inactive"]').setValue(true)
+    expect(wrapper.get('[data-testid="admin-users"]').text()).toContain(
+      'inactive@example.com',
+    )
   })
 })

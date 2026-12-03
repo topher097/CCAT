@@ -158,8 +158,9 @@ async def patch_user(
     _admin: AuthUser = Depends(require_roles("admin")),
     _csrf: None = Depends(require_csrf),
 ) -> UserView:
-    """Patch one account's email, active flag, or roles (admin).
+    """Patch one account's username, active flag, or roles (admin).
 
+    Email is immutable; it is the OTP login identity.
     An admin cannot deactivate their own account (lockout guard).
 
     Args:
@@ -173,23 +174,27 @@ async def patch_user(
         The updated account view.
 
     Raises:
-        ApiError: 404 unknown user; 409 self-deactivation.
+        ApiError: 404 unknown user; 409 self-deactivation or name in use.
     """
     uow: UnitOfWork = request.app.state.uow
     async with uow.session() as session:
         user = await _get_user(session, user_id)
+        old_username = user.username
         provided = body.model_fields_set
-        if "email" in provided:
-            email = _normalize_email(body.email)
-            if email is not None:
-                taken = await session.scalar(
-                    select(User).where(User.email == email, User.id != user.id)
+        if "username" in provided:
+            username = (body.username or "").strip()
+            if not username:
+                raise ApiError(422, "invalid_input", "username cannot be blank")
+            taken = await session.scalar(
+                select(User).where(
+                    User.username == username, User.id != user.id
                 )
-                if taken is not None:
-                    raise ApiError(
-                        409, "conflict", f"email {email!r} is already in use"
-                    )
-            user.email = email
+            )
+            if taken is not None:
+                raise ApiError(
+                    409, "conflict", f"username {username!r} is already in use"
+                )
+            user.username = username
         if "roles" in provided and body.roles is not None:
             if any(role not in ROLES for role in body.roles):
                 raise ApiError(422, "invalid_input", "unknown role name")
@@ -203,13 +208,16 @@ async def patch_user(
         session.add(user)
         view = _view(user)
         target_username = user.username
+        details: dict[str, Any] = {"fields": sorted(provided)}
+        if "username" in provided and target_username != old_username:
+            details["username"] = {"from": old_username, "to": target_username}
     await record_event(
         uow.session_factory,
         "user_update",
         user_id=_admin.id,
         object_type="user",
         object_id=target_username,
-        details={"fields": sorted(provided)},
+        details=details,
     )
     return view
 

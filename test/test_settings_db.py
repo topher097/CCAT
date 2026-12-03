@@ -22,7 +22,7 @@ from ccat.db.engine import (
     run_migrations,
     sync_url_from,
 )
-from ccat.db.models import Setting, SettingHistory
+from ccat.db.models import Setting, SettingHistory, User
 from ccat.db.settings import SettingsRepository, StaleSettingsError
 from ccat.services.settings import read_settings, read_settings_version
 
@@ -351,3 +351,36 @@ def test_env_overrides_apply_to_db_load_and_save(
     snapshot = read_settings(db_url)
     assert snapshot is not None
     assert snapshot.value["dispatch"]["enabled"] is True
+
+
+def test_save_stamps_updated_by_id(db_url: str) -> None:
+    """Save writes the editor id on the row and history; system stays NULL."""
+    engine = _engine(db_url)
+    try:
+        with Session(engine) as session:
+            session.add(User(username="cmendres", roles=["admin"]))
+            session.commit()
+            user_id = session.scalar(
+                select(User.id).where(User.username == "cmendres")
+            )
+            repo = SettingsRepository(session)
+            tree = repo.get()
+            assert tree is not None
+            repo.save(tree, 1, "cmendres")
+            repo.save(tree, 2, "system")
+        with Session(engine) as session:
+            setting = session.get(Setting, "current")
+            history = list(
+                session.scalars(
+                    select(SettingHistory).order_by(SettingHistory.id)
+                )
+            )
+            assert setting is not None
+            assert setting.updated_by == "system"
+            assert setting.updated_by_id is None
+            assert [(row.updated_by, row.updated_by_id) for row in history] == [
+                ("cmendres", user_id),
+                ("system", None),
+            ]
+    finally:
+        engine.dispose()

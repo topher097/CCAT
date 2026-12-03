@@ -132,6 +132,37 @@ async def test_get_returns_effective_tree_and_row_version(
     assert "acquire" not in tree
 
 
+async def test_get_path_tracks_settings_mode(
+    db_setup: DbSetup,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The envelope carries the seed path in file mode, null in db mode.
+
+    Args:
+        db_setup: The migrated, seeded app fixture.
+        tmp_path: Per-test temporary directory.
+        monkeypatch: Environment isolation.
+    """
+    file_mode_path = tmp_path / "file-mode.json"
+    file_mode_path.write_text(json.dumps(_config_tree(tmp_path), indent=2))
+    client = Client(db_setup.app)
+    try:
+        # database mode: the settings row is the source of truth
+        response = await client.client.get("/api/v1/config")
+        assert response.status_code == 200, response.text
+        assert response.json()["path"] is None
+
+        monkeypatch.setenv("CCAT_SETTINGS_FROM", "file")
+        db_setup.app.state.config_path = str(file_mode_path)
+        # file mode: the file is the source of truth again
+        response = await client.client.get("/api/v1/config")
+        assert response.status_code == 200, response.text
+        assert response.json()["path"] == str(file_mode_path)
+    finally:
+        await client.close()
+
+
 async def test_get_forbidden_for_non_admin(db_setup: DbSetup) -> None:
     """A coordinator/auditor account cannot read the config.
 

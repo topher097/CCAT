@@ -15,12 +15,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from conftest import load_test_cfg
 from ccat.config import Config, StorageSpec, WorkerSpec
 from ccat.db.engine import create_async_engine, run_migrations
-from ccat.db.models import Job, JobEvent
+from ccat.db.models import Job, JobEvent, User
 from ccat.db.repositories import _config_digest
 from ccat.jobs import (
     JobConflictError,
@@ -121,6 +122,38 @@ def test_enqueue_creates_queued_job(tmp_path: Path) -> None:
             assert job["attempt"] == 0
             assert job["config_hash"] == _config_digest(cfg)
             assert job["idempotency_key"] == "key-1"
+        finally:
+            await _dispose(factory)
+
+    asyncio.run(main())
+
+
+def test_enqueue_stamps_requester_id(tmp_path: Path) -> None:
+    """A real requester resolves to a user id; a system actor stays NULL."""
+
+    async def main() -> None:
+        cfg = _prepare(tmp_path)
+        factory = _factory(cfg)
+        try:
+            async with factory() as session:
+                session.add(User(username="topher", roles=["coordinator"]))
+                await session.commit()
+                user_id = await session.scalar(
+                    select(User.id).where(User.username == "topher")
+                )
+            job = await enqueue_job(factory, cfg, "screen", {}, "topher")
+            system_job = await enqueue_job(
+                factory, cfg, "reconcile", {}, "system"
+            )
+            async with factory() as session:
+                row = await session.get(Job, job["id"])
+                system_row = await session.get(Job, system_job["id"])
+                assert row is not None
+                assert system_row is not None
+                assert row.requester == "topher"
+                assert row.requester_id == user_id
+                assert system_row.requester == "system"
+                assert system_row.requester_id is None
         finally:
             await _dispose(factory)
 

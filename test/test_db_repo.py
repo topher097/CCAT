@@ -31,12 +31,16 @@ from ccat.db.errors import (
 )
 from ccat.db.models import (
     AcquisitionRun,
+    Artifact,
+    ClarificationFamily,
+    FamilyHold,
     FinalChild,
     FinalSponsor,
     MatchAssignmentSnapshot,
     MatchRun,
     RawChild,
     Season,
+    User,
 )
 from ccat.db.repositories import (
     SeasonStoreRepository,
@@ -1430,6 +1434,169 @@ def test_clarification_drafts_version_and_fetch(tmp_path: Path) -> None:
                 assert oldest["subject"] == "Subject"
                 assert await repo.latest_draft(99) is None
                 assert await repo.draft_at(1, 3) is None
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+# ---------------------------------------------------------------------------
+# Attribution id + snapshot write paths (username-id-snapshot plan §7).
+# ---------------------------------------------------------------------------
+
+
+async def _add_users(uow: UnitOfWork, *usernames: str) -> dict[str, int | None]:
+    """Create real staff rows and return their ids."""
+    async with uow.session() as session:
+        session.add_all(
+            User(username=name, roles=["coordinator"]) for name in usernames
+        )
+    async with uow.session() as session:
+        return {
+            name: await session.scalar(
+                select(User.id).where(User.username == name)
+            )
+            for name in usernames
+        }
+
+
+def test_family_hold_and_release_stamp_user_ids(tmp_path: Path) -> None:
+    """Hold creation and release write the user id beside the snapshot."""
+
+    async def main() -> None:
+        cfg = _prepare(tmp_path)
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            ids = await _add_users(uow, "alice", "bob")
+            async with uow.store(cfg, "alice") as repo:
+                await repo.record_family_hold(1, "needs review", "alice")
+            async with uow.store(cfg, "bob") as repo:
+                released = await repo.release_family_hold(1, "bob")
+                assert released is not None
+                assert released["created_by"] == "alice"
+                assert released["released_by"] == "bob"
+            async with uow.session() as session:
+                hold = await session.scalar(
+                    select(FamilyHold).where(FamilyHold.family_id == 1)
+                )
+                assert hold is not None
+                assert hold.created_by == "alice"
+                assert hold.created_by_id == ids["alice"]
+                assert hold.released_by == "bob"
+                assert hold.released_by_id == ids["bob"]
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+def test_final_rows_stamp_created_and_updated_ids(tmp_path: Path) -> None:
+    """Inserts stamp the creator id; updates restamp the editor id."""
+
+    async def main() -> None:
+        cfg = _prepare(tmp_path)
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            ids = await _add_users(uow, "alice", "bob")
+            async with uow.store(cfg, "alice") as repo:
+                assert await repo.commit_finals(
+                    "screen", "child", CHILDREN, "alice"
+                ) == len(CHILDREN)
+                rows = await repo.final_rows("child")
+                rows[0].update(need_1="boots")
+                assert (
+                    await repo.commit_finals("audit", "child", rows, "bob") == 1
+                )
+            async with uow.session() as session:
+                child = await session.scalar(
+                    select(FinalChild).where(FinalChild.zite_record_id == "c1")
+                )
+                assert child is not None
+                assert child.created_by == "alice"
+                assert child.created_by_id == ids["alice"]
+                assert child.last_updated_by == "bob"
+                assert child.last_updated_by_id == ids["bob"]
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+def test_artifact_and_clarification_stamp_ids(tmp_path: Path) -> None:
+    """Artifact and contact-state writes pair the id with the snapshot."""
+
+    async def main() -> None:
+        cfg = _prepare(tmp_path)
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            ids = await _add_users(uow, "alice")
+            async with uow.store(cfg, "alice") as repo:
+                artifact_id = await repo.register_artifact(
+                    "csv_export",
+                    "exports/children.csv",
+                    "children.csv",
+                    "text/csv",
+                    10,
+                    "abc123",
+                    "alice",
+                )
+                await repo.set_contact_status(1, contacted=True, actor="alice")
+            async with uow.session() as session:
+                artifact = await session.get(Artifact, artifact_id)
+                assert artifact is not None
+                assert artifact.created_by == "alice"
+                assert artifact.created_by_id == ids["alice"]
+                families = await _clarification_rows(session)
+                assert families[0].updated_by == "alice"
+                assert families[0].updated_by_id == ids["alice"]
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+async def _clarification_rows(session: Any) -> list[ClarificationFamily]:
+    """Read every clarification-family row for this season."""
+    return list(
+        (
+            await session.scalars(
+                select(ClarificationFamily).order_by(
+                    ClarificationFamily.family_id
+                )
+            )
+        ).all()
+    )
+
+
+def test_system_actor_writes_null_ids(tmp_path: Path) -> None:
+    """Reserved and unknown actors keep the snapshot text and a NULL id."""
+
+    async def main() -> None:
+        cfg = _prepare(tmp_path)
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "system") as repo:
+                artifact_id = await repo.register_artifact(
+                    "stats_report",
+                    "stats/report.html",
+                    "report.html",
+                    "text/html",
+                    5,
+                    "def456",
+                    "system",
+                )
+                state = await repo.set_contact_status(
+                    1, replied=True, actor=None
+                )
+                assert state["updated_by"] == "system"
+            async with uow.session() as session:
+                artifact = await session.get(Artifact, artifact_id)
+                assert artifact is not None
+                assert artifact.created_by == "system"
+                assert artifact.created_by_id is None
+                rows = await _clarification_rows(session)
+                assert rows[0].updated_by == "system"
+                assert rows[0].updated_by_id is None
         finally:
             await uow.engine.dispose()
 

@@ -108,6 +108,7 @@ from ccat.db.models import (
     SecurityAuditEvent,
     SponsorDraft,
     SponsorSendAttempt,
+    User,
 )
 from ccat.domain import (
     AGE_PREF_BOUNDS,
@@ -488,6 +489,24 @@ def _config_digest(cfg: Config) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+async def _actor_id(session: AsyncSession, username: str | None) -> int | None:
+    """Resolve one username to its user id; None for system/migration actors.
+
+    Args:
+        session: The session owning the write.
+        username: Username snapshot being written, or None.
+
+    Returns:
+        The matching ``users.id``, or None when the snapshot is missing,
+        not a user row, or a reserved system/migration identity.
+    """
+    if username is None or username in {"system", "migration"}:
+        return None
+    return await session.scalar(
+        select(User.id).where(User.username == username)
+    )
+
+
 async def ensure_season_row(session: AsyncSession, cfg: Config) -> Season:
     """Idempotently create or refresh the season row inside a session.
 
@@ -866,6 +885,7 @@ class SeasonStoreRepository:
         if not text:
             raise DbStoreError("a family hold requires a note")
         now = datetime.now(UTC)
+        actor_id = await _actor_id(self._session, actor)
         async with self._transaction():
             result = await self._session.scalars(
                 select(FamilyHold).where(
@@ -877,11 +897,13 @@ class SeasonStoreRepository:
             for hold in result:
                 hold.released_at = now
                 hold.released_by = actor
+                hold.released_by_id = actor_id
             hold = FamilyHold(
                 season_id=self._season_id,
                 family_id=int(family_id),
                 note=text,
                 created_by=actor,
+                created_by_id=actor_id,
                 created_at=now,
             )
             self._session.add(hold)
@@ -903,6 +925,7 @@ class SeasonStoreRepository:
             The released hold row, or None when there was no hold.
         """
         now = datetime.now(UTC)
+        actor_id = await _actor_id(self._session, actor)
         async with self._transaction():
             result = await self._session.scalars(
                 select(FamilyHold).where(
@@ -916,6 +939,7 @@ class SeasonStoreRepository:
                 return None
             hold.released_at = now
             hold.released_by = actor
+            hold.released_by_id = actor_id
             await self._session.flush()
         return _hold_row(hold)
 
@@ -975,6 +999,7 @@ class SeasonStoreRepository:
                     _prefixed(expected, entity),
                 )
             now = datetime.now(UTC)
+            actor_id = await _actor_id(self._session, actor)
             for family_id in release_holds or ():
                 hold = await self._session.scalar(
                     select(FamilyHold).where(
@@ -987,6 +1012,7 @@ class SeasonStoreRepository:
                     continue
                 hold.released_at = now
                 hold.released_by = actor
+                hold.released_by_id = actor_id
             for event in audit_events or []:
                 self._session.add(SecurityAuditEvent(**event))
         return changed
@@ -1047,6 +1073,7 @@ class SeasonStoreRepository:
             raise EntityRemovalError(entity, missing)
         allowed = ALLOWED_CHANGES[module][entity]
         now = datetime.now(UTC)
+        actor_id = await _actor_id(self._session, actor)
         updates: list[tuple[Any, dict[str, Any]]] = []
         inserts: list[dict[str, Any]] = []
         for norm_key, (raw_key, values, row_version) in submitted.items():
@@ -1090,6 +1117,7 @@ class SeasonStoreRepository:
                 setattr(obj, column, value)
             obj.row_version += 1
             obj.last_updated_by = actor
+            obj.last_updated_by_id = actor_id
             obj.last_updated_at = now
         for values in inserts:
             self._session.add(
@@ -1098,7 +1126,9 @@ class SeasonStoreRepository:
                     **values,
                     row_version=1,
                     created_by=actor,
+                    created_by_id=actor_id,
                     last_updated_by=actor,
+                    last_updated_by_id=actor_id,
                     created_at=now,
                     last_updated_at=now,
                 )
@@ -1355,6 +1385,7 @@ class SeasonStoreRepository:
             raise OwnershipError(module, "raw_snapshot")
         async with self._transaction():
             now = datetime.now(UTC)
+            actor_id = await _actor_id(self._session, actor)
             counts: dict[str, int] = {}
             for table, rows in (raw or {}).items():
                 spec = self._raw_spec(table)
@@ -1370,6 +1401,7 @@ class SeasonStoreRepository:
                     season_id=self._season_id,
                     table_name=spec.entity,
                     actor=actor or "system",
+                    actor_id=actor_id,
                     active=True,
                     row_count=len(rows),
                     started_at=now,
@@ -1551,6 +1583,7 @@ class SeasonStoreRepository:
             run = ScreeningRun(
                 season_id=self._season_id,
                 actor=actor or "system",
+                actor_id=await _actor_id(self._session, actor),
                 created_at=datetime.now(UTC),
                 config_hash=self._config_hash,
             )
@@ -1603,6 +1636,7 @@ class SeasonStoreRepository:
                 run = ScreeningRun(
                     season_id=self._season_id,
                     actor=actor or "system",
+                    actor_id=await _actor_id(self._session, actor),
                     created_at=datetime.now(UTC),
                     config_hash=self._config_hash,
                 )
@@ -1707,6 +1741,7 @@ class SeasonStoreRepository:
                 decision=decision,
                 assigned_id=assigned_id,
                 actor=actor,
+                actor_id=await _actor_id(self._session, actor),
                 created_at=datetime.now(UTC),
             )
             self._session.add(row)
@@ -2389,6 +2424,7 @@ class SeasonStoreRepository:
                     season_id=self._season_id,
                     created_at=now,
                     actor=actor or "system",
+                    actor_id=await _actor_id(self._session, actor),
                     overwrite=overwrite,
                     test_mode=test_mode,
                     config_hash=self._config_hash,
@@ -2518,6 +2554,7 @@ class SeasonStoreRepository:
                 sha256=sha256,
                 meta=dict(meta) if meta else None,
                 created_by=actor or "system",
+                created_by_id=await _actor_id(self._session, actor),
                 created_at=datetime.now(UTC),
             )
             self._session.add(artifact)
@@ -2645,6 +2682,7 @@ class SeasonStoreRepository:
             if replied is not None:
                 row.replied = replied
             row.updated_by = actor or "system"
+            row.updated_by_id = await _actor_id(self._session, actor)
             row.updated_at = datetime.now(UTC)
         return self._clarification_dict(row)
 
@@ -2931,6 +2969,7 @@ class SeasonStoreRepository:
                     sponsor_id=sponsor_id,
                     version=1,
                     created_by=actor,
+                    created_by_id=await _actor_id(self._session, actor),
                     created_at=now,
                 )
                 self._session.add(draft)
@@ -3050,6 +3089,7 @@ class SeasonStoreRepository:
                 bcc_emails=list(bcc_emails),
                 attachments=[dict(item) for item in attachments],
                 actor=actor,
+                actor_id=await _actor_id(self._session, actor),
                 user_id=user_id,
                 started_at=now,
             )

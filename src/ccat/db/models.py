@@ -85,7 +85,15 @@ class RowVersionMixin:
         Integer, nullable=False, server_default=text("1")
     )
     created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    #: The text column is the frozen name at write time; ``_id`` is the
+    #: durable identity (NULL for system and migration actors).
+    created_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
     last_updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    last_updated_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -337,11 +345,17 @@ class FamilyHold(Base):
     #: Why the family was set aside.  Never blank.
     note: Mapped[str] = mapped_column(Text, nullable=False)
     created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
     released_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
     released_by: OptionalStr = mapped_column(Text)
+    released_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
 
 
 class AcquisitionRun(Base):
@@ -372,6 +386,9 @@ class AcquisitionRun(Base):
     started_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
     finished_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
     actor: Mapped[str] = mapped_column(Text, nullable=False)
+    actor_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
     active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=false()
     )
@@ -507,6 +524,9 @@ class ScreeningRun(Base):
     )
     created_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
     actor: OptionalStr = mapped_column(Text)
+    actor_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
     config_hash: OptionalStr = mapped_column(Text)
 
 
@@ -570,6 +590,9 @@ class DuplicationAudit(Base):
     #: The unique id the decision assigned, when it assigned one.
     assigned_id: OptionalStr = mapped_column(Text)
     actor: Mapped[str] = mapped_column(Text, nullable=False)
+    actor_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
     created_at: OptionalTzDateTime = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -776,6 +799,9 @@ class MatchRun(Base):
     )
     created_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
     actor: OptionalStr = mapped_column(Text)
+    actor_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
     overwrite: OptionalBool = mapped_column(Boolean)
     test_mode: OptionalBool = mapped_column(Boolean)
     config_hash: OptionalStr = mapped_column(Text)
@@ -839,6 +865,9 @@ class Artifact(Base):
     sha256: OptionalStr = mapped_column(Text)
     meta: OptionalJson = mapped_column(JSON)
     created_by: OptionalStr = mapped_column(Text)
+    created_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
     created_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
 
 
@@ -874,6 +903,9 @@ class Job(Base):
         Text, nullable=False, server_default=text("'queued'")
     )
     requester: Mapped[str] = mapped_column(Text, nullable=False)
+    requester_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
     options: OptionalJson = mapped_column(JSON)
     idempotency_key: OptionalStr = mapped_column(Text)
     request_hash: OptionalStr = mapped_column(Text)
@@ -1033,6 +1065,9 @@ class ClarificationFamily(Base):
         Text, nullable=False, server_default=text("'db'")
     )
     updated_by: OptionalStr = mapped_column(Text)
+    updated_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
     updated_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
 
 
@@ -1117,6 +1152,9 @@ class SponsorDraft(Base):
     #: The packet build this draft was rendered from.
     build_id: OptionalStr = mapped_column(Text)
     created_by: OptionalStr = mapped_column(Text)
+    created_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
     created_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
     edited_by: OptionalStr = mapped_column(Text)
     edited_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
@@ -1172,6 +1210,9 @@ class SponsorSendAttempt(Base):
     bcc_emails: OptionalJson = mapped_column(JSON)
     attachments: OptionalJson = mapped_column(JSON)
     actor: OptionalStr = mapped_column(Text)
+    actor_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
     user_id: OptionalInt = mapped_column(Integer)
     started_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
     finished_at: OptionalTzDateTime = mapped_column(DateTime(timezone=True))
@@ -1194,6 +1235,9 @@ class Setting(Base):
         Integer, nullable=False, server_default=text("1")
     )
     updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -1208,6 +1252,9 @@ class SettingHistory(Base):
     value: Mapped[dict[str, Any]] = mapped_column(JSON_DOCUMENT, nullable=False)
     row_version: Mapped[int] = mapped_column(Integer, nullable=False)
     updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -19,7 +19,7 @@ import { useSessionStore } from '../stores/session'
 type RowDraft = {
   roles: string[]
   active: boolean
-  email: string
+  username: string
 }
 
 const session = useSessionStore()
@@ -28,6 +28,7 @@ const isAdmin = computed(() => session.hasRole('admin'))
 const users = ref<User[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
+const showInactive = ref(true)
 const drafts = reactive<Record<number, RowDraft>>({})
 const rowError = ref<Record<number, string>>({})
 const savingId = ref<number | null>(null)
@@ -47,7 +48,7 @@ function seedDrafts(rows: User[]): void {
     drafts[user.id] = {
       roles: [...(user.roles ?? [])],
       active: user.active,
-      email: user.email ?? '',
+      username: user.username,
     }
   }
 }
@@ -58,6 +59,11 @@ function lastLogin(user: User): string {
     ? new Date(user.last_login_at).toLocaleString()
     : '—'
 }
+
+/** Rows shown in the table: everything, or only active accounts. */
+const visibleUsers = computed(() =>
+  showInactive.value ? users.value : users.value.filter((u) => u.active),
+)
 
 async function load(): Promise<void> {
   if (!isAdmin.value) return
@@ -113,7 +119,7 @@ async function save(user: User): Promise<void> {
   rowError.value = { ...rowError.value, [user.id]: '' }
   try {
     const updated = await patchUser(user.id, {
-      email: draft.email.trim() || null,
+      username: draft.username.trim(),
       active: draft.active,
       roles: [...draft.roles] as UserPatch['roles'],
     })
@@ -203,7 +209,21 @@ onMounted(() => void load())
         {{ error }} <button type="button" @click="load">Retry</button>
       </p>
       <p v-else-if="users.length === 0" class="muted">No users stored.</p>
-      <table v-else class="data" data-testid="admin-users">
+      <template v-else>
+        <p class="muted">
+          <label>
+            <input
+              v-model="showInactive"
+              type="checkbox"
+              data-testid="admin-show-inactive"
+            />
+            Show inactive
+          </label>
+        </p>
+        <p v-if="visibleUsers.length === 0" class="muted">
+          No active accounts.
+        </p>
+        <table v-else class="data" data-testid="admin-users">
         <thead>
           <tr>
             <th>User</th>
@@ -215,21 +235,21 @@ onMounted(() => void load())
           </tr>
         </thead>
         <tbody>
-          <tr v-for="user in users" :key="user.id">
+          <tr v-for="user in visibleUsers" :key="user.id">
             <td>
-              {{ user.username }}
+              <label>
+                <span class="muted">Username</span>
+                <input
+                  v-if="drafts[user.id]"
+                  v-model="drafts[user.id]!.username"
+                  type="text"
+                  data-testid="admin-username"
+                />
+              </label>
               <span v-if="user.dev_no_password" class="badge check-warn">dev</span>
             </td>
             <td>
-              <label>
-                <span class="muted">Email</span>
-                <input
-                  v-if="drafts[user.id]"
-                  v-model="drafts[user.id]!.email"
-                  type="email"
-                  data-testid="admin-email"
-                />
-              </label>
+              <span data-testid="admin-email">{{ user.email ?? '—' }}</span>
             </td>
             <td>
               <span
@@ -265,7 +285,9 @@ onMounted(() => void load())
             <td>
               <button
                 type="button"
-                :disabled="savingId === user.id"
+                :disabled="
+                  savingId === user.id || !drafts[user.id]?.username.trim()
+                "
                 @click="save(user)"
               >
                 {{ savingId === user.id ? 'Saving…' : 'Save' }}
@@ -276,7 +298,8 @@ onMounted(() => void load())
             </td>
           </tr>
         </tbody>
-      </table>
+        </table>
+      </template>
     </template>
   </section>
 </template>

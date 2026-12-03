@@ -821,7 +821,7 @@ def _seed_config_path() -> Path:
     return Path(os.environ.get("CCAT_CONFIG") or DEFAULT_CONFIG_PATH)
 
 
-def _settings_from_db() -> bool:
+def settings_from_db() -> bool:
     """Whether a path-less load uses the database settings row.
 
     ``CCAT_SETTINGS_FROM=file`` is the explicit opt-out; otherwise a
@@ -891,7 +891,7 @@ def _config_data(path: str | Path | None) -> dict[str, Any]:
             not hold a JSON object.
     """
     if path is None:
-        if _settings_from_db():
+        if settings_from_db():
             data = _db_config_data()
             if data is not None:
                 return data
@@ -1014,7 +1014,7 @@ def save_config(
         raise ConfigError(
             f"invalid configuration: {summary}", errors
         ) from error
-    if path is None and _settings_from_db():
+    if path is None and settings_from_db():
         from sqlalchemy.exc import SQLAlchemyError
 
         from ccat.db.settings import StaleSettingsError
@@ -1132,7 +1132,7 @@ def load_config(path: str | Path | None = None) -> Config:
             the configuration contract.
     """
     if path is None:
-        if _settings_from_db():
+        if settings_from_db():
             data = _db_config_data()
             if data is not None:
                 try:
