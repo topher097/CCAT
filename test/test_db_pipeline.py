@@ -1762,6 +1762,7 @@ def test_screen_db_cancel_preserves_completed(
         }
     )
     unblock = threading.Event()
+    c2_started = threading.Event()
     cancel_flag = threading.Event()
 
     def hook(record_id: str) -> None:
@@ -1772,6 +1773,7 @@ def test_screen_db_cancel_preserves_completed(
         # xdist SQLite contention that can delay c1's commit past any
         # fixed timeout.
         if record_id == "c2":
+            c2_started.set()
             unblock.wait()
             KeyedFakeOpencode.hook = None
 
@@ -1816,16 +1818,18 @@ def test_screen_db_cancel_preserves_completed(
                     cfg, "topher", options, lambda *a, **k: None, cancel
                 )
             )
-            # Wait until c1 is committed, then arm cancellation and
-            # release c2; with sequential workers persist(c2) raises
-            # at the next boundary before c3 ever starts (§6.2).
+            # Wait until c1 is committed AND c2's AI call is in flight
+            # (so c1's post-commit cancel check has already passed),
+            # then arm cancellation and release c2; with sequential
+            # workers persist(c2) raises at the next boundary before c3
+            # ever starts (§6.2).
             for _ in range(3000):
                 rows = _sql_retry(
                     cfg,
                     "SELECT screened FROM final_child WHERE zite_record_id = ?",
                     ("c1",),
                 )
-                if rows and rows[0][0]:
+                if rows and rows[0][0] and c2_started.is_set():
                     break
                 await asyncio.sleep(0.01)
             else:
@@ -2158,6 +2162,67 @@ def test_match_db_manual_assignment_leaves_pool(tmp_path: Path) -> None:
                 if row["kind"] == "family"
             }
             assert reasons["1"] == "manual assignment"
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+def test_match_db_pending_duplicate_sponsor_leaves_pool(tmp_path: Path) -> None:
+    """A sponsor pending duplicate review is not matched at all."""
+    cfg = _match_cfg(tmp_path)
+
+    async def main() -> None:
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed_stores(
+                    repo,
+                    children=[
+                        # Non-binary child: the gender-specific sponsor
+                        # below cannot take this family, so family 1 has no
+                        # eligible sponsor once sponsor 1 is held back.
+                        child_row(
+                            "c1",
+                            angel_id="1A",
+                            status="audited",
+                            age_at_xmas=8,
+                            gender="Non-binary",
+                        ),
+                        child_row(
+                            "c2",
+                            first_name="Two",
+                            angel_id="2A",
+                            family_id=2,
+                            status="audited",
+                            age_at_xmas=8,
+                        ),
+                    ],
+                    families=[family_row(1), family_row(2)],
+                    sponsors=[
+                        sponsor_row(1, potential_duplicate=True),
+                        sponsor_row(
+                            2,
+                            num_children=1,
+                            gender_preference="Male",
+                        ),
+                    ],
+                )
+            result = await db_pipeline.match(
+                cfg, "topher", {}, lambda *a, **k: None, lambda: None
+            )
+            async with uow.store(cfg, "topher") as repo:
+                children = _by_key(
+                    await repo.final_rows("child"), "zite_record_id"
+                )
+                sponsors = _by_key(
+                    await repo.final_rows("sponsor"), "sponsor_id"
+                )
+            assert result.matched_sponsors == 1
+            assert children["c1"]["assigned_sponsor_id"] is None
+            assert children["c2"]["assigned_sponsor_id"] == 2
+            assert sponsors["1"]["assigned_angel_ids"] is None
+            assert sponsors["2"]["assigned_angel_ids"] == "2A"
         finally:
             await uow.engine.dispose()
 

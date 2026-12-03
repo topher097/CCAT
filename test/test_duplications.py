@@ -3109,3 +3109,42 @@ def test_ignore_refuses_a_sponsor_matched_child(tmp_path: Path) -> None:
             await uow.engine.dispose()
 
     _run(main())
+
+
+# ---------------------------------------------------------------------------
+# Manual marking.
+# ---------------------------------------------------------------------------
+
+
+def test_manual_mark_flags_the_pair(tmp_path: Path) -> None:
+    """A manually marked sponsor pair joins the queue and is flagged."""
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await repo.commit_finals(
+                    "migrate",
+                    "sponsor",
+                    [sponsor_row(1), sponsor_row(2)],
+                    "migration",
+                )
+                group_id = await db_duplications.mark_manual_duplicate(
+                    repo, "sponsor", "1", "2", "topher"
+                )
+            async with uow.store(cfg, "test") as repo:
+                rows = await _rows(repo, "sponsor")
+                groups = await db_duplications.list_groups(repo)
+                pending = await db_duplications.pending_groups_by_row(repo)
+            assert rows[1]["potential_duplicate"] is True
+            assert rows[2]["potential_duplicate"] is True
+            assert [group["id"] for group in groups] == [group_id]
+            assert groups[0]["entity"] == "sponsor"
+            assert groups[0]["status"] == "pending"
+            assert set(pending["sponsor"]) == {"1", "2"}
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())

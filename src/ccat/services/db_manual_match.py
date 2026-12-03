@@ -869,6 +869,11 @@ def _resolve_sponsor(
         raise ManualMatchError(NOT_FOUND, f"unknown sponsor {sponsor_id}")
     if as_bool(row.get("ignore")) or str(row.get("status") or "") == "ignored":
         raise ManualMatchError(CONFLICT, f"sponsor {sponsor_id} is ignored")
+    if as_bool(row.get("potential_duplicate")):
+        raise ManualMatchError(
+            CONFLICT,
+            f"sponsor {sponsor_id} is in an unresolved duplicate group",
+        )
     return row
 
 
