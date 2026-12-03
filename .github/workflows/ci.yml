@@ -18,13 +18,20 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
+      # Full external dependency set for the suite:
+      # - python + test deps: uv sync --locked (SQLite ships via
+      #   aiosqlite; no database server is needed — the Postgres engine
+      #   is exercised in production only)
+      # - libreoffice-writer: soffice renders the .odt info-sheet
+      #   templates through py3o-template
+      # - fonts-liberation: deterministic text metrics in rendered
+      #   PDFs on the bare runner
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y --no-install-recommends libreoffice-writer fonts-liberation
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run ty check
-      # test_child_info_generate.py renders .odt info sheets through
-      # soffice (py3o-template), so the runner needs LibreOffice Writer.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-writer
       - run: uv run pytest -n auto
 
   openapi-drift:
