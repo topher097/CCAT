@@ -38,6 +38,7 @@ def _cfg(tmp_path: Path, **updates: Any) -> Config:
             database_url=f"sqlite+aiosqlite:///{tmp_path / 'ccat.sqlite3'}",
             artifact_root=str(tmp_path / "artifacts"),
         ),
+        **updates,
     )
 
 

@@ -85,6 +85,7 @@ include = ["src", "scripts", "test"]
 [[tool.ty.overrides]]
 include = [
     "test/test_api.py",
+    "test/test_api_ai.py",
     "test/test_api_otp.py",
     "test/test_audit_migrate.py",
     "test/test_config_api.py",
@@ -127,4 +128,8 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-xdist>=3.6",
+    # Lint/type tools: pinned to the pre-commit hook versions so CI
+    # (`uv run`), the local venv and the commit hooks agree.
+    "ruff==0.11.0",
+    "ty==0.0.100",
 ]

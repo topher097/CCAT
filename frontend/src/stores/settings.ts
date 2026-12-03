@@ -1,10 +1,12 @@
 /**
  * Settings state: one loaded configuration tree, edited in place and
- * saved back to the JSON file the server owns.
+ * saved back to the settings row the server owns.
  *
  * The whole tree is one draft shared by every section, so a change
  * made in one section is still there after moving to another one, and
- * one Save writes the complete file.
+ * one Save writes the complete row. Saves are versioned: a 409 means
+ * another admin saved first, so the draft is kept and the known server
+ * state advances to the winner's tree.
  */
 
 import { computed, ref } from 'vue'
@@ -64,13 +66,20 @@ function extractErrors(list: unknown): Record<string, string> {
   return map
 }
 
+/** Shown when a save loses the optimistic-concurrency race. */
+const STALE_SAVE_MESSAGE =
+  'These settings were changed on the server after you loaded them; ' +
+  'your draft was kept. Review the server changes, then save again.'
+
 export const useSettingsStore = defineStore('settings', () => {
-  /** Path of the configuration file the server owns. */
+  /** Seed file path, null when the server reads settings from the database. */
   const filePath = ref<string | null>(null)
-  /** The tree as last loaded or saved. */
+  /** The tree as last loaded or saved (the known server state). */
   const saved = ref<JsonObject | null>(null)
   /** The tree being edited. */
   const draft = ref<JsonObject | null>(null)
+  /** Version of `saved`, sent back on save; null before a load. */
+  const rowVersion = ref<number | null>(null)
   const loading = ref(false)
   const saving = ref(false)
   const error = ref<string | null>(null)
@@ -88,9 +97,11 @@ export const useSettingsStore = defineStore('settings', () => {
     fieldErrors.value = {}
     try {
       const response = await getConfig()
-      filePath.value = response.path
+      filePath.value = response.path ?? null
       saved.value = clone(response.config)
       draft.value = clone(response.config)
+      rowVersion.value =
+        typeof response.row_version === 'number' ? response.row_version : null
     } catch (failure) {
       error.value =
         failure instanceof ApiError ? failure.message : 'failed to load config'
@@ -99,20 +110,40 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  /** Validate and write the whole tree back to the file. */
+  /**
+   * Write the whole tree back to the settings row.
+   *
+   * A 409 means another admin saved since this store loaded: its body
+   * carries the current tree and version, so the known server state
+   * moves forward and the draft is left alone for reapply.
+   */
   async function save(): Promise<void> {
     if (!draft.value) return
     saving.value = true
     error.value = null
     fieldErrors.value = {}
     try {
-      const response = await saveConfig(draft.value)
-      filePath.value = response.path
+      // shortcut: no version known (older server) saves as 0; a real
+      // settings row always answers with a version, upgrade if that changes.
+      const response = await saveConfig(draft.value, rowVersion.value ?? 0)
+      filePath.value = response.path ?? null
       saved.value = clone(response.config)
       draft.value = clone(response.config)
+      rowVersion.value =
+        typeof response.row_version === 'number' ? response.row_version : null
       savedAt.value = new Date()
     } catch (failure) {
-      if (failure instanceof ApiError) {
+      if (failure instanceof ApiError && failure.status === 409) {
+        const current = failure.context.config
+        if (current && typeof current === 'object' && !Array.isArray(current)) {
+          saved.value = clone(current as JsonObject)
+          if (typeof failure.context.row_version === 'number') {
+            rowVersion.value = failure.context.row_version
+          }
+        }
+        error.value = STALE_SAVE_MESSAGE
+        fieldErrors.value = extractErrors(failure.context.errors)
+      } else if (failure instanceof ApiError) {
         error.value = failure.message
         fieldErrors.value = extractErrors(failure.context.errors)
       } else {
@@ -182,6 +213,7 @@ export const useSettingsStore = defineStore('settings', () => {
     filePath,
     saved,
     draft,
+    rowVersion,
     loading,
     saving,
     error,

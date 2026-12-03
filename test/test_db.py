@@ -68,6 +68,8 @@ EXPECTED_TABLES = frozenset(
         "family_holds",
         "sponsor_drafts",
         "sponsor_send_attempts",
+        "settings",
+        "settings_history",
     }
 )
 

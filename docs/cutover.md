@@ -2,6 +2,12 @@
 
 > **Status.** Executed in November 2026; kept as the record of how the
 > workbook became an import/export format. The live store is SQLite.
+>
+> Follow-up cutover (`docs/settings-db-plan.md`): the configuration JSON
+> file (`config/ccat_2026.json`) becomes a **seed/import format** the same
+> way — the live settings live in the database (`settings` table), the
+> `config` volume file is read-only seed, and the §2 `config.json` backup
+> remains the disaster-recovery seed.
 
 Two phases, both rehearsed: **import + operate against SQLite** using a copy
 of the workbook, then flip `storage.mode` from `workbook` to `db`. The Excel

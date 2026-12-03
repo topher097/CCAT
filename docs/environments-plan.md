@@ -362,6 +362,12 @@ deploy logs; every mutating step is followed by a verification command.
 | 0.1 | Backup the production database and volumes before anything else | `pg_dump` from the postgres container into `backups/`, plus `docker run --rm -v ccat-heuolz_ccat-artifacts:/a -v ccat-heuolz_ccat-config:/c alpine tar czf - /a /c > backups/artifacts-$(date +%F).tar.gz` |
 | 0.2 | Configure real backups (D10): S3-compatible destination + nightly logical dump | `POST /destination.create` then `POST /backup.create {postgresId, databaseType:"postgres", schedule:"0 3 * * *", prefix:"ccat-prod", destinationId, keepLatestCount:14}`; verify with `POST /backup.manualBackupPostgres` and `GET /backup.listBackupFilesByBackupId` |
 | 0.3 | Schedule the artifacts/config volume backups the same way (native feature, no hand script) | `POST /volumeBackups.create {name:"ccat-artifacts", volumeName:"ccat-heuolz_ccat-artifacts", prefix:"ccat-prod-artifacts", cronExpression:"0 4 * * *", destinationId, composeId, serviceName:"worker"}` and again for `ccat-config`; verify with `POST /volumeBackups.runManually` and `GET /volumeBackups.list` |
+
+> After the settings-in-database cutover (`docs/settings-db-plan.md`) the
+> nightly Postgres backup (0.2) also carries all application settings
+> (`settings` table); the `ccat-config` volume backup demotes to a seed-file
+> backup and can be dropped once a first restore drill proves the DB backup
+> alone restores a working system.
 | 0.4 | Fix the duplicate router (two providers currently route `Host(www.ccat2026.com)` with equal priority — undefined winner) | Deferred to phase 4, which decides the survivor: the hand-written file-provider config stays (it becomes the health-gated router), the Dokploy domain record is removed. Do not change routing twice. |
 | 0.5 | Record the exact current state (env vars, domain record, container list, alembic head) | `GET /api/compose.one`, `GET /api/domain.byComposeId`, `docker inspect`, `docker compose exec api ccat db-upgrade --check`-style probe; store under `backups/state-<date>/` |
 | 0.6 | Confirm the GitHub webhook for the prod app exists and works (autoDeploy has been firing on `main`) | GitHub repo → Settings → Webhooks; the URL is `http://<dokploy>/api/deploy/compose/<refreshToken>` with `refreshToken` from `GET /api/compose.one` |

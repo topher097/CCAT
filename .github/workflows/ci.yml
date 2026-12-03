@@ -14,10 +14,20 @@ jobs:
   python:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
         with:
           python-version: "3.12"
+      # Full external dependency set for the suite:
+      # - python + test deps: uv sync --locked (SQLite ships via
+      #   aiosqlite; no database server is needed — the Postgres engine
+      #   is exercised in production only)
+      # - libreoffice-writer: soffice renders the .odt info-sheet
+      #   templates through py3o-template
+      # - fonts-liberation: deterministic text metrics in rendered
+      #   PDFs on the bare runner
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y --no-install-recommends libreoffice-writer fonts-liberation
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -27,8 +37,8 @@ jobs:
   openapi-drift:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
         with:
           python-version: "3.12"
       - run: uv sync --locked
@@ -41,7 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm

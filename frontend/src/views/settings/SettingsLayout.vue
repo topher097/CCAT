@@ -44,7 +44,8 @@ onMounted(() => {
 
       <template v-else-if="store.draft">
         <p class="muted file-path">
-          File: <code>{{ store.filePath }}</code>
+          <template v-if="store.filePath">File: <code>{{ store.filePath }}</code></template>
+          <template v-else>Settings stored in the database.</template>
           <span v-if="store.dirty" class="badge check-warn">Unsaved changes</span>
         </p>
 

@@ -1,9 +1,11 @@
 """Configuration models and loader for the CCAT pipeline.
 
-All pipeline configuration lives in one JSON file (default
-``config/ccat_2026.json``).  This module loads it once per module run into a
-:class:`Config` instance and fails fast on unknown keys, missing required
-keys, or invalid vocabulary references (see pipeline_architecture.md §3).
+The live configuration is the ``settings`` row (key ``'current'``) in
+the database; the JSON file (default ``config/ccat_2026.json``) is the
+seed/import format and the fallback for CLI runs before a database
+exists.  A load validates into a :class:`Config` instance and fails
+fast on unknown keys, missing required keys, or invalid vocabulary
+references (see pipeline_architecture.md §3).
 """
 
 import json
@@ -13,7 +15,7 @@ import tempfile
 from collections.abc import Mapping
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -24,7 +26,15 @@ from pydantic import (
     model_validator,
 )
 
+if TYPE_CHECKING:
+    from ccat.services.settings import SettingsSnapshot
+
 logger = logging.getLogger(__name__)
+
+#: Bundled season config: the migration seed and the missing-row fallback.
+DEFAULT_CONFIG_PATH = (
+    Path(__file__).resolve().parents[2] / "config" / "ccat_2026.json"
+)
 
 #: Configuration keys kept only for the legacy workbook commands.  The
 #: configuration files do not carry them, and the settings tree must not
@@ -802,6 +812,93 @@ def load_config_data(path: str | Path) -> dict[str, Any]:
     return data
 
 
+def _seed_config_path() -> Path:
+    """Return the JSON file that seeds the settings row.
+
+    Returns:
+        ``CCAT_CONFIG`` when set, else the bundled season config.
+    """
+    return Path(os.environ.get("CCAT_CONFIG") or DEFAULT_CONFIG_PATH)
+
+
+def _settings_from_db() -> bool:
+    """Whether a path-less load uses the database settings row.
+
+    ``CCAT_SETTINGS_FROM=file`` is the explicit opt-out; otherwise a
+    set ``CCAT_DATABASE_URL`` selects the row (the Docker image and
+    compose always carry a DSN and ``CCAT_CONFIG``).  No DSN keeps the
+    seed-file behavior for local runs and tests.
+    """
+    source = os.environ.get("CCAT_SETTINGS_FROM", "").strip().lower()
+    if source == "file":
+        return False
+    return bool(os.environ.get("CCAT_DATABASE_URL"))
+
+
+def _settings_database_url() -> str:
+    """Resolve the database URL used to read or write the settings row.
+
+    Returns:
+        ``CCAT_DATABASE_URL`` when set, else the seed file's
+        ``storage.database_url``, else the model default.
+    """
+    url = os.environ.get("CCAT_DATABASE_URL")
+    if url:
+        return url
+    data = load_config_data(_seed_config_path())
+    storage = data.get("storage")
+    if isinstance(storage, dict) and storage.get("database_url"):
+        return str(storage["database_url"])
+    return StorageSpec().database_url
+
+
+def _read_db_settings() -> "SettingsSnapshot | None":
+    """Read the settings row, tolerating a missing database or table.
+
+    Returns:
+        The snapshot, or None when the row cannot be read.
+    """
+    from ccat.services.settings import read_settings
+
+    return read_settings(_settings_database_url())
+
+
+def _db_config_data() -> dict[str, Any] | None:
+    """Return the stored settings tree, or None when it is absent/empty.
+
+    An empty row must never brick boot; callers fall back to the seed
+    file instead.
+    """
+    snapshot = _read_db_settings()
+    if snapshot is None or not snapshot.value:
+        return None
+    return dict(snapshot.value)
+
+
+def _config_data(path: str | Path | None) -> dict[str, Any]:
+    """Read the raw configuration tree from the selected source.
+
+    Args:
+        path: Explicit JSON file path; None selects the settings row
+            when the environment asks for database mode, else the seed
+            file.
+
+    Returns:
+        The parsed mapping.
+
+    Raises:
+        ConfigError: When the source is missing, unparseable, or does
+            not hold a JSON object.
+    """
+    if path is None:
+        if _settings_from_db():
+            data = _db_config_data()
+            if data is not None:
+                return data
+        path = _seed_config_path()
+    return load_config_data(path)
+
+
 def _merge(model: Any, file: Any, dropped: list[str], path: str = "") -> Any:
     """Overlay a file's values onto the model's default tree.
 
@@ -834,26 +931,28 @@ def _merge(model: Any, file: Any, dropped: list[str], path: str = "") -> Any:
 
 
 def effective_config(
-    path: str | Path, fallback: Config
+    path: str | Path | None, fallback: Config
 ) -> tuple[dict[str, Any], list[str]]:
-    """Return the effective configuration tree of one configuration file.
+    """Return the effective configuration tree of one settings source.
 
-    The file's own values always win; settings the file does not
-    mention are filled in from the model, so every known setting is
-    visible and editable.  A file that no longer validates falls back
-    to the running configuration's defaults, which lets an admin repair
-    a broken file through the settings UI.
+    The source's own values always win; settings it does not mention
+    are filled in from the model, so every known setting is visible and
+    editable.  A source that no longer validates falls back to the
+    running configuration's defaults, which lets an admin repair a
+    broken tree through the settings UI.
 
     Args:
-        path: Path to the JSON configuration file.
+        path: Path to a JSON configuration file, or None to read the
+            database settings row (seed file when the row is absent).
         fallback: The running configuration, used for the defaults when
-            the file itself does not validate.
+            the source itself does not validate.
 
     Returns:
-        The merged tree and the dotted paths of the file keys the
-        contract does not know (they are not part of the merged tree).
+        The merged tree and the dotted paths of the known source keys
+        the contract does not know (they are not part of the merged
+        tree).
     """
-    data = load_config_data(path)
+    data = _config_data(path)
     try:
         cfg = Config(**data)
     except ValidationError:
@@ -866,23 +965,38 @@ def effective_config(
     return merged, dropped
 
 
-def save_config(path: str | Path, data: Mapping[str, Any]) -> Config:
-    """Validate a configuration mapping and write it to disk.
+def save_config(
+    path: str | Path | None,
+    data: Mapping[str, Any],
+    *,
+    seen_version: int | None = None,
+    updated_by: str = "system",
+) -> Config:
+    """Validate a configuration mapping and store it.
 
-    The write is atomic (temp file in the same directory, then
-    rename), so an interrupted save never leaves a half-written
-    configuration behind.
+    With an explicit ``path`` the write stays atomic-file based (temp
+    file in the same directory, then rename).  With ``path=None`` the
+    validated tree guarded-upserts the ``'current'`` settings row and
+    appends one ``settings_history`` row in the same transaction; a
+    missing ``CCAT_DATABASE_URL`` (or ``CCAT_SETTINGS_FROM=file``) is a
+    ``ConfigError``, because there is no file to fall back to.
 
     Args:
-        path: Path to the JSON configuration file.
+        path: Path to a JSON configuration file, or None for the
+            settings row.
         data: The complete configuration mapping.
+        seen_version: The ``row_version`` the editor loaded; required
+            in database mode.  A mismatch or a missing row raises
+            :class:`ccat.db.settings.StaleSettingsError`.
+        updated_by: Attribution identity of a database save.
 
     Returns:
         The validated configuration.
 
     Raises:
         ConfigError: When the data violates the configuration contract
-            or the file cannot be written.
+            or the destination cannot be written.
+        StaleSettingsError: When a database save is stale.
     """
     try:
         cfg = Config(**dict(data))
@@ -900,6 +1014,31 @@ def save_config(path: str | Path, data: Mapping[str, Any]) -> Config:
         raise ConfigError(
             f"invalid configuration: {summary}", errors
         ) from error
+    if path is None and _settings_from_db():
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from ccat.db.settings import StaleSettingsError
+        from ccat.services.settings import write_settings
+
+        try:
+            write_settings(
+                _settings_database_url(),
+                dict(data),
+                seen_version=(seen_version if seen_version is not None else -1),
+                updated_by=updated_by,
+            )
+        except StaleSettingsError:
+            raise
+        except SQLAlchemyError as error:
+            raise ConfigError(
+                f"settings row is not writable: {error}"
+            ) from error
+        return _apply_env_overrides(cfg)
+    if path is None:
+        raise ConfigError(
+            "no database is configured: set CCAT_DATABASE_URL to save"
+            " the settings row"
+        )
     target = Path(path)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -968,20 +1107,42 @@ def _apply_env_overrides(cfg: Config) -> Config:
     return cfg
 
 
-def load_config(path: str | Path) -> Config:
+def load_config(path: str | Path | None = None) -> Config:
     """Load and validate the pipeline configuration.
 
+    An explicit path always reads that JSON file (the CLI's ``--config``
+    override and every existing call site).  Without a path, database
+    mode reads the ``'current'`` settings row whenever
+    ``CCAT_DATABASE_URL`` is set and ``CCAT_SETTINGS_FROM`` is not
+    ``file``; a missing or unreadable row falls back to the seed file
+    named by ``CCAT_CONFIG`` (or the bundled default), so an empty
+    settings table never bricks boot.  Without a DSN the seed file is
+    used, keeping local runs and tests on the JSON file.
+
     Args:
-        path: Path to the JSON configuration file.
+        path: Path to the JSON configuration file, or None to select
+            the source from the environment.
 
     Returns:
         The validated :class:`Config`; ``CCAT_DATABASE_URL``, when set,
         overrides ``storage.database_url``.
 
     Raises:
-        ConfigError: If the file is missing, unparseable, or violates the
-            configuration contract.
+        ConfigError: If the source is missing, unparseable, or violates
+            the configuration contract.
     """
+    if path is None:
+        if _settings_from_db():
+            data = _db_config_data()
+            if data is not None:
+                try:
+                    cfg = Config(**data)
+                except ValueError as error:
+                    raise ConfigError(
+                        f"invalid configuration in the settings row: {error}"
+                    ) from error
+                return _apply_env_overrides(cfg)
+        path = _seed_config_path()
     path = Path(path)
     data = load_config_data(path)
     try:
