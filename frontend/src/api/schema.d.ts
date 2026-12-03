@@ -2474,6 +2474,8 @@ export interface paths {
          *         user: The authenticated identity (write attribution).
          *         _repo: The season-bound repository (validates/binds the season).
          *         raw: 1 to use the ephemeral prepared raw snapshot.
+         *         population: "valid" (non-ignored), "audit" (audited-only), or
+         *             "all" (unfiltered); final mode only.
          *
          *     Returns:
          *         The report data, or the unavailable form with empty lists and
@@ -7655,6 +7657,7 @@ export interface operations {
         parameters: {
             query?: {
                 raw?: number;
+                population?: "valid" | "audit" | "all";
             };
             header?: never;
             path: {

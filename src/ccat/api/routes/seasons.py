@@ -1,6 +1,6 @@
 """Season routes: list, current, and the server-computed overview (§7.1.2)."""
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select
@@ -127,6 +127,7 @@ async def stats_data(
     user: AuthUser = Depends(current_user),
     _repo: SeasonStoreRepository = Depends(season_repo),
     raw: int = 0,
+    population: Literal["valid", "audit", "all"] = "valid",
 ) -> StatsData:
     """Return the statistics report data as JSON (§9.6).
 
@@ -139,6 +140,8 @@ async def stats_data(
         user: The authenticated identity (write attribution).
         _repo: The season-bound repository (validates/binds the season).
         raw: 1 to use the ephemeral prepared raw snapshot.
+        population: "valid" (non-ignored), "audit" (audited-only), or
+            "all" (unfiltered); final mode only.
 
     Returns:
         The report data, or the unavailable form with empty lists and
@@ -148,7 +151,10 @@ async def stats_data(
     mode = "raw" if raw else "final"
     try:
         payload = await db_stats.stats_data(
-            cfg, user.username, {"raw": bool(raw)}, lambda *_: None
+            cfg,
+            user.username,
+            {"raw": bool(raw), "population": population},
+            lambda *_: None,
         )
     except StatsError as error:
         return StatsData(

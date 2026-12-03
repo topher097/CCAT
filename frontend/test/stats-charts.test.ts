@@ -145,6 +145,24 @@ describe('stats charts panel', () => {
     expect(cells).toEqual(['Site A', '0', '2', '2', '1', '1', '1'])
   })
 
+  it('refetches with the selected population', async () => {
+    const urls: string[] = []
+    mockRoutes([
+      (url) => {
+        urls.push(url)
+        return jsonResponse(200, SAMPLE)
+      },
+    ])
+    const wrapper = mountCharts()
+    await flushPromises()
+    expect(urls[0]).toContain('population=valid')
+
+    await wrapper.get('[data-testid="stats-population"]').setValue('audit')
+    await flushPromises()
+    expect(urls).toHaveLength(2)
+    expect(urls[1]).toContain('population=audit')
+  })
+
   it('renders the unavailable state with the server reason', async () => {
     mockRoutes([
       () =>
