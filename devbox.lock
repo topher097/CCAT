@@ -510,44 +510,6 @@
         }
       }
     },
-    "ruff@latest": {
-      "last_modified": "2026-10-04T07:06:02Z",
-      "resolved": "github:NixOS/nixpkgs/a322c65bf7233456788a9ebf03bc067db7dc090a#ruff",
-      "source": "devbox-search",
-      "version": "0.16.10",
-      "systems": {
-        "aarch64-darwin": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/5gyb99v5vdl5wijskdi2f0s3rs8ma2wl-ruff-0.16.10",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/5gyb99v5vdl5wijskdi2f0s3rs8ma2wl-ruff-0.16.10"
-        },
-        "aarch64-linux": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/4c54v562kasdkpglrdh0hddfjr2jdm03-ruff-0.16.10",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/4c54v562kasdkpglrdh0hddfjr2jdm03-ruff-0.16.10"
-        },
-        "x86_64-linux": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/76d8ldwj26p9am8yb82sygyrxmgwxixi-ruff-0.16.10",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/76d8ldwj26p9am8yb82sygyrxmgwxixi-ruff-0.16.10"
-        }
-      }
-    },
     "tabiew@latest": {
       "last_modified": "2026-10-07T01:26:01Z",
       "resolved": "github:NixOS/nixpkgs/7dd199b0e2993e37b4775ed66b1c291699608c9f#tabiew",
@@ -598,44 +560,6 @@
             }
           ],
           "store_path": "/nix/store/lxa9bgqb3xg5w15ydw3cyx9az1y7lkpp-tabiew-0.15.1"
-        }
-      }
-    },
-    "ty@latest": {
-      "last_modified": "2026-10-02T22:55:44Z",
-      "resolved": "github:NixOS/nixpkgs/55ba7f49ef2962b42cbd126522b7df5f95037679#ty",
-      "source": "devbox-search",
-      "version": "0.0.84",
-      "systems": {
-        "aarch64-darwin": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/49rpwmhx2209d7dxcw3bsd32y9zmlh59-ty-0.0.84",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/49rpwmhx2209d7dxcw3bsd32y9zmlh59-ty-0.0.84"
-        },
-        "aarch64-linux": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/9ridhri2y7c0qhzw9w6smg0446ba8rx3-ty-0.0.84",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/9ridhri2y7c0qhzw9w6smg0446ba8rx3-ty-0.0.84"
-        },
-        "x86_64-linux": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/n37djjpdwq1wivv441a88ib31y92a2ly-ty-0.0.84",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/n37djjpdwq1wivv441a88ib31y92a2ly-ty-0.0.84"
         }
       }
     },
