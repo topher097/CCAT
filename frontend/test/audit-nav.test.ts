@@ -7,6 +7,7 @@ import FamilyDetailView from '../src/views/FamilyDetailView.vue'
 import SponsorDetailView from '../src/views/SponsorDetailView.vue'
 import AuditListView from '../src/views/AuditListView.vue'
 import AuditBackLink from '../src/components/AuditBackLink.vue'
+import AuditNavCard from '../src/components/AuditNavCard.vue'
 import { useSessionStore } from '../src/stores/session'
 import { jsonResponse, mockRoutes, mountRouted } from './helpers'
 
@@ -29,6 +30,17 @@ function entityDetail(key: string, neighbours: Record<string, unknown> = {}) {
     diagnostics: {},
     ...neighbours,
   }
+}
+
+const NAV_CARD = {
+  label: 'Children',
+  to: '/audit/children',
+  total: 12,
+  valid: 11,
+  validLabel: 'valid rows',
+  done: 3,
+  doneLabel: 'audited',
+  statuses: [{ key: 'new', label: 'New', count: 5 }],
 }
 
 beforeEach(() => setActivePinia(createPinia()))
@@ -141,5 +153,54 @@ describe('audit navigation', () => {
     await flushPromises()
 
     expect(wrapper.findComponent(AuditBackLink).props('to')).toBe('/audit')
+  })
+})
+
+describe('audit nav card totals', () => {
+  it('makes the valid rows the big number and keeps the raw total muted', async () => {
+    const { wrapper } = await mountRouted(AuditNavCard, {
+      path: '/audit',
+      props: NAV_CARD,
+    })
+
+    expect(wrapper.get('.audit-nav-card-total').text()).toBe('11')
+    expect(wrapper.text()).toContain('valid rows')
+    expect(wrapper.text()).toContain('12 total rows')
+    // The progress bar still measures done against the raw total.
+    expect(wrapper.get('.audit-nav-card-progress-text').text()).toContain(
+      '3 audited of 12',
+    )
+  })
+
+  it('names the card with valid and total rows', async () => {
+    const { wrapper } = await mountRouted(AuditNavCard, {
+      path: '/audit',
+      props: NAV_CARD,
+    })
+
+    expect(wrapper.get('.audit-nav-card').attributes('aria-label')).toBe(
+      'Children, 11 valid of 12 total rows',
+    )
+  })
+
+  it('shows every duplication row as valid', async () => {
+    const { wrapper } = await mountRouted(AuditNavCard, {
+      path: '/audit/duplications',
+      props: {
+        ...NAV_CARD,
+        label: 'Duplications',
+        to: '/audit/duplications',
+        total: 4,
+        valid: 4,
+        validLabel: 'rows',
+        done: 1,
+      },
+    })
+
+    expect(wrapper.get('.audit-nav-card-total').text()).toBe('4')
+    expect(wrapper.text()).toContain('4 total rows')
+    expect(wrapper.get('.audit-nav-card').attributes('aria-label')).toBe(
+      'Duplications, 4 valid of 4 total rows',
+    )
   })
 })

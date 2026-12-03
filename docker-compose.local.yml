@@ -51,6 +51,12 @@ services:
     environment:
       CCAT_DATABASE_URL: postgresql+asyncpg://ccat:${POSTGRES_PASSWORD:-ccat-dev}@postgres:5432/ccat
 
+  # Second API lane: same local DSN as `api` (the base file leaves the
+  # DSN to the deployed Dokploy environment).
+  api-b:
+    environment:
+      CCAT_DATABASE_URL: postgresql+asyncpg://ccat:${POSTGRES_PASSWORD:-ccat-dev}@postgres:5432/ccat
+
   db-upgrade:
     depends_on:
       postgres:

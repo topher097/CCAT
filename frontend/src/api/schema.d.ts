@@ -2454,6 +2454,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/seasons/{season}/stats-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stats Data
+         * @description Return the statistics report data as JSON (§9.6).
+         *
+         *     Same populations and calculations as the rendered report, without
+         *     the figures or artifacts.  A missing/unusable population answers
+         *     200 with ``available=False`` and the reason, never a 500.
+         *
+         *     Args:
+         *         request: The current request.
+         *         user: The authenticated identity (write attribution).
+         *         _repo: The season-bound repository (validates/binds the season).
+         *         raw: 1 to use the ephemeral prepared raw snapshot.
+         *
+         *     Returns:
+         *         The report data, or the unavailable form with empty lists and
+         *         zero counts.
+         */
+        get: operations["stats_data_api_v1_seasons__season__stats_data_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users": {
         parameters: {
             query?: never;
@@ -4729,6 +4763,142 @@ export interface components {
             name: string;
             /** Xmas Date */
             xmas_date: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * StatsAgeCount
+         * @description One age-at-Christmas bucket count.
+         */
+        StatsAgeCount: {
+            /** Age */
+            age: number;
+            /**
+             * Count
+             * @default 0
+             */
+            count: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * StatsDaily
+         * @description The daily admissions chart data: shared days and one series each.
+         */
+        StatsDaily: {
+            /** Days */
+            days?: string[];
+            /** Series */
+            series?: components["schemas"]["StatsDailySeries"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * StatsDailySeries
+         * @description One per-location daily admissions series (stats-data).
+         */
+        StatsDailySeries: {
+            /** Counts */
+            counts?: number[];
+            /** Label */
+            label: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * StatsData
+         * @description The statistics report as JSON (§9.6).
+         *
+         *     ``available`` False carries the reason (usually a missing or empty
+         *     source population) instead of failing the request.
+         */
+        StatsData: {
+            /** Ages */
+            ages?: components["schemas"]["StatsAgeCount"][];
+            /** Available */
+            available: boolean;
+            /**
+             * Children
+             * @default 0
+             */
+            children: number;
+            daily?: components["schemas"]["StatsDaily"];
+            /**
+             * Families
+             * @default 0
+             */
+            families: number;
+            /** Genders */
+            genders?: components["schemas"]["StatsGenderCount"][];
+            /** Generated */
+            generated: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "final" | "raw";
+            /** Reason */
+            reason?: string | null;
+            /** Season */
+            season: string;
+            /**
+             * Sponsors
+             * @default 0
+             */
+            sponsors: number;
+            /** Table */
+            table?: components["schemas"]["StatsTableRow"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * StatsGenderCount
+         * @description One gender bucket count (display header + table cell key).
+         */
+        StatsGenderCount: {
+            /**
+             * Count
+             * @default 0
+             */
+            count: number;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * StatsTableRow
+         * @description One per-location statistics row (including the totals row).
+         */
+        StatsTableRow: {
+            /**
+             * Children
+             * @default 0
+             */
+            children: number;
+            /**
+             * Families
+             * @default 0
+             */
+            families: number;
+            /** Genders */
+            genders?: {
+                [key: string]: number;
+            };
+            /** Label */
+            label: string;
+            /**
+             * Sponsored
+             * @default 0
+             */
+            sponsored: number;
+            /**
+             * Sponsors
+             * @default 0
+             */
+            sponsors: number;
         } & {
             [key: string]: unknown;
         };
@@ -7468,6 +7638,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EntityDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stats_data_api_v1_seasons__season__stats_data_get: {
+        parameters: {
+            query?: {
+                raw?: number;
+            };
+            header?: never;
+            path: {
+                season: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsData"];
                 };
             };
             /** @description Validation Error */

@@ -9,6 +9,10 @@ const props = defineProps<{
   to: string
   /** How many rows the section holds in total. */
   total: number
+  /** How many rows are valid (total minus ignored). The big number. */
+  valid: number
+  /** The caption under the big number, e.g. "valid rows". */
+  validLabel: string
   /** How many of them are finished (audited). Drives the progress bar. */
   done: number
   /** The finished bucket's label, e.g. "audited". */
@@ -24,7 +28,9 @@ const pct = computed(() => {
   return Math.round((props.done / props.total) * 100)
 })
 
-const accessibleName = computed(() => `${props.label}, ${props.total} total`)
+const accessibleName = computed(
+  () => `${props.label}, ${props.valid} valid of ${props.total} total rows`,
+)
 </script>
 
 <template>
@@ -34,7 +40,9 @@ const accessibleName = computed(() => `${props.label}, ${props.total} total`)
     :aria-label="accessibleName"
   >
     <span class="audit-nav-card-label">{{ label }}</span>
-    <span class="audit-nav-card-total" aria-hidden="true">{{ total }}</span>
+    <span class="audit-nav-card-total" aria-hidden="true">{{ valid }}</span>
+    <span class="audit-nav-card-note">{{ validLabel }}</span>
+    <span class="audit-nav-card-note">{{ total }} total rows</span>
 
     <span class="audit-nav-card-progress">
       <span class="audit-nav-card-progress-track" aria-hidden="true">

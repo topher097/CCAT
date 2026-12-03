@@ -559,6 +559,69 @@ class Overview(StrictModel):
     data_revision: str | None = None
 
 
+class StatsDailySeries(StrictModel):
+    """One per-location daily admissions series (stats-data)."""
+
+    label: str
+    counts: list[int] = Field(default_factory=list)
+
+
+class StatsDaily(StrictModel):
+    """The daily admissions chart data: shared days and one series each."""
+
+    days: list[str] = Field(default_factory=list)
+    series: list[StatsDailySeries] = Field(default_factory=list)
+
+
+class StatsGenderCount(StrictModel):
+    """One gender bucket count (display header + table cell key)."""
+
+    label: str
+    #: Key used in ``table[].genders`` (lowercase: "male", "female", …).
+    key: str
+    count: int = 0
+
+
+class StatsAgeCount(StrictModel):
+    """One age-at-Christmas bucket count."""
+
+    age: int
+    count: int = 0
+
+
+class StatsTableRow(StrictModel):
+    """One per-location statistics row (including the totals row)."""
+
+    label: str
+    genders: dict[str, int] = Field(default_factory=dict)
+    #: Total valid children at the location (the gender columns' sum).
+    children: int = 0
+    families: int = 0
+    sponsors: int = 0
+    sponsored: int = 0
+
+
+class StatsData(StrictModel):
+    """The statistics report as JSON (§9.6).
+
+    ``available`` False carries the reason (usually a missing or empty
+    source population) instead of failing the request.
+    """
+
+    available: bool
+    reason: str | None = None
+    season: str
+    generated: str
+    mode: Literal["final", "raw"]
+    children: int = 0
+    families: int = 0
+    sponsors: int = 0
+    daily: StatsDaily = Field(default_factory=StatsDaily)
+    genders: list[StatsGenderCount] = Field(default_factory=list)
+    ages: list[StatsAgeCount] = Field(default_factory=list)
+    table: list[StatsTableRow] = Field(default_factory=list)
+
+
 class HealthView(StrictModel):
     """Liveness/readiness body."""
 
@@ -1465,6 +1528,12 @@ __all__ = [
     "RunSettingsView",
     "ScreenRunSettings",
     "SeasonView",
+    "StatsAgeCount",
+    "StatsDaily",
+    "StatsDailySeries",
+    "StatsData",
+    "StatsGenderCount",
+    "StatsTableRow",
     "UserCreate",
     "UserPatch",
     "UserView",

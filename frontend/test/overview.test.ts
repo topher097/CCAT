@@ -7,6 +7,27 @@ import { useSessionStore } from '../src/stores/session'
 import { useOverviewStore } from '../src/stores/overview'
 import { jsonResponse, mockRoutes } from './helpers'
 
+const STATS_DATA = {
+  available: true,
+  reason: null,
+  season: '2026',
+  generated: '2026-12-02',
+  mode: 'final',
+  children: 12,
+  families: 3,
+  sponsors: 2,
+  daily: { days: ['2026-11-01'], series: [{ label: 'Site A', counts: [2] }] },
+  genders: [{ label: 'Girl', key: 'girl', count: 5 }],
+  ages: [{ age: 4, count: 3 }],
+  table: [],
+}
+
+/** The overview page fetches the live stats data alongside the overview. */
+function statsHandler(): (url: string) => Response | undefined {
+  return (url) =>
+    url.includes('/stats-data') ? jsonResponse(200, STATS_DATA) : undefined
+}
+
 const OVERVIEW = {
   season: '2026',
   entities: {
@@ -79,7 +100,6 @@ function mountHome() {
     },
   })
 }
-
 beforeEach(() => {
   setActivePinia(createPinia())
 })
@@ -87,7 +107,7 @@ beforeEach(() => {
 describe('home overview', () => {
   it('shows a loading state while the overview request is pending', async () => {
     let resolve: ((value: Response) => void) | undefined
-    mockRoutes([
+    mockRoutes([statsHandler(), 
       () =>
         new Promise<Response>((done) => {
           resolve = done
@@ -101,13 +121,17 @@ describe('home overview', () => {
     wrapper.unmount()
   })
 
-  it('renders server counts, diagnostics, artifacts and jobs', async () => {
-    mockRoutes([() => jsonResponse(200, OVERVIEW)])
+  it('renders server counts, diagnostics, artifacts and charts', async () => {
+    mockRoutes([statsHandler(), () => jsonResponse(200, OVERVIEW)])
     const wrapper = mountHome()
     await flushPromises()
 
     const cards = wrapper.get('[data-testid="overview-cards"]')
     expect(cards.text()).toContain('Children')
+    // Child: 12 total − 1 ignored → 11 valid rows as the big number.
+    expect(cards.text()).toContain('11')
+    expect(cards.text()).toContain('12 total rows')
+    expect(cards.text()).toContain('valid rows')
     expect(cards.text()).toContain('pending AI 4')
     expect(cards.text()).toContain('raw missing 1')
     expect(cards.text()).toContain('Duplications')
@@ -115,10 +139,9 @@ describe('home overview', () => {
     expect(cards.text()).toContain('resolved 1')
     expect(wrapper.text()).toContain('duplicate groups:')
     expect(wrapper.text()).toContain('packet:')
-    expect(wrapper.text()).toContain('generate')
-    expect(wrapper.get('[data-testid="overview-jobs"]').text()).toContain(
-      'succeeded',
-    )
+    // The jobs listing is gone; live stats charts take its place.
+    expect(wrapper.find('[data-testid="overview-jobs"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="stats-daily"]').exists()).toBe(true)
 
     // The duplications card sits right after the sponsors card.
     const links = wrapper
@@ -130,12 +153,12 @@ describe('home overview', () => {
   })
 
   it('marks an old data revision as stale and a null revision too', async () => {
-    mockRoutes([() => jsonResponse(200, OVERVIEW)])
+    mockRoutes([statsHandler(), () => jsonResponse(200, OVERVIEW)])
     const wrapper = mountHome()
     await flushPromises()
     expect(wrapper.find('[data-testid="overview-stale"]').exists()).toBe(true)
 
-    mockRoutes([
+    mockRoutes([statsHandler(), 
       () => jsonResponse(200, { ...OVERVIEW, data_revision: null }),
     ])
     const second = mountHome()
@@ -145,7 +168,7 @@ describe('home overview', () => {
   })
 
   it('renders the error state with a retry', async () => {
-    mockRoutes([
+    mockRoutes([statsHandler(), 
       () =>
         jsonResponse(500, {
           detail: { code: 'internal_error', message: 'internal server error' },
@@ -170,7 +193,7 @@ describe('home overview', () => {
         sponsor: { total: 0, by_status: {} },
       },
     }
-    mockRoutes([() => jsonResponse(200, empty)])
+    mockRoutes([statsHandler(), () => jsonResponse(200, empty)])
     const wrapper = mountHome()
     await flushPromises()
     expect(wrapper.find('[data-testid="overview-empty"]').exists()).toBe(true)
@@ -179,7 +202,7 @@ describe('home overview', () => {
   it('polls every 30s but skips work while the document is hidden', async () => {
     vi.useFakeTimers()
     setActivePinia(createPinia())
-    const fetchMock = mockRoutes([() => jsonResponse(200, OVERVIEW)])
+    const fetchMock = mockRoutes([statsHandler(), () => jsonResponse(200, OVERVIEW)])
     const store = useOverviewStore()
     await store.refresh('2026')
     expect(fetchMock).toHaveBeenCalledTimes(1)

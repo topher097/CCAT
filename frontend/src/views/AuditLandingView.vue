@@ -81,10 +81,14 @@ const cards = computed(() =>
   SECTIONS.map((section) => {
     const entry = counts.value[section.key]
     const byStatus = entry?.by_status ?? {}
+    const total = entry?.total ?? 0
+    const duplication = section.key === 'duplication'
     return {
       label: section.label,
       to: section.to,
-      total: entry?.total ?? 0,
+      total,
+      valid: total - (duplication ? 0 : (entry?.ignored ?? 0)),
+      validLabel: duplication ? 'rows' : 'valid rows',
       done: byStatus.audited ?? 0,
       doneLabel: 'audited',
       statuses: section.statuses.map((key) => ({
@@ -280,6 +284,8 @@ watch(
         :label="card.label"
         :to="card.to"
         :total="card.total"
+        :valid="card.valid"
+        :valid-label="card.validLabel"
         :done="card.done"
         :done-label="card.doneLabel"
         :statuses="card.statuses"

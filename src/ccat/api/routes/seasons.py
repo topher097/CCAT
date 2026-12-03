@@ -7,10 +7,11 @@ from sqlalchemy import func, select
 
 from ccat.api.auth import AuthUser, current_user
 from ccat.api.deps import season_repo
-from ccat.api.dto import Overview, SeasonView
+from ccat.api.dto import Overview, SeasonView, StatsData
 from ccat.db.models import AddressCheck, EmailCheck, Job, PhoneCheck, Season
 from ccat.db.repositories import SeasonStoreRepository
-from ccat.services import db_duplications
+from ccat.services import db_duplications, db_stats
+from ccat.stats import StatsError
 
 if TYPE_CHECKING:
     from ccat.db.uow import UnitOfWork
@@ -118,6 +119,46 @@ def _entity_counts(entity: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
     if entity == "family":
         counts["split"] = split
     return counts
+
+
+@router.get("/{season}/stats-data", response_model=StatsData)
+async def stats_data(
+    request: Request,
+    user: AuthUser = Depends(current_user),
+    _repo: SeasonStoreRepository = Depends(season_repo),
+    raw: int = 0,
+) -> StatsData:
+    """Return the statistics report data as JSON (§9.6).
+
+    Same populations and calculations as the rendered report, without
+    the figures or artifacts.  A missing/unusable population answers
+    200 with ``available=False`` and the reason, never a 500.
+
+    Args:
+        request: The current request.
+        user: The authenticated identity (write attribution).
+        _repo: The season-bound repository (validates/binds the season).
+        raw: 1 to use the ephemeral prepared raw snapshot.
+
+    Returns:
+        The report data, or the unavailable form with empty lists and
+        zero counts.
+    """
+    cfg = request.app.state.cfg
+    mode = "raw" if raw else "final"
+    try:
+        payload = await db_stats.stats_data(
+            cfg, user.username, {"raw": bool(raw)}, lambda *_: None
+        )
+    except StatsError as error:
+        return StatsData(
+            available=False,
+            reason=str(error),
+            season=cfg.season,
+            generated=db_stats._report_today(cfg).isoformat(),
+            mode=mode,
+        )
+    return StatsData(available=True, reason=None, **payload)
 
 
 @router.get("/{season}/overview", response_model=Overview)
