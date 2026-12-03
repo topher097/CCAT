@@ -22,7 +22,12 @@ from ccat.api.auth import AuthUser, record_event, require_csrf
 from ccat.api.auth import require_roles
 from ccat.api.dto import ConfigSaveRequest
 from ccat.api.errors import ApiError
-from ccat.config import ConfigError, effective_config, save_config
+from ccat.config import (
+    ConfigError,
+    effective_config,
+    save_config,
+    settings_from_db,
+)
 from ccat.db.engine import create_async_engine
 from ccat.db.settings import SETTINGS_KEY, StaleSettingsError
 from ccat.db.uow import UnitOfWork
@@ -91,6 +96,8 @@ async def get_config(request: Request) -> dict[str, Any]:
     Returns:
         ``{"path": ..., "config": {...}, "row_version": ...}`` with the
         merged tree and the version the editor must send back on save.
+        The path is the seed file in file mode, and ``None`` in
+        database mode where the settings row is the source of truth.
     """
     tree, dropped = effective_config(None, request.app.state.cfg)
     if dropped:
@@ -99,8 +106,9 @@ async def get_config(request: Request) -> dict[str, Any]:
             " are not editable: %s",
             ", ".join(dropped),
         )
+    db_mode = settings_from_db()
     return {
-        "path": request.app.state.config_path,
+        "path": None if db_mode else request.app.state.config_path,
         "config": tree,
         "row_version": _settings_version(request),
     }
@@ -179,7 +187,7 @@ async def put_config(
         "configuration saved to the settings row (row_version %s)", version
     )
     return {
-        "path": request.app.state.config_path,
+        "path": None if settings_from_db() else request.app.state.config_path,
         "config": tree,
         "row_version": version,
     }
