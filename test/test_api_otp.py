@@ -364,8 +364,8 @@ async def test_auth_mode(client: AsyncClient) -> None:
     assert response.json() == {"auth_mode": "otp"}
 
 
-async def test_admin_user_email_roundtrip(app: Any) -> None:
-    """Admin create/patch normalizes the email and rejects duplicates."""
+async def test_admin_user_patch_roundtrip(app: Any) -> None:
+    """Create normalizes email; PATCH renames but never touches email."""
     cfg = app.state.cfg
     dev_app = create_app(
         cfg.model_copy(
@@ -384,6 +384,7 @@ async def test_admin_user_email_roundtrip(app: Any) -> None:
         assert created.status_code == 201, created.text
         assert created.json()["email"] == "newuser@example.com"
         assert created.json()["last_login_at"] is None
+        user_id = created.json()["id"]
         duplicate = await http.post(
             "/api/v1/users",
             json={
@@ -393,6 +394,49 @@ async def test_admin_user_email_roundtrip(app: Any) -> None:
         )
         assert duplicate.status_code == 409
         assert duplicate.json()["detail"]["code"] == "conflict"
+
+        renamed = await http.patch(
+            f"/api/v1/users/{user_id}", json={"username": "renamed"}
+        )
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["username"] == "renamed"
+        assert renamed.json()["email"] == "newuser@example.com"
+        events = [
+            event
+            for event in _rows(cfg, SecurityAuditEvent)
+            if event.action == "user_update"
+        ]
+        assert events[-1].object_id == "renamed"
+        assert events[-1].details["username"] == {
+            "from": "newuser",
+            "to": "renamed",
+        }
+
+        unchanged = await http.patch(
+            f"/api/v1/users/{user_id}", json={"username": "renamed"}
+        )
+        assert unchanged.status_code == 200, unchanged.text
+        latest = [
+            event
+            for event in _rows(cfg, SecurityAuditEvent)
+            if event.action == "user_update"
+        ][-1]
+        assert "username" not in (latest.details or {})
+
+        second = await http.post(
+            "/api/v1/users", json={"username": "seconduser"}
+        )
+        assert second.status_code == 201, second.text
+        taken = await http.patch(
+            f"/api/v1/users/{second.json()['id']}", json={"username": "renamed"}
+        )
+        assert taken.status_code == 409, taken.text
+        assert taken.json()["detail"]["code"] == "conflict"
+
+        immutable = await http.patch(
+            f"/api/v1/users/{user_id}", json={"email": "x@example.com"}
+        )
+        assert immutable.status_code == 422, immutable.text
     await dev_app.state.uow.engine.dispose()
 
 

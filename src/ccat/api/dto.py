@@ -117,11 +117,14 @@ class UserCreate(StrictModel):
 
 
 class UserPatch(StrictModel):
-    """Patch one staff account (admin only; omitted = unchanged)."""
+    """Patch one staff account (admin only; omitted = unchanged).
+
+    Email is immutable after creation: it is the OTP login identity.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    email: str | None = None
+    username: str | None = None
     active: bool | None = None
     roles: (
         list[Literal["read_only", "auditor", "coordinator", "admin"]] | None

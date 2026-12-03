@@ -4620,7 +4620,7 @@
       },
       "UserPatch": {
         "additionalProperties": false,
-        "description": "Patch one staff account (admin only; omitted = unchanged).",
+        "description": "Patch one staff account (admin only; omitted = unchanged).\n\nEmail is immutable after creation: it is the OTP login identity.",
         "properties": {
           "active": {
             "anyOf": [
@@ -4632,17 +4632,6 @@
               }
             ],
             "title": "Active"
-          },
-          "email": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Email"
           },
           "roles": {
             "anyOf": [
@@ -4663,6 +4652,17 @@
               }
             ],
             "title": "Roles"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
           }
         },
         "title": "UserPatch",
@@ -5157,7 +5157,7 @@
     },
     "/api/v1/config": {
       "get": {
-        "description": "Return the configuration tree the settings UI edits.\n\nThe tree is the row's own values over the model's defaults, so\nevery known setting appears \u2014 including the ones the row leaves\nimplicit \u2014 and any setting added later appears without a frontend\nchange.\n\nArgs:\n    request: The current request.\n\nReturns:\n    ``{\"path\": ..., \"config\": {...}, \"row_version\": ...}`` with the\n    merged tree and the version the editor must send back on save.",
+        "description": "Return the configuration tree the settings UI edits.\n\nThe tree is the row's own values over the model's defaults, so\nevery known setting appears \u2014 including the ones the row leaves\nimplicit \u2014 and any setting added later appears without a frontend\nchange.\n\nArgs:\n    request: The current request.\n\nReturns:\n    ``{\"path\": ..., \"config\": {...}, \"row_version\": ...}`` with the\n    merged tree and the version the editor must send back on save.\n    The path is the seed file in file mode, and ``None`` in\n    database mode where the settings row is the source of truth.",
         "operationId": "get_config_api_v1_config_get",
         "responses": {
           "200": {
@@ -10043,7 +10043,7 @@
     },
     "/api/v1/users/{user_id}": {
       "patch": {
-        "description": "Patch one account's email, active flag, or roles (admin).\n\nAn admin cannot deactivate their own account (lockout guard).\n\nArgs:\n    user_id: The target user id.\n    body: The patch (omitted fields unchanged).\n    request: The current request.\n    _admin: Admin guard.\n    _csrf: CSRF guard.\n\nReturns:\n    The updated account view.\n\nRaises:\n    ApiError: 404 unknown user; 409 self-deactivation.",
+        "description": "Patch one account's username, active flag, or roles (admin).\n\nEmail is immutable; it is the OTP login identity.\nAn admin cannot deactivate their own account (lockout guard).\n\nArgs:\n    user_id: The target user id.\n    body: The patch (omitted fields unchanged).\n    request: The current request.\n    _admin: Admin guard.\n    _csrf: CSRF guard.\n\nReturns:\n    The updated account view.\n\nRaises:\n    ApiError: 404 unknown user; 409 self-deactivation or name in use.",
         "operationId": "patch_user_api_v1_users__user_id__patch",
         "parameters": [
           {

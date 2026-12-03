@@ -379,6 +379,8 @@ export interface paths {
          *     Returns:
          *         ``{"path": ..., "config": {...}, "row_version": ...}`` with the
          *         merged tree and the version the editor must send back on save.
+         *         The path is the seed file in file mode, and ``None`` in
+         *         database mode where the settings row is the source of truth.
          */
         get: operations["get_config_api_v1_config_get"];
         /**
@@ -2544,8 +2546,9 @@ export interface paths {
         head?: never;
         /**
          * Patch User
-         * @description Patch one account's email, active flag, or roles (admin).
+         * @description Patch one account's username, active flag, or roles (admin).
          *
+         *     Email is immutable; it is the OTP login identity.
          *     An admin cannot deactivate their own account (lockout guard).
          *
          *     Args:
@@ -2559,7 +2562,7 @@ export interface paths {
          *         The updated account view.
          *
          *     Raises:
-         *         ApiError: 404 unknown user; 409 self-deactivation.
+         *         ApiError: 404 unknown user; 409 self-deactivation or name in use.
          */
         patch: operations["patch_user_api_v1_users__user_id__patch"];
         trace?: never;
@@ -4937,14 +4940,16 @@ export interface components {
         /**
          * UserPatch
          * @description Patch one staff account (admin only; omitted = unchanged).
+         *
+         *     Email is immutable after creation: it is the OTP login identity.
          */
         UserPatch: {
             /** Active */
             active?: boolean | null;
-            /** Email */
-            email?: string | null;
             /** Roles */
             roles?: ("read_only" | "auditor" | "coordinator" | "admin")[] | null;
+            /** Username */
+            username?: string | null;
         };
         /**
          * UserView
