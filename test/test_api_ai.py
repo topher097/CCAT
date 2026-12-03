@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy.exc import OperationalError
-from test_api import Client  # ty: ignore[import-not-found]
+from test_api import Client
 
 from ccat.api import create_app
 from ccat.config import Config, load_config
