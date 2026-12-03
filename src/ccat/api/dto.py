@@ -574,9 +574,11 @@ class StatsDaily(StrictModel):
 
 
 class StatsGenderCount(StrictModel):
-    """One gender bucket count (display header)."""
+    """One gender bucket count (display header + table cell key)."""
 
     label: str
+    #: Key used in ``table[].genders`` (lowercase: "male", "female", …).
+    key: str
     count: int = 0
 
 
@@ -592,6 +594,8 @@ class StatsTableRow(StrictModel):
 
     label: str
     genders: dict[str, int] = Field(default_factory=dict)
+    #: Total valid children at the location (the gender columns' sum).
+    children: int = 0
     families: int = 0
     sponsors: int = 0
     sponsored: int = 0

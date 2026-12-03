@@ -456,10 +456,14 @@ def _stats_payload(
     headers = dict(
         stats_module.REPORT_GENDERS + stats_module.UNSPECIFIED_GENDER
     )
-    gender_headers = [headers[key] for key in gender_keys]
     table_rows = stats_module._location_table(
         enriched, family, sponsor, locations, gender_keys
     )
+    # One column to the right of "Females": the site's total valid
+    # children (the audited, non-ignored, non-orphan rows already
+    # counted here).
+    for row in table_rows:
+        row["children"] = sum(row["genders"].values())
     gender_counts = {
         headers[key]: enriched.filter(pl.col("gender_key") == key).height
         for key in gender_keys
@@ -489,13 +493,35 @@ def _stats_payload(
             ],
         },
         "genders": [
-            {"label": label, "count": gender_counts[label]}
-            for label in gender_headers
+            {
+                "label": label,
+                "key": key,
+                "count": gender_counts[label],
+            }
+            for key, label in ((key, headers[key]) for key in gender_keys)
         ],
         "ages": [
             {"age": age, "count": count} for age, count in age_counts.items()
         ],
         "table": table_rows,
+    }
+
+
+def _audited_only(
+    finals: "dict[str, list[dict[str, Any]]]",
+) -> "dict[str, list[dict[str, Any]]]":
+    """Keep only audited rows per entity (overview statistics rule).
+
+    Args:
+        finals: Complete final rows keyed by entity.
+
+    Returns:
+        The same mapping with every row whose status is not "audited"
+        dropped.
+    """
+    return {
+        entity: [row for row in rows if row.get("status") == "audited"]
+        for entity, rows in finals.items()
     }
 
 
@@ -507,9 +533,10 @@ async def stats_data(
 ) -> "dict[str, Any]":
     """Compute the statistics report as JSON instead of HTML/PDF (§9.6).
 
-    Same populations as :func:`stats` (eligible finals, or the
-    ephemeral prepared raw snapshot when ``raw``); only the figures and
-    artifact writing are skipped.
+    Same source modes as :func:`stats`, but final mode counts only
+    audited entries for child, family, and sponsor (the overview
+    rule); the rendered report keeps the legacy eligible-finals rule.
+    Only the figures and artifact writing are skipped.
 
     Args:
         cfg: Pipeline configuration.
@@ -532,6 +559,8 @@ async def stats_data(
             else None
         )
         finals = {entity: await repo.final_rows(entity) for entity in _ENTITIES}
+    if not raw:
+        finals = _audited_only(finals)
     progress("prepare")
     enriched, family, sponsor, locations = await asyncio.to_thread(
         _load_enriched, cfg, finals, raw_data, raw=raw

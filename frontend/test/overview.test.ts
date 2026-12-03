@@ -17,7 +17,7 @@ const STATS_DATA = {
   families: 3,
   sponsors: 2,
   daily: { days: ['2026-11-01'], series: [{ label: 'Site A', counts: [2] }] },
-  genders: [{ label: 'Girl', count: 5 }],
+  genders: [{ label: 'Girl', key: 'girl', count: 5 }],
   ages: [{ age: 4, count: 3 }],
   table: [],
 }

@@ -14,6 +14,8 @@ export type StatsDaily = {
 
 export type StatsGender = {
   label: string
+  /** Key used in table[].genders (lowercase: "male", "female", …). */
+  key: string
   count: number
 }
 
@@ -25,6 +27,7 @@ export type StatsAge = {
 export type StatsTableRow = {
   label: string
   genders: Record<string, number>
+  children: number
   families: number
   sponsors: number
   sponsored: number

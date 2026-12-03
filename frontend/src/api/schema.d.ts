@@ -4853,7 +4853,7 @@ export interface components {
         };
         /**
          * StatsGenderCount
-         * @description One gender bucket count (display header).
+         * @description One gender bucket count (display header + table cell key).
          */
         StatsGenderCount: {
             /**
@@ -4861,6 +4861,8 @@ export interface components {
              * @default 0
              */
             count: number;
+            /** Key */
+            key: string;
             /** Label */
             label: string;
         } & {
@@ -4871,6 +4873,11 @@ export interface components {
          * @description One per-location statistics row (including the totals row).
          */
         StatsTableRow: {
+            /**
+             * Children
+             * @default 0
+             */
+            children: number;
             /**
              * Families
              * @default 0

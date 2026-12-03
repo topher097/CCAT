@@ -99,6 +99,7 @@ async def test_stats_data_matches_report(app: Any, auditor: Client) -> None:
         children=[
             child_row(
                 "c1",
+                status="audited",
                 created="2026-02-01T09:00:00Z",
                 gender="Male",
                 age_at_xmas=8,
@@ -106,6 +107,7 @@ async def test_stats_data_matches_report(app: Any, auditor: Client) -> None:
             ),
             child_row(
                 "c2",
+                status="audited",
                 family_id=2,
                 created="2026-02-03T09:00:00Z",
                 gender="Female",
@@ -114,18 +116,33 @@ async def test_stats_data_matches_report(app: Any, auditor: Client) -> None:
             ),
             child_row(
                 "c3",
+                status="audited",
                 created="2026-02-03T09:00:00Z",
                 gender="Male",
                 age_at_xmas=8,
             ),
         ],
         families=[
-            family_row(1, gift_pickup_location="TSA (Hancock)"),
-            family_row(2, gift_pickup_location="CCAM (Calumet)"),
+            family_row(
+                1, status="audited", gift_pickup_location="TSA (Hancock)"
+            ),
+            family_row(
+                2, status="audited", gift_pickup_location="CCAM (Calumet)"
+            ),
         ],
         sponsors=[
-            sponsor_row(7, num_children=2, dropoff_location="Hancock"),
-            sponsor_row(8, num_children=3, dropoff_location="Calumet"),
+            sponsor_row(
+                7,
+                status="audited",
+                num_children=2,
+                dropoff_location="Hancock",
+            ),
+            sponsor_row(
+                8,
+                status="audited",
+                num_children=3,
+                dropoff_location="Calumet",
+            ),
         ],
     )
     response = await auditor.client.get("/api/v1/seasons/2026/stats-data")
@@ -140,8 +157,8 @@ async def test_stats_data_matches_report(app: Any, auditor: Client) -> None:
     assert data["families"] == 2
     assert data["sponsors"] == 1
     assert data["genders"] == [
-        {"label": "Males", "count": 2},
-        {"label": "Females", "count": 1},
+        {"label": "Males", "key": "male", "count": 2},
+        {"label": "Females", "key": "female", "count": 1},
     ]
     assert data["ages"] == [
         {"age": 8, "count": 2},
@@ -163,6 +180,7 @@ async def test_stats_data_matches_report(app: Any, auditor: Client) -> None:
     assert rows["Hancock"] == {
         "label": "Hancock",
         "genders": {"male": 2, "female": 0},
+        "children": 2,
         "families": 1,
         "sponsors": 2,
         "sponsored": 1,
@@ -170,6 +188,7 @@ async def test_stats_data_matches_report(app: Any, auditor: Client) -> None:
     assert rows["Calumet"] == {
         "label": "Calumet",
         "genders": {"male": 0, "female": 1},
+        "children": 1,
         "families": 1,
         "sponsors": 3,
         "sponsored": 1,
@@ -177,10 +196,40 @@ async def test_stats_data_matches_report(app: Any, auditor: Client) -> None:
     assert rows["All locations"] == {
         "label": "All locations",
         "genders": {"male": 2, "female": 1},
+        "children": 3,
         "families": 2,
         "sponsors": 5,
         "sponsored": 2,
     }
+
+
+async def test_stats_data_counts_only_audited(
+    app: Any, auditor: Client
+) -> None:
+    """Final mode keeps audited rows; other statuses stay out."""
+    await _seed_app(
+        app,
+        children=[
+            child_row(
+                "c1",
+                status="audited",
+                created="2026-02-01T09:00:00Z",
+                age_at_xmas=8,
+            ),
+            child_row("c2", family_id=2, created="2026-02-02T09:00:00Z"),
+        ],
+        families=[family_row(1, status="audited")],
+        sponsors=[],
+    )
+    response = await auditor.client.get("/api/v1/seasons/2026/stats-data")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["children"] == 1
+    assert data["families"] == 1
+    assert data["ages"] == [{"age": 8, "count": 1}]
+    totals = data["table"][-1]
+    assert totals["children"] == 1
+    assert totals["families"] == 1
 
 
 async def test_stats_data_raw_mode(app: Any, auditor: Client) -> None:

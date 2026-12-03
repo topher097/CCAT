@@ -22,8 +22,8 @@ const SAMPLE: StatsData = {
     ],
   },
   genders: [
-    { label: 'Girl', count: 2 },
-    { label: 'Boy', count: 1 },
+    { label: 'Males', key: 'male', count: 1 },
+    { label: 'Females', key: 'female', count: 2 },
   ],
   ages: [
     { age: 4, count: 2 },
@@ -32,21 +32,24 @@ const SAMPLE: StatsData = {
   table: [
     {
       label: 'Site A',
-      genders: { Girl: 2, Boy: 0 },
+      genders: { male: 0, female: 2 },
+      children: 2,
       families: 1,
       sponsors: 1,
       sponsored: 1,
     },
     {
       label: 'Site B',
-      genders: { Girl: 0, Boy: 1 },
+      genders: { male: 1, female: 0 },
+      children: 1,
       families: 1,
       sponsors: 1,
       sponsored: 1,
     },
     {
       label: 'All locations',
-      genders: { Girl: 2, Boy: 1 },
+      genders: { male: 1, female: 2 },
+      children: 3,
       families: 2,
       sponsors: 2,
       sponsored: 2,
@@ -116,6 +119,30 @@ describe('stats charts panel', () => {
 
     await wrapper.get('[data-day="2026-11-02"]').trigger('mouseleave')
     expect(wrapper.find('[data-testid="stats-tooltip"]').exists()).toBe(false)
+  })
+
+  it('places the Children column right after Females', async () => {
+    mockRoutes([() => jsonResponse(200, SAMPLE)])
+    const wrapper = mountCharts()
+    await flushPromises()
+
+    const headers = wrapper
+      .findAll('[data-testid="stats-table"] th')
+      .map((cell) => cell.text())
+    expect(headers).toEqual([
+      'Location',
+      'Males',
+      'Females',
+      'Children',
+      'Families',
+      'Sponsors',
+      'Sponsored',
+    ])
+    const cells = wrapper
+      .findAll('[data-testid="stats-table"] tbody tr')
+      .slice(0, 1)
+      .flatMap((row) => row.findAll('td').map((cell) => cell.text()))
+    expect(cells).toEqual(['Site A', '0', '2', '2', '1', '1', '1'])
   })
 
   it('renders the unavailable state with the server reason', async () => {

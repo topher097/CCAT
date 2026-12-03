@@ -4490,12 +4490,16 @@
       },
       "StatsGenderCount": {
         "additionalProperties": true,
-        "description": "One gender bucket count (display header).",
+        "description": "One gender bucket count (display header + table cell key).",
         "properties": {
           "count": {
             "default": 0,
             "title": "Count",
             "type": "integer"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
           },
           "label": {
             "title": "Label",
@@ -4503,7 +4507,8 @@
           }
         },
         "required": [
-          "label"
+          "label",
+          "key"
         ],
         "title": "StatsGenderCount",
         "type": "object"
@@ -4512,6 +4517,11 @@
         "additionalProperties": true,
         "description": "One per-location statistics row (including the totals row).",
         "properties": {
+          "children": {
+            "default": 0,
+            "title": "Children",
+            "type": "integer"
+          },
           "families": {
             "default": 0,
             "title": "Families",

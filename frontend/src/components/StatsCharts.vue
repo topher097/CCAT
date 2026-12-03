@@ -173,15 +173,22 @@ const ageBars = computed(() => {
 })
 
 const tableRows = computed(() => report.value?.table ?? [])
-// Table cells use the lowercase keys the API emits; headers use the
-// display labels from the top-level gender list.
-const genderColumns = computed(
-  () => (report.value?.genders ?? []).map((item) => item.label),
-)
-
-function genderCell(row: StatsTableRow, label: string): number {
-  return row.genders[label.toLowerCase()] ?? 0
-}
+// Table columns are {label, key?}: headers show display labels; the
+// key is the lowercase name in table[].genders.  "Children" (the
+// valid total per site) sits right after "Females".
+const tableColumns = computed(() => {
+  const columns: { label: string; key?: string }[] = []
+  let placed = false
+  for (const item of report.value?.genders ?? []) {
+    columns.push({ label: item.label, key: item.key })
+    if (item.label === 'Females') {
+      columns.push({ label: 'Children' })
+      placed = true
+    }
+  }
+  if (!placed) columns.push({ label: 'Children' })
+  return columns
+})
 
 function isTotal(row: StatsTableRow): boolean {
   return row.label === 'All locations'
@@ -406,8 +413,8 @@ onUnmounted(() => {
           <thead>
             <tr>
               <th>Location</th>
-              <th v-for="column in genderColumns" :key="column">
-                {{ column }}
+              <th v-for="column in tableColumns" :key="column.label">
+                {{ column.label }}
               </th>
               <th>Families</th>
               <th>Sponsors</th>
@@ -421,8 +428,12 @@ onUnmounted(() => {
               :class="{ 'total-row': isTotal(row) }"
             >
               <td>{{ row.label }}</td>
-              <td v-for="column in genderColumns" :key="column">
-                {{ genderCell(row, column) }}
+              <td v-for="column in tableColumns" :key="column.label">
+                {{
+                  column.key === undefined
+                    ? row.children
+                    : (row.genders[column.key] ?? 0)
+                }}
               </td>
               <td>{{ row.families }}</td>
               <td>{{ row.sponsors }}</td>
