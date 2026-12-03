@@ -4340,6 +4340,211 @@
         "title": "SeasonView",
         "type": "object"
       },
+      "StatsAgeCount": {
+        "additionalProperties": true,
+        "description": "One age-at-Christmas bucket count.",
+        "properties": {
+          "age": {
+            "title": "Age",
+            "type": "integer"
+          },
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "age"
+        ],
+        "title": "StatsAgeCount",
+        "type": "object"
+      },
+      "StatsDaily": {
+        "additionalProperties": true,
+        "description": "The daily admissions chart data: shared days and one series each.",
+        "properties": {
+          "days": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/StatsDailySeries"
+            },
+            "title": "Series",
+            "type": "array"
+          }
+        },
+        "title": "StatsDaily",
+        "type": "object"
+      },
+      "StatsDailySeries": {
+        "additionalProperties": true,
+        "description": "One per-location daily admissions series (stats-data).",
+        "properties": {
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "StatsDailySeries",
+        "type": "object"
+      },
+      "StatsData": {
+        "additionalProperties": true,
+        "description": "The statistics report as JSON (\u00a79.6).\n\n``available`` False carries the reason (usually a missing or empty\nsource population) instead of failing the request.",
+        "properties": {
+          "ages": {
+            "items": {
+              "$ref": "#/components/schemas/StatsAgeCount"
+            },
+            "title": "Ages",
+            "type": "array"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "children": {
+            "default": 0,
+            "title": "Children",
+            "type": "integer"
+          },
+          "daily": {
+            "$ref": "#/components/schemas/StatsDaily"
+          },
+          "families": {
+            "default": 0,
+            "title": "Families",
+            "type": "integer"
+          },
+          "genders": {
+            "items": {
+              "$ref": "#/components/schemas/StatsGenderCount"
+            },
+            "title": "Genders",
+            "type": "array"
+          },
+          "generated": {
+            "title": "Generated",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "final",
+              "raw"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "season": {
+            "title": "Season",
+            "type": "string"
+          },
+          "sponsors": {
+            "default": 0,
+            "title": "Sponsors",
+            "type": "integer"
+          },
+          "table": {
+            "items": {
+              "$ref": "#/components/schemas/StatsTableRow"
+            },
+            "title": "Table",
+            "type": "array"
+          }
+        },
+        "required": [
+          "available",
+          "season",
+          "generated",
+          "mode"
+        ],
+        "title": "StatsData",
+        "type": "object"
+      },
+      "StatsGenderCount": {
+        "additionalProperties": true,
+        "description": "One gender bucket count (display header).",
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "StatsGenderCount",
+        "type": "object"
+      },
+      "StatsTableRow": {
+        "additionalProperties": true,
+        "description": "One per-location statistics row (including the totals row).",
+        "properties": {
+          "families": {
+            "default": 0,
+            "title": "Families",
+            "type": "integer"
+          },
+          "genders": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Genders",
+            "type": "object"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "sponsored": {
+            "default": 0,
+            "title": "Sponsored",
+            "type": "integer"
+          },
+          "sponsors": {
+            "default": 0,
+            "title": "Sponsors",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "StatsTableRow",
+        "type": "object"
+      },
       "TestPromptBody": {
         "description": "Body of the prompt test request.",
         "properties": {
@@ -9689,6 +9894,59 @@
         "summary": "Unignore Entity",
         "tags": [
           "audit"
+        ]
+      }
+    },
+    "/api/v1/seasons/{season}/stats-data": {
+      "get": {
+        "description": "Return the statistics report data as JSON (\u00a79.6).\n\nSame populations and calculations as the rendered report, without\nthe figures or artifacts.  A missing/unusable population answers\n200 with ``available=False`` and the reason, never a 500.\n\nArgs:\n    request: The current request.\n    user: The authenticated identity (write attribution).\n    _repo: The season-bound repository (validates/binds the season).\n    raw: 1 to use the ephemeral prepared raw snapshot.\n\nReturns:\n    The report data, or the unavailable form with empty lists and\n    zero counts.",
+        "operationId": "stats_data_api_v1_seasons__season__stats_data_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "title": "Season",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "raw",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Raw",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatsData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stats Data",
+        "tags": [
+          "seasons"
         ]
       }
     },

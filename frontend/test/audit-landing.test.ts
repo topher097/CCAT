@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises } from '@vue/test-utils'
 
 import AuditLandingView from '../src/views/AuditLandingView.vue'
+import AuditNavCard from '../src/components/AuditNavCard.vue'
 import { useSessionStore } from '../src/stores/session'
 import { jsonResponse, mockRoutes, mountRouted } from './helpers'
 
@@ -104,6 +105,32 @@ describe('audit landing', () => {
     // The duplicate groups carry their own status vocabulary.
     expect(text).toContain('pending')
     expect(text).toContain('resolved')
+  })
+
+  it('counts valid rows, not ignored ones, as each card total', async () => {
+    mockOverview()
+    const { wrapper } = await mountLanding()
+    await flushPromises()
+
+    const cards = wrapper.findAllComponents(AuditNavCard)
+    const child = cards.find((card) => card.props('label') === 'Children')!
+    // 12 rows, 1 ignored: 11 valid shown big, 12 muted.
+    expect(child.props('valid')).toBe(11)
+    expect(child.props('total')).toBe(12)
+    expect(child.get('.audit-nav-card-total').text()).toBe('11')
+    expect(child.text()).toContain('12 total rows')
+    expect(child.get('.audit-nav-card-progress-text').text()).toContain(
+      '3 audited of 12',
+    )
+
+    // Duplications have no ignored bucket: every row is valid.
+    const duplication = cards.find(
+      (card) => card.props('label') === 'Duplications',
+    )!
+    expect(duplication.props('valid')).toBe(4)
+    expect(duplication.props('total')).toBe(4)
+    expect(duplication.get('.audit-nav-card-total').text()).toBe('4')
+    expect(duplication.text()).toContain('4 total rows')
   })
 
   it('links each card to its audit section', async () => {

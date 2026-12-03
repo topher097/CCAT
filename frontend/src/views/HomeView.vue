@@ -4,13 +4,12 @@ import { RouterLink } from 'vue-router'
 
 import { useOverviewStore } from '../stores/overview'
 import { useSessionStore } from '../stores/session'
-import { STATUSES, jobStatusClass } from '../utils/status'
+import { STATUSES } from '../utils/status'
 import { formatTime, isStale, statusLabel } from '../utils/format'
-import { useJobPopup } from '../composables/useJobPopup'
+import StatsCharts from '../components/StatsCharts.vue'
 
 const session = useSessionStore()
 const overview = useOverviewStore()
-const { openJob } = useJobPopup()
 
 type EntityCounts = {
   total?: number
@@ -70,13 +69,13 @@ const diagnostics = computed(
 const artifacts = computed(
   () => (overview.data?.artifacts ?? {}) as Record<string, number>,
 )
-const jobs = computed(
-  () =>
-    (overview.data?.last_jobs ?? {}) as Record<
-      string,
-      { id?: number; status?: string; created_at?: string }
-    >,
-)
+/** Rows not flagged ignore; duplications have no ignore concept. */
+function validCount(entity: string): number {
+  const entry = counts.value[entity]
+  if (!entry) return 0
+  if (entity === 'duplication') return entry.total ?? 0
+  return (entry.total ?? 0) - (entry.ignored ?? 0)
+}
 
 const seasonName = computed(() => session.season?.name ?? overview.season ?? '')
 
@@ -150,7 +149,11 @@ onUnmounted(() => overview.stopPolling())
         >
           <h2 style="margin-top: 0">{{ card.label }}</h2>
           <p style="font-size: 1.6rem; margin: 0">
-            {{ counts[card.entity]?.total ?? 0 }}
+            {{ validCount(card.entity) }}
+            <span class="muted" style="font-size: 0.9rem">valid rows</span>
+          </p>
+          <p v-if="card.entity !== 'duplication'" class="muted" style="margin: 0">
+            {{ counts[card.entity]?.total ?? 0 }} total rows
           </p>
           <ul style="list-style: none; padding: 0; margin: 0.5rem 0 0">
             <li
@@ -236,42 +239,8 @@ onUnmounted(() => overview.stopPolling())
         </RouterLink>
       </div>
 
-      <div class="card" style="margin-top: 1rem" data-testid="overview-jobs">
-        <h2 style="margin-top: 0">Last job per command</h2>
-        <p v-if="Object.keys(jobs).length === 0" class="muted">
-          No jobs have run for this season.
-        </p>
-        <table v-else class="data">
-          <thead>
-            <tr>
-              <th>Command</th>
-              <th>Status</th>
-              <th>Created</th>
-              <th>Link</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(job, type) in jobs" :key="type">
-              <td>{{ type }}</td>
-              <td>
-                <span class="badge" :class="jobStatusClass(job.status)">
-                  {{ job.status ?? 'unknown' }}
-                </span>
-              </td>
-              <td>{{ formatTime(job.created_at) }}</td>
-              <td>
-                <button
-                  v-if="job.id != null"
-                  type="button"
-                  @click="openJob(job.id)"
-                >
-                  open job
-                </button>
-                <span v-else class="muted">—</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="card" style="margin-top: 1rem">
+        <StatsCharts :season="seasonName" />
       </div>
     </template>
   </section>

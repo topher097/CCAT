@@ -414,6 +414,142 @@ def _compute(
     )
 
 
+def _stats_payload(
+    enriched: pl.DataFrame,
+    family: pl.DataFrame,
+    sponsor: pl.DataFrame,
+    locations: "list[str]",
+    today: date,
+    source: str,
+    mode: str,
+) -> "dict[str, Any]":
+    """Compute the report numbers without rendering any figure (§9.6).
+
+    Replicates the calculations in :func:`_compute` (gender columns,
+    age counts, per-location table, sponsor totals) but skips the
+    matplotlib figures and HTML/PDF rendering, so the result can be
+    served as JSON.
+
+    Args:
+        enriched: The enriched child frame.
+        family: The family frame (normalized location).
+        sponsor: The sponsor frame (or empty stand-in).
+        locations: Ordered location labels.
+        today: The report generation day.
+        source: Child source label used in errors.
+        mode: "final" or "raw" (the population that was read).
+
+    Returns:
+        The payload keys shared with :class:`ccat.api.dto.StatsData`
+        except ``available``/``reason``/``season``.
+
+    Raises:
+        StatsError: When the sources cannot support the report.
+    """
+    days, per_location = _daily_admissions(enriched, today, source)
+    gender_keys = [
+        key
+        for key, _header in stats_module.REPORT_GENDERS
+        + stats_module.UNSPECIFIED_GENDER
+        if enriched.filter(pl.col("gender_key") == key).height
+    ]
+    headers = dict(
+        stats_module.REPORT_GENDERS + stats_module.UNSPECIFIED_GENDER
+    )
+    gender_headers = [headers[key] for key in gender_keys]
+    table_rows = stats_module._location_table(
+        enriched, family, sponsor, locations, gender_keys
+    )
+    gender_counts = {
+        headers[key]: enriched.filter(pl.col("gender_key") == key).height
+        for key in gender_keys
+    }
+    age_series = enriched["age_at_xmas"].drop_nulls().cast(pl.Int64)
+    age_counts: dict[int, int] = {
+        int(age): count
+        for age, count in age_series.value_counts()
+        .sort("age_at_xmas")
+        .iter_rows()
+    }
+    return {
+        "generated": today.isoformat(),
+        "mode": mode,
+        "children": sum(
+            row["genders"][key]
+            for row in table_rows[:-1]
+            for key in gender_keys
+        ),
+        "families": family.height,
+        "sponsors": enriched["assigned_sponsor_id"].drop_nulls().n_unique(),
+        "daily": {
+            "days": [day.isoformat() for day in days],
+            "series": [
+                {"label": location, "counts": counts}
+                for location, counts in per_location.items()
+            ],
+        },
+        "genders": [
+            {"label": label, "count": gender_counts[label]}
+            for label in gender_headers
+        ],
+        "ages": [
+            {"age": age, "count": count} for age, count in age_counts.items()
+        ],
+        "table": table_rows,
+    }
+
+
+async def stats_data(
+    cfg: Config,
+    actor: str,
+    options: "dict[str, Any]",
+    progress: "Callable[..., None]",
+) -> "dict[str, Any]":
+    """Compute the statistics report as JSON instead of HTML/PDF (§9.6).
+
+    Same populations as :func:`stats` (eligible finals, or the
+    ephemeral prepared raw snapshot when ``raw``); only the figures and
+    artifact writing are skipped.
+
+    Args:
+        cfg: Pipeline configuration.
+        actor: Requesting user/job identity.
+        options: ``raw`` (ephemeral prepared mode).
+        progress: Progress reporter.
+
+    Returns:
+        The payload keys shared with
+        :class:`ccat.api.dto.StatsData` except ``available``/``reason``.
+
+    Raises:
+        StatsError: When the sources are unusable.
+    """
+    raw = bool(options.get("raw"))
+    async with _store(cfg, actor) as repo:
+        raw_data = (
+            {table: await repo.raw_rows(table) for table in _ENTITIES}
+            if raw
+            else None
+        )
+        finals = {entity: await repo.final_rows(entity) for entity in _ENTITIES}
+    progress("prepare")
+    enriched, family, sponsor, locations = await asyncio.to_thread(
+        _load_enriched, cfg, finals, raw_data, raw=raw
+    )
+    source = "prepared child rows" if raw else "final_child"
+    payload = await asyncio.to_thread(
+        _stats_payload,
+        enriched,
+        family,
+        sponsor,
+        locations,
+        _report_today(cfg),
+        source,
+        "raw" if raw else "final",
+    )
+    return {"season": cfg.season, **payload}
+
+
 async def stats(
     cfg: Config,
     actor: str,
@@ -508,4 +644,4 @@ async def stats(
     )
 
 
-__all__ = ["_report_today", "stats"]
+__all__ = ["_report_today", "stats", "stats_data"]
