@@ -22,6 +22,9 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run ty check
+      # test_child_info_generate.py renders .odt info sheets through
+      # soffice (py3o-template), so the runner needs LibreOffice Writer.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-writer
       - run: uv run pytest -n auto
 
   openapi-drift:
