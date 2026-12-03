@@ -79,6 +79,9 @@ release type:
     version=$(bump-my-version show current_version)
     git push origin main
     git push origin "main:releases"
+    # Sync the local releases branch: a stale local copy is the one
+    # thing that can later force-push releases backwards.
+    git fetch origin "releases:releases"
     git push origin "v${version}"
     echo "released v${version}: main pushed, releases fast-forwarded, tag pushed"
 
