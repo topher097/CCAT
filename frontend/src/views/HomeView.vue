@@ -69,6 +69,8 @@ const diagnostics = computed(
 const artifacts = computed(
   () => (overview.data?.artifacts ?? {}) as Record<string, number>,
 )
+/** Gift workflow counts; absent until the backend ships the block. */
+const gift = computed(() => overview.data?.gift_tracking ?? null)
 /** Rows not flagged ignore; duplications have no ignore concept. */
 function validCount(entity: string): number {
   const entry = counts.value[entity]
@@ -236,6 +238,56 @@ onUnmounted(() => overview.stopPolling())
               {{ kind }}: <strong>{{ count }}</strong>
             </li>
           </ul>
+        </RouterLink>
+
+        <RouterLink
+          to="/gift-tracking"
+          class="card"
+          style="text-decoration: none; color: inherit"
+          data-testid="overview-gift-drop-off"
+        >
+          <h2 style="margin-top: 0">Gift drop-off</h2>
+          <p style="font-size: 1.6rem; margin: 0">
+            {{ gift?.children_dropped_off ?? 0 }}
+            <span class="muted" style="font-size: 0.9rem">
+              / {{ gift?.children_total ?? 0 }} children
+            </span>
+          </p>
+          <p class="muted" style="margin: 0">
+            dropped off · checked &amp; ready
+            {{ gift?.children_ready ?? 0 }} / {{ gift?.children_total ?? 0 }}
+          </p>
+          <p class="muted" style="margin: 0">
+            awaiting
+            {{
+              (gift?.children_total ?? 0) - (gift?.children_dropped_off ?? 0)
+            }}
+          </p>
+        </RouterLink>
+
+        <RouterLink
+          to="/gift-tracking"
+          class="card"
+          style="text-decoration: none; color: inherit"
+          data-testid="overview-gift-pickup"
+        >
+          <h2 style="margin-top: 0">Gift pickup</h2>
+          <p style="font-size: 1.6rem; margin: 0">
+            {{ gift?.families_picked_up ?? 0 }}
+            <span class="muted" style="font-size: 0.9rem">
+              / {{ gift?.families_total ?? 0 }} families
+            </span>
+          </p>
+          <p class="muted" style="margin: 0">
+            picked up · children picked up
+            {{ gift?.children_picked_up ?? 0 }} / {{ gift?.children_total ?? 0 }}
+          </p>
+          <p class="muted" style="margin: 0">
+            not picked up
+            {{
+              (gift?.children_total ?? 0) - (gift?.children_picked_up ?? 0)
+            }}
+          </p>
         </RouterLink>
       </div>
 

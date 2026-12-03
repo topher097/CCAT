@@ -20,6 +20,7 @@ import DuplicationDetailView from '../views/DuplicationDetailView.vue'
 
 import MatchView from '../views/MatchView.vue'
 import DispatchView from '../views/DispatchView.vue'
+import GiftTrackingView from '../views/GiftTrackingView.vue'
 import StatsView from '../views/StatsView.vue'
 import ClarifyListView from '../views/ClarifyListView.vue'
 import ClarifyDetailView from '../views/ClarifyDetailView.vue'
@@ -146,6 +147,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { title: 'Dispatch' },
   },
   { path: '/generate', redirect: '/dispatch' },
+  {
+    path: '/gift-tracking',
+    name: 'gift-tracking',
+    component: GiftTrackingView,
+    meta: { title: 'Gift Tracking', wide: true },
+  },
   {
     path: '/stats',
     name: 'stats',

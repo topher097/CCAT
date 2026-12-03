@@ -1926,6 +1926,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/seasons/{season}/gift-tracking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Gift Tracking
+         * @description List gift-tracking rows (any authenticated user).
+         *
+         *     Args:
+         *         repo: The season-bound repository.
+         *         _user: Authenticated identity.
+         *         q: Search with fuzzy fallback.
+         *         page: 1-based page number.
+         *         page_size: Page size (max 200).
+         *         status: Stored-status filter.
+         *         ignore: Ignore-flag filter.
+         *         sponsored: Sponsorship filter.
+         *         drop_off: Dropped-off-state filter.
+         *         ready: Ready-state filter.
+         *         pickup: Pickup-state filter.
+         *
+         *     Returns:
+         *         One page of rows.
+         */
+        get: operations["list_gift_tracking_api_v1_seasons__season__gift_tracking_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/seasons/{season}/gift-tracking/{family_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gift Tracking Detail
+         * @description One family's tracking row plus its children (any role).
+         *
+         *     Args:
+         *         family_id: The family key.
+         *         repo: The season-bound repository.
+         *         _user: Authenticated identity.
+         *
+         *     Returns:
+         *         The detail DTO.
+         */
+        get: operations["gift_tracking_detail_api_v1_seasons__season__gift_tracking__family_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Gift Tracking
+         * @description Partial save at an explicit version (coordinator/admin; If-Match).
+         *
+         *     Args:
+         *         family_id: The family key.
+         *         body: The patch (omitted = unchanged, null = clear).
+         *         if_match: The required row version (0 creates the row).
+         *         repo: The season-bound repository.
+         *         user: The authenticated identity (save attribution).
+         *
+         *     Returns:
+         *         The fresh detail after the save.
+         *
+         *     Raises:
+         *         ApiError: 412 missing/stale If-Match (stale carries the current
+         *             version); 422 invalid input; 404 unknown family.
+         */
+        patch: operations["patch_gift_tracking_api_v1_seasons__season__gift_tracking__family_id__patch"];
+        trace?: never;
+    };
     "/api/v1/seasons/{season}/jobs": {
         parameters: {
             query?: never;
@@ -3760,6 +3842,252 @@ export interface components {
             /** Zip Code */
             zip_code?: string | null;
         };
+        /**
+         * GiftCallCreate
+         * @description One new call-log entry to append (never edits an existing one).
+         */
+        GiftCallCreate: {
+            /**
+             * Contact
+             * @enum {string}
+             */
+            contact: "primary" | "secondary";
+            /** Date */
+            date: string;
+            /** Time */
+            time?: string | null;
+        };
+        /**
+         * GiftCallView
+         * @description One append-only call-log entry.
+         */
+        GiftCallView: {
+            /** Contact */
+            contact: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Date */
+            date: string;
+            /** Id */
+            id: number;
+            /** Time */
+            time?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * GiftTrackingChildPatch
+         * @description One child's workflow fields (omitted = unchanged, null = clear).
+         */
+        GiftTrackingChildPatch: {
+            /** Dropped Off Date */
+            dropped_off_date?: string | null;
+            /** Dropped Off Time */
+            dropped_off_time?: string | null;
+            /** Ready Date */
+            ready_date?: string | null;
+            /** Ready Time */
+            ready_time?: string | null;
+            /** Zite Record Id */
+            zite_record_id: string;
+        };
+        /**
+         * GiftTrackingChildView
+         * @description One child's gift workflow state (dropped off, ready).
+         */
+        GiftTrackingChildView: {
+            /** Age At Xmas */
+            age_at_xmas?: number | null;
+            /** Angel Id */
+            angel_id?: string | null;
+            /** Assigned Sponsor Id */
+            assigned_sponsor_id?: number | null;
+            /** Assigned Sponsor Name */
+            assigned_sponsor_name?: string | null;
+            /** Dob */
+            dob?: string | null;
+            /** Dropped Off Date */
+            dropped_off_date?: string | null;
+            /** Dropped Off Time */
+            dropped_off_time?: string | null;
+            /** First Name */
+            first_name?: string | null;
+            /** Ready Date */
+            ready_date?: string | null;
+            /** Ready Time */
+            ready_time?: string | null;
+            /**
+             * Row Version
+             * @default 0
+             */
+            row_version: number;
+            /** Zite Record Id */
+            zite_record_id: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * GiftTrackingDetail
+         * @description One family's gift-tracking row plus its children.
+         */
+        GiftTrackingDetail: {
+            /** Children */
+            children?: components["schemas"]["GiftTrackingChildView"][];
+            family: components["schemas"]["GiftTrackingListRow"];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * GiftTrackingListPage
+         * @description One page of gift-tracking rows.
+         */
+        GiftTrackingListPage: {
+            /** Items */
+            items?: components["schemas"]["GiftTrackingListRow"][];
+            /**
+             * Page
+             * @default 1
+             */
+            page: number;
+            /**
+             * Page Size
+             * @default 50
+             */
+            page_size: number;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * GiftTrackingListRow
+         * @description One gift-tracking table row: final family data + tracking state.
+         */
+        GiftTrackingListRow: {
+            /** Assigned Angel Ids */
+            assigned_angel_ids?: string[];
+            /** Calls */
+            calls?: components["schemas"]["GiftCallView"][];
+            /** Email Status */
+            email_status?: string | null;
+            /** Family Id */
+            family_id: number;
+            /**
+             * Id Confirmation
+             * @default false
+             */
+            id_confirmation: boolean;
+            /**
+             * Ignore
+             * @default false
+             */
+            ignore: boolean;
+            /** Last Updated At */
+            last_updated_at?: string | null;
+            /** Last Updated By */
+            last_updated_by?: string | null;
+            /**
+             * Num Children
+             * @default 0
+             */
+            num_children: number;
+            /** Phone Secondary Status */
+            phone_secondary_status?: string | null;
+            /** Phone Status */
+            phone_status?: string | null;
+            /** Pickup Date */
+            pickup_date?: string | null;
+            /** Pickup Location */
+            pickup_location?: string | null;
+            /** Pickup Time */
+            pickup_time?: string | null;
+            /** Primary Email */
+            primary_email?: string | null;
+            /** Primary First Name */
+            primary_first_name?: string | null;
+            /** Primary Last Name */
+            primary_last_name?: string | null;
+            /** Primary Phone */
+            primary_phone?: string | null;
+            /**
+             * Row Version
+             * @default 0
+             */
+            row_version: number;
+            /** Secondary Email */
+            secondary_email?: string | null;
+            /** Secondary Email Status */
+            secondary_email_status?: string | null;
+            /** Secondary Name */
+            secondary_name?: string | null;
+            /** Secondary Phone */
+            secondary_phone?: string | null;
+            /** Sponsor Ids */
+            sponsor_ids?: number[];
+            /** Status */
+            status?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * GiftTrackingOverview
+         * @description Gift-tracking counts for the overview cards.
+         */
+        GiftTrackingOverview: {
+            /**
+             * Children Dropped Off
+             * @default 0
+             */
+            children_dropped_off: number;
+            /**
+             * Children Picked Up
+             * @default 0
+             */
+            children_picked_up: number;
+            /**
+             * Children Ready
+             * @default 0
+             */
+            children_ready: number;
+            /**
+             * Children Total
+             * @default 0
+             */
+            children_total: number;
+            /**
+             * Families Picked Up
+             * @default 0
+             */
+            families_picked_up: number;
+            /**
+             * Families Total
+             * @default 0
+             */
+            families_total: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * GiftTrackingPatch
+         * @description Family-level partial save (omitted = unchanged, null = clear).
+         */
+        GiftTrackingPatch: {
+            /** Children */
+            children?: components["schemas"]["GiftTrackingChildPatch"][] | null;
+            /** Id Confirmation */
+            id_confirmation?: boolean | null;
+            /** New Calls */
+            new_calls?: components["schemas"]["GiftCallCreate"][] | null;
+            /** Pickup Date */
+            pickup_date?: string | null;
+            /** Pickup Time */
+            pickup_time?: string | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -4699,6 +5027,17 @@ export interface components {
                     [key: string]: unknown;
                 };
             };
+            /**
+             * @default {
+             *       "children_dropped_off": 0,
+             *       "children_picked_up": 0,
+             *       "children_ready": 0,
+             *       "children_total": 0,
+             *       "families_picked_up": 0,
+             *       "families_total": 0
+             *     }
+             */
+            gift_tracking: components["schemas"]["GiftTrackingOverview"];
             /** Last Jobs */
             last_jobs?: {
                 [key: string]: {
@@ -6991,6 +7330,117 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EntityDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_gift_tracking_api_v1_seasons__season__gift_tracking_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                page?: number;
+                page_size?: number;
+                status?: string | null;
+                ignore?: boolean | null;
+                sponsored?: boolean | null;
+                drop_off?: string | null;
+                ready?: string | null;
+                pickup?: string | null;
+            };
+            header?: never;
+            path: {
+                season: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GiftTrackingListPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    gift_tracking_detail_api_v1_seasons__season__gift_tracking__family_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                family_id: number;
+                season: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GiftTrackingDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_gift_tracking_api_v1_seasons__season__gift_tracking__family_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+            };
+            path: {
+                family_id: number;
+                season: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GiftTrackingPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GiftTrackingDetail"];
                 };
             };
             /** @description Validation Error */

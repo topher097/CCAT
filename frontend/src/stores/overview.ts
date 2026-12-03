@@ -4,7 +4,13 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { getOverview } from '../api/audit'
-import type { Overview } from '../api/audit'
+import type { Overview as BaseOverview } from '../api/audit'
+import type { GiftTrackingOverview } from '../api/gift-tracking'
+
+/** Overview plus the gift-tracking block the backend adds. */
+export type Overview = BaseOverview & {
+  gift_tracking?: GiftTrackingOverview | null
+}
 
 /** Poll interval (§7.1.2: server-computed, cheap refresh). */
 export const POLL_MS = 30_000
