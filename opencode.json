@@ -7,7 +7,8 @@
       "environment": {
         "DOKPLOY_URL": "https://dokploy.ccat2026.com",
         "DOKPLOY_API_KEY": "{env:DOKPLOY_CCAT_API_KEY}",
-        "DOKPLOY_TOOL_PRESET": "deploy"
+        "DOKPLOY_TOOL_PRESET": "deploy",
+        "DOKPLOY_ENABLED_TAGS": "project,environment,postgres,backup,destination"
       },
       "enabled": true
     }
