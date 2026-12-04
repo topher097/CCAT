@@ -97,3 +97,14 @@ A file for [guiding coding agents](https://agents.md/).
    - Tests run in parallel across xdist workers, so each one must stand
      alone: no ordering assumptions, no shared files or state between
      tests, and every file a test writes goes under `tmp_path`.
+
+## Repository Map
+
+A full codemap is available at `codemap.md` in the project root.
+
+Before working on any task, read `codemap.md` to understand:
+- Project architecture and entry points
+- Directory responsibilities and design patterns
+- Data flow and integration points between modules
+
+For deep work on a specific folder, also read that folder's `codemap.md`.
