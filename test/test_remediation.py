@@ -57,6 +57,8 @@ def sponsor_row(**overrides: Any) -> dict[str, Any]:
         "num_children": "1",
         "age_preference": "Any Age",
         "gender_preference": "Any Gender",
+        "elevated_budget": False,
+        "physical_packet": False,
         "source": "web",
         **overrides,
     }

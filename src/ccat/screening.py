@@ -851,6 +851,73 @@ def _values_equal(left: Any, right: Any) -> bool:
     return str(left).strip() == str(right).strip()
 
 
+def detect_assigned_angel_duplicates(
+    child_rows: list[dict[str, Any]],
+    exclude_record_ids: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Detect live children sharing one assigned angel id.
+
+    The pipeline normally gives every child a unique family/letter
+    ``angel_id``, so two children holding the same id is a duplication
+    the audit must settle: one child keeps the angel, the other is
+    released to a new letter.  Members already present in another
+    duplicate group are skipped, because a pending duplicate group is
+    deliberately one angel sharing a single letter.
+
+    Args:
+        child_rows: Final child rows with their assigned ``angel_id``.
+        exclude_record_ids: Child record ids already in another duplicate
+            group.
+
+    Returns:
+        Duplicate-log rows, one per member of a shared-angel group.
+    """
+    excluded = exclude_record_ids or set()
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for row in child_rows:
+        if as_bool(row.get("ignore")):
+            continue
+        record_id = str(row.get("zite_record_id") or "")
+        angel_id = str(row.get("angel_id") or "").strip()
+        if not record_id or not angel_id or record_id in excluded:
+            continue
+        groups.setdefault(angel_id, []).append(row)
+    log_rows: list[dict[str, Any]] = []
+    for angel_id, group in sorted(groups.items()):
+        if len(group) < 2:
+            continue
+        ordered = sorted(
+            group,
+            key=lambda row: (
+                str(row.get("created") or row.get("zite_created_at") or ""),
+                str(row.get("zite_record_id") or ""),
+            ),
+            reverse=True,
+        )
+        survivor = ordered[0]
+        record_ids = ", ".join(
+            sorted(str(row.get("zite_record_id") or "") for row in group)
+        )
+        details = (
+            f"angel_id: assigned angel id {angel_id} held by"
+            f" {len(group)} children: {record_ids}"
+        )
+        for row in group:
+            log_rows.append(
+                {
+                    "sheet": "child_submissions",
+                    "group_key": f"assigned_angel_id:{angel_id}",
+                    "zite_record_id": str(row.get("zite_record_id") or ""),
+                    "created": row.get("created"),
+                    "survivor": row is survivor,
+                    "conflict_columns": "angel_id",
+                    "conflict_details": details,
+                    "record": json.dumps(row, default=str, sort_keys=True),
+                }
+            )
+    return log_rows
+
+
 def dense_final_row(
     child: dict[str, Any],
     corrections: dict[str, Any],

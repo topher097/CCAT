@@ -1039,6 +1039,60 @@ async def test_admin_send_records_attempt_stamp_message_and_audit(
     ]
 
 
+async def test_send_succeeds_with_untouched_persisted_sponsors(
+    app: FastAPI,
+    client: Client,
+    admin_client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A send's confirmation commit keeps sponsors the work list filtered out.
+
+    The work list exposes only eligible sponsors, so submitting that
+    projection as the "complete" store dropped persisted ignored sponsors
+    (107/35/39) and raised ``EntityRemovalError`` after the mail went out.
+    The confirmation must submit the full store and stamp only the sender.
+
+    Args:
+        app: The application under test.
+        client: The coordinator who drafts.
+        admin_client: The admin who sends.
+        monkeypatch: Pytest's patch fixture.
+    """
+    child_row = child(
+        "child-1",
+        angel_id="1A",
+        family_id=1,
+        assigned_sponsor_id=1,
+        generated_info_sheet=True,
+    )
+    await _seed(
+        app,
+        children=[child_row],
+        families=[family(1)],
+        sponsors=[
+            sponsor(1, num_children=1),
+            sponsor(107, ignore=True),
+            sponsor(35, ignore=True),
+            sponsor(39, ignore=True),
+        ],
+    )
+    _write_packet(app, 1, [child_row])
+    await _create_draft(client)
+    transport = FakeTransport([SendOutcome("sent", "gmail-id-1", "")])
+    _install_transport(monkeypatch, transport)
+
+    response = await _send(admin_client)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["state"] == "sent"
+    stored = {row["sponsor_id"]: row for row in await _read(app, "sponsor")}
+    assert set(stored) == {1, 35, 39, 107}
+    assert stored[1]["packets_dispatched_at"] is not None
+    for key in (35, 39, 107):
+        assert stored[key]["packets_dispatched_at"] is None
+        assert stored[key]["ignore"] is True
+
+
 async def test_send_rejects_stale_draft_before_calling_transport(
     app: FastAPI,
     client: Client,

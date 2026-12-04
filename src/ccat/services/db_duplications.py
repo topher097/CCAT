@@ -208,10 +208,11 @@ async def pending_groups_by_row(
 
     Returns:
         ``{entity: {row_key: {"id": ..., "group_key": ..., "status": ...}}}``
-        for every group without an ``audited`` or ``resolved`` recorded
-        state.  The row key is the entity's own audit key
-        (``zite_record_id`` for children and sponsors, ``family_id`` for
-        families).  A member with no final row contributes nothing.
+        for every open (``pending``) group.  Audited and resolved groups
+        do not block their members, so they are absent.  The row key is
+        the entity's own audit key (``zite_record_id`` for children and
+        sponsors, ``family_id`` for families).  A member with no final
+        row contributes nothing.
     """
     groups = await _groups(repo)
     decisions = await _decisions(repo)
@@ -222,14 +223,8 @@ async def pending_groups_by_row(
         entity: {} for entity in _ENTITIES
     }
     for group in groups:
-        state = states.get((group.sheet, group.group_key))
-        if state is not None and state.get("status") in (
-            STATUS_AUDITED,
-            STATUS_RESOLVED,
-        ):
-            continue
         status = _group_status(group, decisions, states)
-        if status == STATUS_AUDITED:
+        if status != "pending":
             continue
         family_row = _group_family_row(group, finals["family"], decisions)
         entry = {
@@ -244,6 +239,75 @@ async def pending_groups_by_row(
                 continue
             pending[group.entity][str(row.get(key_column))] = entry
     return pending
+
+
+async def resolved_duplicate_record_ids(
+    repo: SeasonStoreRepository,
+) -> dict[str, set[str]]:
+    """Map each entity to the record ids of its audited/resolved groups.
+
+    Sponsorship gating keys off ``potential_duplicate``, but only an open
+    group may block.  A group finalized elsewhere (or re-detected by a
+    later screening run) can leave that flag on its rows, so gating also
+    consults this set and lets the finalized group's rows through.
+
+    Args:
+        repo: The season-bound repository.
+
+    Returns:
+        ``{entity: {record id, ...}}`` for every member of an audited or
+        resolved group.
+    """
+    groups = await _groups(repo)
+    decisions = await _decisions(repo)
+    states = await _states(repo)
+    resolved: dict[str, set[str]] = {entity: set() for entity in _ENTITIES}
+    for group in groups:
+        if _group_status(group, decisions, states) not in (
+            STATUS_AUDITED,
+            STATUS_RESOLVED,
+        ):
+            continue
+        resolved[group.entity].update(
+            str(member.get("zite_record_id") or "")
+            for member in group.members
+            if member.get("zite_record_id")
+        )
+    return resolved
+
+
+async def clear_resolved_flags(
+    repo: SeasonStoreRepository,
+    stores: dict[str, list[dict[str, Any]]],
+) -> int:
+    """Clear stale pending-duplicate flags on audited/resolved groups' rows.
+
+    Sponsorship gating keys off ``potential_duplicate``.  A group that was
+    finalized elsewhere (or re-detected by a later screening run) can
+    leave that flag on its rows, which would keep blocking them.  Only an
+    open group blocks, so the flags of a group whose status is ``audited``
+    or ``resolved`` are cleared in place.
+
+    The caller owns the write: this function mutates the given rows only,
+    never the database.
+
+    Args:
+        repo: The season-bound repository.
+        stores: Entity -> final rows to clear in place.
+
+    Returns:
+        The number of rows whose flag was cleared.
+    """
+    resolved = await resolved_duplicate_record_ids(repo)
+    cleared = 0
+    for entity, record_ids in resolved.items():
+        for row in stores.get(entity, []):
+            if str(row.get("zite_record_id") or "") in record_ids and as_bool(
+                row.get("potential_duplicate")
+            ):
+                row["potential_duplicate"] = False
+                cleared += 1
+    return cleared
 
 
 async def status_counts(repo: SeasonStoreRepository) -> dict[str, int]:
@@ -2815,6 +2879,7 @@ __all__ = [
     "DECISION_NOT_DUPLICATE",
     "apply_sponsor_angel_claims",
     "assign_group_children",
+    "clear_resolved_flags",
     "decide",
     "filter_groups",
     "group_detail",
@@ -2824,6 +2889,7 @@ __all__ = [
     "mark_audited",
     "mark_manual_duplicate",
     "pending_groups_by_row",
+    "resolved_duplicate_record_ids",
     "status_counts",
     "sync_pending_angel_letters",
 ]

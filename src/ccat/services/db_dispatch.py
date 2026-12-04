@@ -1044,7 +1044,7 @@ async def send_draft(
             " again before sending",
             blocker="manifest_missing",
         )
-    child_rows, _families, sponsor_rows = await _stores(repo)
+    child_rows, _families, _sponsors = await _stores(repo)
     children = _assigned_children(child_rows).get(sponsor_id, [])
     if not _manifest_matches(manifest, _current_children(children)):
         raise DispatchError(
@@ -1150,11 +1150,16 @@ async def send_draft(
     state = _STATE_BY_OUTCOME.get(outcome.state, "unknown")
     sponsor_store: list[dict[str, Any]] | None = None
     if state == "sent":
+        # The commit contract is the complete store: the work list above
+        # filters to eligible sponsors, so stamping that projection would
+        # drop every persisted sponsor it skipped (EntityRemovalError).
+        # Read the full store here and change only the dispatch stamp.
+        stamped_at = datetime.now(UTC).isoformat()
         sponsor_store = []
-        for row in sponsor_rows:
+        for row in await repo.final_rows("sponsor"):
             copy = dict(row)
             if int(copy.get("sponsor_id") or 0) == sponsor_id:
-                copy["packets_dispatched_at"] = datetime.now(UTC).isoformat()
+                copy["packets_dispatched_at"] = stamped_at
             sponsor_store.append(copy)
     await repo.commit_dispatch_result(
         attempt_id,

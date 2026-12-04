@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** /admin: staff accounts and roles (admin only; §7.1.11, §8). */
 
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 
 import { ApiError } from '../api/client'
@@ -16,6 +16,7 @@ import {
   type UserPatch,
 } from '../api/users'
 import { useSessionStore } from '../stores/session'
+import { useDirtyGuard } from '../composables/useDirtyGuard'
 
 type RowDraft = {
   roles: string[]
@@ -61,6 +62,40 @@ function lastLogin(user: User): string {
   return user.last_login_at
     ? new Date(user.last_login_at).toLocaleString()
     : '—'
+}
+
+/** Role order is irrelevant; compare the sets. */
+function sameRoles(a: string[], b: string[]): boolean {
+  return (
+    a.length === b.length &&
+    [...a].sort().join('\u0000') === [...b].sort().join('\u0000')
+  )
+}
+
+/** A row is dirty when its draft differs from the last-saved user. */
+function isDirtyRow(user: User): boolean {
+  const draft = drafts[user.id]
+  if (!draft) return false
+  return (
+    draft.username !== user.username ||
+    draft.active !== user.active ||
+    draft.devNo !== user.dev_no_password ||
+    !sameRoles(draft.roles, user.roles ?? [])
+  )
+}
+
+const dirtyIds = computed(
+  () => new Set(users.value.filter(isDirtyRow).map((user) => user.id)),
+)
+const isDirty = computed(() => dirtyIds.value.size > 0)
+
+useDirtyGuard(isDirty)
+
+/** Browser navigation cannot be guarded by the router; ask before the unload. */
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!isDirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
 }
 
 /** Rows shown in the table: everything, or only active accounts. */
@@ -142,7 +177,12 @@ async function save(user: User): Promise<void> {
   }
 }
 
-onMounted(() => void load())
+onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+  void load()
+})
+
+onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
 
 async function remove(user: User): Promise<void> {
   if (!window.confirm(`Delete ${user.username}?`)) return
@@ -271,6 +311,13 @@ async function remove(user: User): Promise<void> {
                 />
               </label>
               <span v-if="user.dev_no_password" class="badge check-warn">dev</span>
+              <span
+                v-if="dirtyIds.has(user.id)"
+                class="badge check-warn"
+                data-testid="admin-dirty"
+              >
+                unsaved
+              </span>
             </td>
             <td>
               <span data-testid="admin-email">{{ user.email ?? '—' }}</span>

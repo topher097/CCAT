@@ -516,6 +516,8 @@ class RawSponsor(Base):
     age_preference: OptionalStr = mapped_column(Text)
     gender_preference: OptionalStr = mapped_column(Text)
     dropoff_location: OptionalStr = mapped_column(Text)
+    elevated_budget: OptionalBool = mapped_column(Boolean)
+    physical_packet: OptionalBool = mapped_column(Boolean)
     source: OptionalStr = mapped_column(Text)
 
 

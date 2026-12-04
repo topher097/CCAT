@@ -236,6 +236,37 @@ async def _seed(
         await engine.dispose()
 
 
+async def _seed_duplicate_groups(
+    app: Any,
+    groups: list[tuple[str, str, list[str]]],
+    status: str,
+) -> None:
+    """Seed duplicate-log groups and their recorded resolution status."""
+    cfg = app.state.cfg
+    engine = create_async_engine(cfg.storage.database_url)
+    try:
+        async with UnitOfWork(engine).store(cfg, "migration") as repo:
+            await repo.replace_screen_diagnostics(
+                [
+                    {
+                        "sheet": sheet,
+                        "group_key": group_key,
+                        "zite_record_id": record_id,
+                    }
+                    for sheet, group_key, record_ids in groups
+                    for record_id in record_ids
+                ],
+                [],
+                "migration",
+            )
+            for sheet, group_key, _record_ids in groups:
+                await repo.record_duplication_state(
+                    sheet, group_key, "auditor", status=status
+                )
+    finally:
+        await engine.dispose()
+
+
 async def _read(app: Any, entity: str) -> list[dict[str, Any]]:
     """Read one complete final store."""
     cfg = app.state.cfg
@@ -759,6 +790,46 @@ async def test_assign_refuses_a_pending_duplicate_sponsor(
     assert "duplicate" in response.text
     stored = await _store(app, "child", "zite_record_id", "1A")
     assert stored["assigned_sponsor_id"] is None
+
+
+@pytest.mark.parametrize("status", ["audited", "resolved"])
+async def test_assign_allows_a_resolved_duplicate_group(
+    app: Any, client: Client, status: str
+) -> None:
+    """Only an open duplicate group blocks; audited/resolved groups do not."""
+    await _seed(
+        app,
+        children=[child("1A", family_id=1, potential_duplicate=True)],
+        families=[family(1)],
+        sponsors=[
+            sponsor(
+                1,
+                zite_record_id="rec_s1",
+                potential_duplicate=True,
+            )
+        ],
+    )
+    await _seed_duplicate_groups(
+        app,
+        [
+            ("child_submissions", "dupe-child", ["1A"]),
+            ("sponsor_submissions", "dupe-sponsor", ["rec_s1"]),
+        ],
+        status,
+    )
+    versions = await _versions(app, ["1A"], 1)
+    response = await client.client.post(
+        f"{BASE}/assignments",
+        json={
+            "sponsor_id": 1,
+            "child_ids": ["1A"],
+            "expected_versions": versions,
+        },
+        headers=client.headers(),
+    )
+    assert response.status_code == 200, response.text
+    stored = await _store(app, "child", "zite_record_id", "1A")
+    assert stored["assigned_sponsor_id"] == 1
 
 
 async def test_assign_expected_versions(app: Any, client: Client) -> None:

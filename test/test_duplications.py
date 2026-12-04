@@ -2376,9 +2376,9 @@ def test_mark_audited_clears_the_survivor_duplicate_flag(
                     confirm=True,
                 )
                 before = await db_duplications.pending_groups_by_row(repo)
-                # A derived "resolved" (no recorded state) still blocks
-                # the individual PATCH audit.
-                assert before["child"]["c1b"]["status"] == "resolved"
+                # A resolved group (even derived, with no recorded state)
+                # no longer blocks its surviving member.
+                assert "c1b" not in before["child"]
                 await db_duplications.mark_audited(
                     repo, cfg, group["id"], "auditor"
                 )

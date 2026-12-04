@@ -53,6 +53,8 @@ def sponsor_row(
         "pref_age_min": low,
         "pref_age_max": high,
         "prior_assigned_angel_ids": prior,
+        "elevated_budget": False,
+        "physical_packet": False,
     }
 
 

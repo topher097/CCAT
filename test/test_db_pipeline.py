@@ -32,7 +32,7 @@ from ccat.db.engine import create_async_engine, run_migrations
 from ccat.db.errors import KeyValidationError
 from ccat.db.uow import UnitOfWork
 from ccat.jobs import JobCancelRequested
-from ccat.services import db_pipeline
+from ccat.services import db_duplications, db_pipeline
 from ccat.services.db_audit import save_entity_db
 from ccat.services.audit import SavePatch
 
@@ -1564,6 +1564,177 @@ def test_screen_db_duplicate_child_diagnostics(
             # Child dedup is latest-wins: c1b survives.
             assert survivors == {"c1": False, "c1b": True}
             assert children["c1"]["potential_duplicate"] is True
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+def test_screen_db_discovers_a_duplicate_only_in_the_finals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Screening re-runs the duplicate checks over the persistent finals."""
+    cfg = _prepare(tmp_path)
+    _use_fake_ai(monkeypatch, {})
+    options = {
+        "skip_email_check": True,
+        "skip_address_check": True,
+        "skip_phone_check": True,
+    }
+    raw = {
+        "sponsor": [raw_sponsor("rec_s1")],
+        "family": [raw_family("fam@example.com")],
+        "child": [raw_child("c1")],
+    }
+
+    async def main() -> None:
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed_stores(
+                    repo,
+                    raw=raw,
+                    children=[
+                        child_row("c1", screened=True),
+                        child_row("c2", screened=True),
+                    ],
+                )
+            await db_pipeline.screen(
+                cfg, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            async with uow.store(cfg, "topher") as repo:
+                duplicate_rows = await repo.duplicate_log_rows()
+                children = _by_key(
+                    await repo.final_rows("child"), "zite_record_id"
+                )
+            group = [
+                row
+                for row in duplicate_rows
+                if row["group_key"] == "fam@example.com|Kiddo"
+            ]
+            assert {row["zite_record_id"] for row in group} == {"c1", "c2"}
+            assert children["c1"]["potential_duplicate"] is True
+            assert children["c2"]["potential_duplicate"] is True
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+def test_screen_db_detects_duplicate_assigned_angel_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two children sharing one assigned angel id join the queue."""
+    cfg = _prepare(tmp_path)
+    _use_fake_ai(monkeypatch, {})
+    options = {
+        "skip_email_check": True,
+        "skip_address_check": True,
+        "skip_phone_check": True,
+    }
+
+    async def main() -> None:
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed_stores(
+                    repo,
+                    raw=_DEFAULT_RAW,
+                    children=[
+                        child_row("c1", angel_id="1A", screened=True),
+                        child_row(
+                            "c2",
+                            first_name="Two",
+                            angel_id="1A",
+                            screened=True,
+                        ),
+                    ],
+                )
+            await db_pipeline.screen(
+                cfg, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            async with uow.store(cfg, "topher") as repo:
+                groups = await db_duplications.list_groups(repo)
+                children = _by_key(
+                    await repo.final_rows("child"), "zite_record_id"
+                )
+            angel = [
+                group
+                for group in groups
+                if group["group_key"] == "assigned_angel_id:1A"
+            ]
+            assert angel and angel[0]["entity"] == "child"
+            assert children["c1"]["potential_duplicate"] is True
+            assert children["c2"]["potential_duplicate"] is True
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+def test_screen_db_preserves_an_audited_duplicate_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-detecting an audited group keeps its state and clears stale flags."""
+    cfg = _prepare(tmp_path)
+    _use_fake_ai(monkeypatch, {})
+    options = {
+        "skip_email_check": True,
+        "skip_address_check": True,
+        "skip_phone_check": True,
+    }
+    raw = {
+        "sponsor": [raw_sponsor("rec_s1")],
+        "family": [raw_family("fam@example.com")],
+        "child": [
+            raw_child("c1", created="2026-02-01T09:00:00+00:00"),
+            raw_child("c1b", created="2026-02-02T09:00:00+00:00"),
+        ],
+    }
+
+    async def main() -> None:
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed_stores(
+                    repo,
+                    raw=raw,
+                    children=[
+                        child_row("c1", screened=True),
+                        child_row("c1b", screened=True),
+                    ],
+                )
+                await repo.replace_screen_diagnostics(
+                    [
+                        {
+                            "sheet": "child_submissions",
+                            "group_key": "fam@example.com|Kiddo",
+                            "zite_record_id": record_id,
+                        }
+                        for record_id in ("c1", "c1b")
+                    ],
+                    [],
+                    "migration",
+                )
+                await repo.record_duplication_state(
+                    "child_submissions",
+                    "fam@example.com|Kiddo",
+                    "auditor",
+                    status="audited",
+                )
+            await db_pipeline.screen(
+                cfg, "topher", options, lambda *a, **k: None, lambda: None
+            )
+            async with uow.store(cfg, "topher") as repo:
+                states = await repo.duplication_state_rows()
+                groups = await db_duplications.list_groups(repo)
+                children = _by_key(
+                    await repo.final_rows("child"), "zite_record_id"
+                )
+            assert states[0]["status"] == "audited"
+            assert groups[0]["status"] == "audited"
+            assert children["c1"]["potential_duplicate"] is False
+            assert children["c1b"]["potential_duplicate"] is False
         finally:
             await uow.engine.dispose()
 

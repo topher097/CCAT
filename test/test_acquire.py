@@ -43,6 +43,8 @@ SPONSOR_BASE: dict[str, Any] = {
     "Age Preference": None,
     "Gender Preference": "Any Gender",
     "Gift Drop-Off Location Preference": "Hancock",
+    "Elevated Angel Budget": True,
+    "Physical Sponsor Packet Request": False,
     "Source": "web",
     "Updated time": "2026-01-02T10:00:00Z",
 }
@@ -204,6 +206,16 @@ def test_import_table_missing_column_is_structural_failure(cfg: Config) -> None:
     frame = zite_frame(SPONSOR_BASE, [{}]).drop("Phone Number")
     with pytest.raises(AcquisitionError, match="Phone Number"):
         import_table(frame, "sponsor", cfg)
+
+
+def test_import_table_sponsor_zite_flags(cfg: Config) -> None:
+    """The sponsor flag attributes map by name and the config bool type."""
+    rows = import_table(zite_frame(SPONSOR_BASE, [{}]), "sponsor", cfg)
+    assert rows[0]["elevated_budget"] is True
+    assert rows[0]["physical_packet"] is False
+    raw = acquire._raw_frame(rows, "sponsor", cfg)
+    assert raw.schema["elevated_budget"] == pl.Boolean
+    assert raw.schema["physical_packet"] == pl.Boolean
 
 
 def test_dob_gap_months_calendar_arithmetic() -> None:
