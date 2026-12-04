@@ -7,10 +7,15 @@ from sqlalchemy import func, select
 
 from ccat.api.auth import AuthUser, current_user
 from ccat.api.deps import season_repo
-from ccat.api.dto import Overview, SeasonView, StatsData
+from ccat.api.dto import (
+    GiftTrackingOverview,
+    Overview,
+    SeasonView,
+    StatsData,
+)
 from ccat.db.models import AddressCheck, EmailCheck, Job, PhoneCheck, Season
 from ccat.db.repositories import SeasonStoreRepository
-from ccat.services import db_duplications, db_stats
+from ccat.services import db_duplications, db_stats, gift_tracking
 from ccat.stats import StatsError
 
 if TYPE_CHECKING:
@@ -255,6 +260,7 @@ async def overview(
                         job.finished_at.isoformat() if job.finished_at else None
                     ),
                 }
+    overview_counts = await gift_tracking.overview(repo)
     return Overview(
         season=cfg.season,
         entities=entities,
@@ -274,6 +280,7 @@ async def overview(
         artifacts=artifacts,
         last_jobs=last_jobs,
         data_revision=revision,
+        gift_tracking=GiftTrackingOverview(**overview_counts),
     )
 
 

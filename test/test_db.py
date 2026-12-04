@@ -66,6 +66,9 @@ EXPECTED_TABLES = frozenset(
         "clarification_families",
         "clarification_drafts",
         "family_holds",
+        "gift_tracking_family",
+        "gift_tracking_child",
+        "gift_tracking_calls",
         "sponsor_drafts",
         "sponsor_send_attempts",
         "settings",
@@ -251,6 +254,71 @@ def test_final_column_inventories(
     """The final stores carry exactly the contract columns."""
     columns = {c.name for c in Base.metadata.tables[table].columns}
     assert columns == expected_columns
+
+
+#: gift_tracking_family column contract: the season-scoped workflow row.
+GIFT_TRACKING_FAMILY_COLUMNS = frozenset(
+    {
+        "season_id",
+        "family_id",
+        "id_confirmation",
+        "pickup_date",
+        "pickup_time",
+        "row_version",
+        "created_by",
+        "created_by_id",
+        "last_updated_by",
+        "last_updated_by_id",
+        "created_at",
+        "last_updated_at",
+    }
+)
+
+#: gift_tracking_child column contract: per-child drop-off/ready dates.
+GIFT_TRACKING_CHILD_COLUMNS = frozenset(
+    {
+        "season_id",
+        "zite_record_id",
+        "family_id",
+        "dropped_off_date",
+        "dropped_off_time",
+        "ready_date",
+        "ready_time",
+        "row_version",
+        "created_by",
+        "created_by_id",
+        "last_updated_by",
+        "last_updated_by_id",
+        "created_at",
+        "last_updated_at",
+    }
+)
+
+#: gift_tracking_calls column contract: the append-only call log.
+GIFT_TRACKING_CALLS_COLUMNS = frozenset(
+    {
+        "id",
+        "season_id",
+        "family_id",
+        "contact",
+        "called_date",
+        "called_time",
+        "created_by",
+        "created_by_id",
+        "created_at",
+    }
+)
+
+
+def test_gift_tracking_column_inventories() -> None:
+    """The gift-tracking tables carry exactly their contract columns."""
+    for table, expected in (
+        ("gift_tracking_family", GIFT_TRACKING_FAMILY_COLUMNS),
+        ("gift_tracking_child", GIFT_TRACKING_CHILD_COLUMNS),
+        ("gift_tracking_calls", GIFT_TRACKING_CALLS_COLUMNS),
+    ):
+        columns = {c.name for c in Base.metadata.tables[table].columns}
+        assert columns == expected
 
 
 def test_deliberate_renames_applied() -> None:

@@ -2436,6 +2436,716 @@
         "title": "EntityPatch",
         "type": "object"
       },
+      "GiftAngelStatus": {
+        "additionalProperties": true,
+        "description": "One assigned angel's gift drop-off state.",
+        "properties": {
+          "angel_id": {
+            "title": "Angel Id",
+            "type": "string"
+          },
+          "dropped_off": {
+            "default": false,
+            "title": "Dropped Off",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "angel_id"
+        ],
+        "title": "GiftAngelStatus",
+        "type": "object"
+      },
+      "GiftCallCreate": {
+        "additionalProperties": false,
+        "description": "One new call-log entry to append (never edits an existing one).",
+        "properties": {
+          "contact": {
+            "enum": [
+              "primary",
+              "secondary"
+            ],
+            "title": "Contact",
+            "type": "string"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time"
+          }
+        },
+        "required": [
+          "contact",
+          "date"
+        ],
+        "title": "GiftCallCreate",
+        "type": "object"
+      },
+      "GiftCallView": {
+        "additionalProperties": true,
+        "description": "One append-only call-log entry.",
+        "properties": {
+          "contact": {
+            "title": "Contact",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time"
+          }
+        },
+        "required": [
+          "id",
+          "contact",
+          "date"
+        ],
+        "title": "GiftCallView",
+        "type": "object"
+      },
+      "GiftTrackingChildPatch": {
+        "additionalProperties": false,
+        "description": "One child's workflow fields (omitted = unchanged, null = clear).",
+        "properties": {
+          "dropped_off_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dropped Off Date"
+          },
+          "dropped_off_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dropped Off Time"
+          },
+          "ready_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ready Date"
+          },
+          "ready_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ready Time"
+          },
+          "zite_record_id": {
+            "title": "Zite Record Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zite_record_id"
+        ],
+        "title": "GiftTrackingChildPatch",
+        "type": "object"
+      },
+      "GiftTrackingChildView": {
+        "additionalProperties": true,
+        "description": "One child's gift workflow state (dropped off, ready).",
+        "properties": {
+          "age_at_xmas": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age At Xmas"
+          },
+          "angel_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Angel Id"
+          },
+          "assigned_sponsor_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned Sponsor Id"
+          },
+          "assigned_sponsor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned Sponsor Name"
+          },
+          "dob": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dob"
+          },
+          "dropped_off_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dropped Off Date"
+          },
+          "dropped_off_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dropped Off Time"
+          },
+          "first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name"
+          },
+          "ready_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ready Date"
+          },
+          "ready_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ready Time"
+          },
+          "row_version": {
+            "default": 0,
+            "title": "Row Version",
+            "type": "integer"
+          },
+          "zite_record_id": {
+            "title": "Zite Record Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zite_record_id"
+        ],
+        "title": "GiftTrackingChildView",
+        "type": "object"
+      },
+      "GiftTrackingDetail": {
+        "additionalProperties": true,
+        "description": "One family's gift-tracking row plus its children.",
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/GiftTrackingChildView"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "family": {
+            "$ref": "#/components/schemas/GiftTrackingListRow"
+          }
+        },
+        "required": [
+          "family"
+        ],
+        "title": "GiftTrackingDetail",
+        "type": "object"
+      },
+      "GiftTrackingListPage": {
+        "additionalProperties": true,
+        "description": "One page of gift-tracking rows.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GiftTrackingListRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "default": 1,
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "default": 50,
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "title": "GiftTrackingListPage",
+        "type": "object"
+      },
+      "GiftTrackingListRow": {
+        "additionalProperties": true,
+        "description": "One gift-tracking table row: final family data + tracking state.",
+        "properties": {
+          "assigned_angel_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Assigned Angel Ids",
+            "type": "array"
+          },
+          "assigned_angels": {
+            "items": {
+              "$ref": "#/components/schemas/GiftAngelStatus"
+            },
+            "title": "Assigned Angels",
+            "type": "array"
+          },
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/GiftCallView"
+            },
+            "title": "Calls",
+            "type": "array"
+          },
+          "email_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Status"
+          },
+          "family_id": {
+            "title": "Family Id",
+            "type": "integer"
+          },
+          "id_confirmation": {
+            "default": false,
+            "title": "Id Confirmation",
+            "type": "boolean"
+          },
+          "ignore": {
+            "default": false,
+            "title": "Ignore",
+            "type": "boolean"
+          },
+          "last_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Updated At"
+          },
+          "last_updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Updated By"
+          },
+          "num_children": {
+            "default": 0,
+            "title": "Num Children",
+            "type": "integer"
+          },
+          "phone_secondary_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone Secondary Status"
+          },
+          "phone_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone Status"
+          },
+          "pickup_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pickup Date"
+          },
+          "pickup_location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pickup Location"
+          },
+          "pickup_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pickup Time"
+          },
+          "primary_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Email"
+          },
+          "primary_first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary First Name"
+          },
+          "primary_last_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Last Name"
+          },
+          "primary_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Phone"
+          },
+          "row_version": {
+            "default": 0,
+            "title": "Row Version",
+            "type": "integer"
+          },
+          "secondary_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Email"
+          },
+          "secondary_email_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Email Status"
+          },
+          "secondary_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Name"
+          },
+          "secondary_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Phone"
+          },
+          "sponsor_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Sponsor Ids",
+            "type": "array"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "family_id"
+        ],
+        "title": "GiftTrackingListRow",
+        "type": "object"
+      },
+      "GiftTrackingOverview": {
+        "additionalProperties": true,
+        "description": "Gift-tracking counts for the overview cards.",
+        "properties": {
+          "children_dropped_off": {
+            "default": 0,
+            "title": "Children Dropped Off",
+            "type": "integer"
+          },
+          "children_picked_up": {
+            "default": 0,
+            "title": "Children Picked Up",
+            "type": "integer"
+          },
+          "children_ready": {
+            "default": 0,
+            "title": "Children Ready",
+            "type": "integer"
+          },
+          "children_total": {
+            "default": 0,
+            "title": "Children Total",
+            "type": "integer"
+          },
+          "families_picked_up": {
+            "default": 0,
+            "title": "Families Picked Up",
+            "type": "integer"
+          },
+          "families_total": {
+            "default": 0,
+            "title": "Families Total",
+            "type": "integer"
+          }
+        },
+        "title": "GiftTrackingOverview",
+        "type": "object"
+      },
+      "GiftTrackingPatch": {
+        "additionalProperties": false,
+        "description": "Family-level partial save (omitted = unchanged, null = clear).",
+        "properties": {
+          "children": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GiftTrackingChildPatch"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Children"
+          },
+          "id_confirmation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id Confirmation"
+          },
+          "new_calls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GiftCallCreate"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Calls"
+          },
+          "pickup_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pickup Date"
+          },
+          "pickup_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pickup Time"
+          }
+        },
+        "title": "GiftTrackingPatch",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -4218,6 +4928,17 @@
             },
             "title": "Entities",
             "type": "object"
+          },
+          "gift_tracking": {
+            "$ref": "#/components/schemas/GiftTrackingOverview",
+            "default": {
+              "children_dropped_off": 0,
+              "children_picked_up": 0,
+              "children_ready": 0,
+              "children_total": 0,
+              "families_picked_up": 0,
+              "families_total": 0
+            }
           },
           "last_jobs": {
             "additionalProperties": {
@@ -8334,6 +9055,336 @@
         "summary": "Unignore Entity",
         "tags": [
           "audit"
+        ]
+      }
+    },
+    "/api/v1/seasons/{season}/gift-tracking": {
+      "get": {
+        "description": "List gift-tracking rows (any authenticated user).\n\nArgs:\n    request: The current request.\n    repo: The season-bound repository.\n    _user: Authenticated identity.\n    q: Search with fuzzy fallback.\n    page: 1-based page number.\n    page_size: Page size (max 200).\n    status: Stored-status filter.\n    ignore: Ignore-flag filter.\n    sponsored: Sponsorship filter.\n    drop_off: Dropped-off-state filter.\n    ready: Ready-state filter.\n    pickup: Pickup-state filter.\n    location: Canonical pickup-location bucket (``any`` disables).\n    sort: Column to sort by.\n    order: ``asc`` or ``desc``.\n\nReturns:\n    One page of rows.\n\nRaises:\n    ApiError: 422 on an unknown sort column or order.",
+        "operationId": "list_gift_tracking_api_v1_seasons__season__gift_tracking_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "title": "Season",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ignore",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ignore"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sponsored",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sponsored"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drop_off",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Drop Off"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ready",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ready"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pickup",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Pickup"
+            }
+          },
+          {
+            "in": "query",
+            "name": "location",
+            "required": false,
+            "schema": {
+              "default": "any",
+              "title": "Location",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "family_id",
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "asc",
+              "title": "Order",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiftTrackingListPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Gift Tracking",
+        "tags": [
+          "gift-tracking"
+        ]
+      }
+    },
+    "/api/v1/seasons/{season}/gift-tracking/{family_id}": {
+      "get": {
+        "description": "One family's tracking row plus its children (any role).\n\nArgs:\n    family_id: The family key.\n    repo: The season-bound repository.\n    _user: Authenticated identity.\n\nReturns:\n    The detail DTO.",
+        "operationId": "gift_tracking_detail_api_v1_seasons__season__gift_tracking__family_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "family_id",
+            "required": true,
+            "schema": {
+              "title": "Family Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "title": "Season",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiftTrackingDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Gift Tracking Detail",
+        "tags": [
+          "gift-tracking"
+        ]
+      },
+      "patch": {
+        "description": "Partial save at an explicit version (coordinator/admin; If-Match).\n\nArgs:\n    family_id: The family key.\n    body: The patch (omitted = unchanged, null = clear).\n    if_match: The required row version (0 creates the row).\n    repo: The season-bound repository.\n    user: The authenticated identity (save attribution).\n\nReturns:\n    The fresh detail after the save.\n\nRaises:\n    ApiError: 412 missing/stale If-Match (stale carries the current\n        version); 422 invalid input; 404 unknown family.",
+        "operationId": "patch_gift_tracking_api_v1_seasons__season__gift_tracking__family_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "family_id",
+            "required": true,
+            "schema": {
+              "title": "Family Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "title": "Season",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GiftTrackingPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiftTrackingDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Gift Tracking",
+        "tags": [
+          "gift-tracking"
         ]
       }
     },

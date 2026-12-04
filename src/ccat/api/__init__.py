@@ -55,6 +55,9 @@ from ccat.api.routes import (
     duplications as duplications_routes,
 )
 from ccat.api.routes import (
+    gift_tracking as gift_tracking_routes,
+)
+from ccat.api.routes import (
     health as health_routes,
 )
 from ccat.api.routes import (
@@ -193,6 +196,7 @@ def create_app(cfg: "Config", config_path: str | Path | None = None) -> FastAPI:
         (dispatch_routes.router, current_user),
         (artifacts_routes.router, current_user),
         (clarify_routes.router, current_user),
+        (gift_tracking_routes.router, current_user),
         (audit_routes.router, current_user),
         (config_routes.router, current_user),
         (ai_routes.router, current_user),

@@ -21,6 +21,7 @@ const nav = [
   { to: '/audit', label: 'Registry' },
   { to: '/match', label: 'Match' },
   { to: '/dispatch', label: 'Dispatch' },
+  { to: '/gift-tracking', label: 'Gift Tracking' },
   { to: '/stats', label: 'Stats' },
   { to: '/clarify', label: 'Clarify' },
   { to: '/jobs', label: 'Jobs' },

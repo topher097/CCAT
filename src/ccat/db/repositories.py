@@ -94,6 +94,9 @@ from ccat.db.models import (
     FinalFamily,
     FinalSponsor,
     FamilyHold,
+    GiftTrackingCall,
+    GiftTrackingChild,
+    GiftTrackingFamily,
     Job,
     MatchAssignmentSnapshot,
     MatchReportRow,
@@ -470,6 +473,67 @@ def _iso(value: datetime | None) -> str | None:
         The ISO-8601 string, or None.
     """
     return value.isoformat() if value is not None else None
+
+
+def _gift_family_dict(row: GiftTrackingFamily) -> dict[str, Any]:
+    """Render one gift-tracking family row as a plain dict.
+
+    Args:
+        row: The stored family tracking row.
+
+    Returns:
+        The row values plus the optimistic version and attribution.
+    """
+    return {
+        "family_id": int(row.family_id),
+        "id_confirmation": bool(row.id_confirmation),
+        "pickup_date": row.pickup_date,
+        "pickup_time": row.pickup_time,
+        "row_version": int(row.row_version),
+        "last_updated_by": row.last_updated_by,
+        "last_updated_at": _iso(row.last_updated_at),
+    }
+
+
+def _gift_child_dict(row: GiftTrackingChild) -> dict[str, Any]:
+    """Render one gift-tracking child row as a plain dict.
+
+    Args:
+        row: The stored child tracking row.
+
+    Returns:
+        The row values plus the optimistic version and attribution.
+    """
+    return {
+        "zite_record_id": row.zite_record_id,
+        "family_id": int(row.family_id),
+        "dropped_off_date": row.dropped_off_date,
+        "dropped_off_time": row.dropped_off_time,
+        "ready_date": row.ready_date,
+        "ready_time": row.ready_time,
+        "row_version": int(row.row_version),
+        "last_updated_by": row.last_updated_by,
+        "last_updated_at": _iso(row.last_updated_at),
+    }
+
+
+def _gift_call_dict(row: GiftTrackingCall) -> dict[str, Any]:
+    """Render one gift-tracking call entry as a plain dict.
+
+    Args:
+        row: The stored call row.
+
+    Returns:
+        The call values with the date/time under the API's short names.
+    """
+    return {
+        "id": int(row.id),
+        "contact": row.contact,
+        "date": row.called_date,
+        "time": row.called_time,
+        "created_by": row.created_by,
+        "created_at": _iso(row.created_at),
+    }
 
 
 def _config_digest(cfg: Config) -> str:
@@ -942,6 +1006,184 @@ class SeasonStoreRepository:
             hold.released_by_id = actor_id
             await self._session.flush()
         return _hold_row(hold)
+
+    async def gift_tracking_rows(
+        self,
+    ) -> tuple[
+        dict[int, dict[str, Any]],
+        dict[str, dict[str, Any]],
+        dict[int, list[dict[str, Any]]],
+    ]:
+        """Read every gift-tracking row for this season.
+
+        Returns:
+            A tuple ``(families, children, calls)``: family rows keyed by
+            family id, child rows keyed by Zite record id, and call-log
+            entries keyed by family id and ordered by date, time, then id.
+        """
+        families = await self._session.scalars(
+            select(GiftTrackingFamily).where(
+                GiftTrackingFamily.season_id == self._season_id
+            )
+        )
+        children = await self._session.scalars(
+            select(GiftTrackingChild).where(
+                GiftTrackingChild.season_id == self._season_id
+            )
+        )
+        calls = await self._session.scalars(
+            select(GiftTrackingCall)
+            .where(GiftTrackingCall.season_id == self._season_id)
+            .order_by(
+                GiftTrackingCall.called_date,
+                GiftTrackingCall.called_time,
+                GiftTrackingCall.id,
+            )
+        )
+        family_rows = {
+            int(row.family_id): _gift_family_dict(row) for row in families
+        }
+        child_rows = {
+            row.zite_record_id: _gift_child_dict(row) for row in children
+        }
+        call_rows: dict[int, list[dict[str, Any]]] = {}
+        for row in calls:
+            call_rows.setdefault(int(row.family_id), []).append(
+                _gift_call_dict(row)
+            )
+        return family_rows, child_rows, call_rows
+
+    async def save_gift_tracking(
+        self,
+        family_id: int,
+        family_changes: Mapping[str, Any],
+        child_changes: list[dict[str, Any]],
+        new_calls: list[dict[str, Any]],
+        actor: str,
+        expected_version: int,
+    ) -> dict[str, Any]:
+        """Create or update one family's gift-tracking state in one transaction.
+
+        Args:
+            family_id: The family's key.
+            family_changes: Family columns to write; only present keys
+                change (``id_confirmation``, ``pickup_date``,
+                ``pickup_time``).
+            child_changes: Per-child changes, each carrying
+                ``zite_record_id`` plus any of ``dropped_off_date``,
+                ``dropped_off_time``, ``ready_date``, ``ready_time``.
+            new_calls: Append-only call entries with ``contact``,
+                ``date``, and optional ``time``.
+            actor: Attribution identity.
+            expected_version: The family row's current version; ``0``
+                creates a missing row.
+
+        Returns:
+            The stored family row as a dict.
+
+        Raises:
+            StaleRowVersionError: When the submitted version is stale.
+        """
+        now = datetime.now(UTC)
+        actor_id = await _actor_id(self._session, actor)
+        async with self._transaction():
+            family = await self._session.scalar(
+                select(GiftTrackingFamily).where(
+                    GiftTrackingFamily.season_id == self._season_id,
+                    GiftTrackingFamily.family_id == family_id,
+                )
+            )
+            if family is None:
+                if expected_version != 0:
+                    raise StaleRowVersionError(
+                        "gift_tracking_family", family_id, 0
+                    )
+                family = GiftTrackingFamily(
+                    season_id=self._season_id,
+                    family_id=int(family_id),
+                    row_version=1,
+                    created_by=actor,
+                    created_by_id=actor_id,
+                    created_at=now,
+                    last_updated_by=actor,
+                    last_updated_by_id=actor_id,
+                    last_updated_at=now,
+                )
+                self._session.add(family)
+            else:
+                if expected_version != family.row_version:
+                    raise StaleRowVersionError(
+                        "gift_tracking_family", family_id, family.row_version
+                    )
+                family.row_version += 1
+                family.last_updated_by = actor
+                family.last_updated_by_id = actor_id
+                family.last_updated_at = now
+            for field in ("id_confirmation", "pickup_date", "pickup_time"):
+                if field in family_changes:
+                    setattr(family, field, family_changes[field])
+            for change in child_changes:
+                zite_record_id = str(change["zite_record_id"])
+                child = await self._session.scalar(
+                    select(GiftTrackingChild).where(
+                        GiftTrackingChild.season_id == self._season_id,
+                        GiftTrackingChild.zite_record_id == zite_record_id,
+                    )
+                )
+                if child is None:
+                    child = GiftTrackingChild(
+                        season_id=self._season_id,
+                        zite_record_id=zite_record_id,
+                        family_id=int(family_id),
+                        row_version=1,
+                        created_by=actor,
+                        created_by_id=actor_id,
+                        created_at=now,
+                        last_updated_by=actor,
+                        last_updated_by_id=actor_id,
+                        last_updated_at=now,
+                    )
+                    self._session.add(child)
+                else:
+                    child.family_id = int(family_id)
+                    changed = any(
+                        getattr(child, field) != change[field]
+                        for field in (
+                            "dropped_off_date",
+                            "dropped_off_time",
+                            "ready_date",
+                            "ready_time",
+                        )
+                        if field in change
+                    )
+                    if changed:
+                        child.row_version += 1
+                        child.last_updated_by = actor
+                        child.last_updated_by_id = actor_id
+                        child.last_updated_at = now
+                for field in (
+                    "dropped_off_date",
+                    "dropped_off_time",
+                    "ready_date",
+                    "ready_time",
+                ):
+                    if field in change:
+                        setattr(child, field, change[field])
+            for call in new_calls:
+                self._session.add(
+                    GiftTrackingCall(
+                        season_id=self._season_id,
+                        family_id=int(family_id),
+                        contact=call["contact"],
+                        called_date=call["date"],
+                        called_time=call.get("time"),
+                        created_by=actor,
+                        created_by_id=actor_id,
+                        created_at=now,
+                    )
+                )
+            await self._session.flush()
+        return _gift_family_dict(family)
 
     async def commit_assignments(
         self,

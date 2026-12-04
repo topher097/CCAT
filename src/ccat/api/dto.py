@@ -551,6 +551,133 @@ class ClarifyFamilyView(StrictModel):
     children: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class GiftCallView(StrictModel):
+    """One append-only call-log entry."""
+
+    id: int
+    contact: str
+    date: str
+    time: str | None = None
+    created_by: str | None = None
+    created_at: str | None = None
+
+
+class GiftTrackingChildView(StrictModel):
+    """One child's gift workflow state (dropped off, ready)."""
+
+    zite_record_id: str
+    first_name: str | None = None
+    dob: str | None = None
+    age_at_xmas: int | None = None
+    angel_id: str | None = None
+    assigned_sponsor_id: int | None = None
+    assigned_sponsor_name: str | None = None
+    dropped_off_date: str | None = None
+    dropped_off_time: str | None = None
+    ready_date: str | None = None
+    ready_time: str | None = None
+    row_version: int = 0
+
+
+class GiftAngelStatus(StrictModel):
+    """One assigned angel's gift drop-off state."""
+
+    angel_id: str
+    dropped_off: bool = False
+
+
+class GiftTrackingListRow(StrictModel):
+    """One gift-tracking table row: final family data + tracking state."""
+
+    family_id: int
+    primary_first_name: str | None = None
+    primary_last_name: str | None = None
+    primary_email: str | None = None
+    primary_phone: str | None = None
+    secondary_name: str | None = None
+    secondary_email: str | None = None
+    secondary_phone: str | None = None
+    pickup_location: str | None = None
+    sponsor_ids: list[int] = Field(default_factory=list)
+    assigned_angel_ids: list[str] = Field(default_factory=list)
+    assigned_angels: list[GiftAngelStatus] = Field(default_factory=list)
+    num_children: int = 0
+    calls: list[GiftCallView] = Field(default_factory=list)
+    pickup_date: str | None = None
+    pickup_time: str | None = None
+    id_confirmation: bool = False
+    email_status: str | None = None
+    secondary_email_status: str | None = None
+    phone_status: str | None = None
+    phone_secondary_status: str | None = None
+    row_version: int = 0
+    last_updated_by: str | None = None
+    last_updated_at: str | None = None
+    status: str | None = None
+    ignore: bool = False
+
+
+class GiftTrackingListPage(StrictModel):
+    """One page of gift-tracking rows."""
+
+    items: list[GiftTrackingListRow] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 50
+
+
+class GiftTrackingDetail(StrictModel):
+    """One family's gift-tracking row plus its children."""
+
+    family: GiftTrackingListRow
+    children: list[GiftTrackingChildView] = Field(default_factory=list)
+
+
+class GiftCallCreate(StrictModel):
+    """One new call-log entry to append (never edits an existing one)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    contact: Literal["primary", "secondary"]
+    date: str
+    time: str | None = None
+
+
+class GiftTrackingChildPatch(StrictModel):
+    """One child's workflow fields (omitted = unchanged, null = clear)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    zite_record_id: str
+    dropped_off_date: str | None = None
+    dropped_off_time: str | None = None
+    ready_date: str | None = None
+    ready_time: str | None = None
+
+
+class GiftTrackingPatch(StrictModel):
+    """Family-level partial save (omitted = unchanged, null = clear)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id_confirmation: bool | None = None
+    pickup_date: str | None = None
+    pickup_time: str | None = None
+    children: list[GiftTrackingChildPatch] | None = None
+    new_calls: list[GiftCallCreate] | None = None
+
+
+class GiftTrackingOverview(StrictModel):
+    """Gift-tracking counts for the overview cards."""
+
+    children_total: int = 0
+    children_dropped_off: int = 0
+    children_ready: int = 0
+    children_picked_up: int = 0
+    families_total: int = 0
+    families_picked_up: int = 0
+
+
 class Overview(StrictModel):
     """Server-computed season overview (§7.1.2, no client aggregation)."""
 
@@ -560,6 +687,7 @@ class Overview(StrictModel):
     artifacts: dict[str, int] = Field(default_factory=dict)
     last_jobs: dict[str, dict[str, Any]] = Field(default_factory=dict)
     data_revision: str | None = None
+    gift_tracking: GiftTrackingOverview = GiftTrackingOverview()
 
 
 class StatsDailySeries(StrictModel):
@@ -1500,6 +1628,16 @@ __all__ = [
     "EntityListPage",
     "EntityPatch",
     "GenerateRunSettings",
+    "GiftCallCreate",
+    "GiftCallView",
+    "GiftAngelStatus",
+    "GiftTrackingChildPatch",
+    "GiftTrackingChildView",
+    "GiftTrackingDetail",
+    "GiftTrackingListPage",
+    "GiftTrackingListRow",
+    "GiftTrackingOverview",
+    "GiftTrackingPatch",
     "HealthView",
     "IgnoreRequest",
     "JobCreate",

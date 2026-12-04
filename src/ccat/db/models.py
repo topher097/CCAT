@@ -358,6 +358,93 @@ class FamilyHold(Base):
     )
 
 
+class GiftTrackingFamily(RowVersionMixin, Base):
+    """Per-family gift-drive state (gift tracking page).
+
+    One row per ``(season_id, family_id)``.  A missing row means
+    "nothing recorded yet"; callers read it as the defaults (no pickup,
+    ID not confirmed).  ``pickup_date`` is an ISO ``YYYY-MM-DD`` text and
+    ``pickup_time`` an optional ``HH:MM`` text, so a manually entered
+    timestamp may omit the time of day.
+    """
+
+    __tablename__ = "gift_tracking_family"
+
+    season_id: Mapped[int] = mapped_column(
+        ForeignKey("seasons.id"), primary_key=True
+    )
+    family_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    #: Primary or secondary contact had their ID checked.
+    id_confirmation: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=false()
+    )
+    pickup_date: OptionalStr = mapped_column(Text)
+    pickup_time: OptionalStr = mapped_column(Text)
+
+
+class GiftTrackingChild(RowVersionMixin, Base):
+    """Per-child gift-drive state (gift tracking page).
+
+    Drop-off and "checked and ready for dispersal" timestamps live here;
+    pickup is family-level (:class:`GiftTrackingFamily`).
+    """
+
+    __tablename__ = "gift_tracking_child"
+    __table_args__ = (
+        Index(
+            "ix_gift_tracking_child_season_family",
+            "season_id",
+            "family_id",
+        ),
+    )
+
+    season_id: Mapped[int] = mapped_column(
+        ForeignKey("seasons.id"), primary_key=True
+    )
+    zite_record_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    #: Denormalized for one grouped per-family read; no FK, matching the
+    #: house convention of no FKs between the final stores.
+    family_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    dropped_off_date: OptionalStr = mapped_column(Text)
+    dropped_off_time: OptionalStr = mapped_column(Text)
+    ready_date: OptionalStr = mapped_column(Text)
+    ready_time: OptionalStr = mapped_column(Text)
+
+
+class GiftTrackingCall(Base):
+    """One append-only call-log entry (gift tracking page).
+
+    A call is history: the row is inserted once and never updated.  The
+    UI stages new entries and appends them on save.
+    """
+
+    __tablename__ = "gift_tracking_calls"
+    __table_args__ = (
+        Index(
+            "ix_gift_tracking_calls_season_family",
+            "season_id",
+            "family_id",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    season_id: Mapped[int] = mapped_column(
+        ForeignKey("seasons.id"), nullable=False
+    )
+    family_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    #: "primary" or "secondary".
+    contact: Mapped[str] = mapped_column(Text, nullable=False)
+    called_date: Mapped[str] = mapped_column(Text, nullable=False)
+    called_time: OptionalStr = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id")
+    )
+    created_at: OptionalTzDateTime = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class AcquisitionRun(Base):
     """One raw acquisition snapshot attempt (plan §4.1).
 
