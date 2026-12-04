@@ -129,6 +129,7 @@ class UserPatch(StrictModel):
     roles: (
         list[Literal["read_only", "auditor", "coordinator", "admin"]] | None
     ) = None
+    dev_no_password: bool | None = None
 
 
 class MeView(StrictModel):

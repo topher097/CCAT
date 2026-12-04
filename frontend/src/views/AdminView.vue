@@ -8,6 +8,7 @@ import { ApiError } from '../api/client'
 import {
   ROLES,
   createUser,
+  deleteUser,
   listUsers,
   patchUser,
   type User,
@@ -19,6 +20,7 @@ import { useSessionStore } from '../stores/session'
 type RowDraft = {
   roles: string[]
   active: boolean
+  devNo: boolean
   username: string
 }
 
@@ -28,7 +30,7 @@ const isAdmin = computed(() => session.hasRole('admin'))
 const users = ref<User[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
-const showInactive = ref(true)
+const showInactive = ref(false)
 const drafts = reactive<Record<number, RowDraft>>({})
 const rowError = ref<Record<number, string>>({})
 const savingId = ref<number | null>(null)
@@ -48,6 +50,7 @@ function seedDrafts(rows: User[]): void {
     drafts[user.id] = {
       roles: [...(user.roles ?? [])],
       active: user.active,
+      devNo: user.dev_no_password,
       username: user.username,
     }
   }
@@ -122,6 +125,7 @@ async function save(user: User): Promise<void> {
       username: draft.username.trim(),
       active: draft.active,
       roles: [...draft.roles] as UserPatch['roles'],
+      dev_no_password: draft.devNo,
     })
     users.value = users.value.map((row) =>
       row.id === updated.id ? updated : row,
@@ -139,6 +143,25 @@ async function save(user: User): Promise<void> {
 }
 
 onMounted(() => void load())
+
+async function remove(user: User): Promise<void> {
+  if (!window.confirm(`Delete ${user.username}?`)) return
+  savingId.value = user.id
+  rowError.value = { ...rowError.value, [user.id]: '' }
+  try {
+    await deleteUser(user.id)
+    users.value = users.value.filter((row) => row.id !== user.id)
+    delete drafts[user.id]
+  } catch (failure) {
+    rowError.value = {
+      ...rowError.value,
+      [user.id]:
+        failure instanceof ApiError ? failure.message : 'delete request failed',
+    }
+  } finally {
+    savingId.value = null
+  }
+}
 </script>
 
 <template>
@@ -230,6 +253,7 @@ onMounted(() => void load())
             <th>Email</th>
             <th>Roles</th>
             <th>Active</th>
+            <th>dev</th>
             <th>Last login</th>
             <th>Save</th>
           </tr>
@@ -277,9 +301,24 @@ onMounted(() => void load())
                   v-if="drafts[user.id]"
                   v-model="drafts[user.id]!.active"
                   type="checkbox"
+                  data-testid="admin-active-toggle"
                 />
                 active
               </label>
+            </td>
+            <td>
+              <label title="Dev accounts can sign in without a password">
+                <input
+                  v-if="drafts[user.id]"
+                  v-model="drafts[user.id]!.devNo"
+                  type="checkbox"
+                  data-testid="admin-dev-toggle"
+                />
+                dev
+              </label>
+              <span class="muted" style="display: block; font-size: 0.8em">
+                no-password sign-in
+              </span>
             </td>
             <td data-testid="admin-last-login">{{ lastLogin(user) }}</td>
             <td>
@@ -291,6 +330,16 @@ onMounted(() => void load())
                 @click="save(user)"
               >
                 {{ savingId === user.id ? 'Saving…' : 'Save' }}
+              </button>
+              <button
+                v-if="!user.active"
+                type="button"
+                class="danger"
+                data-testid="admin-delete"
+                :disabled="savingId === user.id"
+                @click="remove(user)"
+              >
+                Delete
               </button>
               <p v-if="rowError[user.id]" class="error-text" role="alert">
                 {{ rowError[user.id] }}

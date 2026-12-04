@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
@@ -145,8 +145,8 @@ describe('admin users', () => {
     expect(row.get('[data-testid="admin-last-login"]').text()).not.toBe('—')
     await username.setValue('lmboswell2')
     await row.find('input[value="admin"]').setValue(true)
-    const active = row.findAll('input[type="checkbox"]').at(-1)
-    await active!.setValue(false)
+    const active = row.get('[data-testid="admin-active-toggle"]')
+    await active.setValue(false)
     await row.get('button').trigger('click')
     await flushPromises()
 
@@ -157,10 +157,42 @@ describe('admin users', () => {
       username: 'lmboswell2',
       active: false,
       roles: ['auditor', 'coordinator', 'admin'],
+      dev_no_password: true,
     })
   })
 
-  it('hides inactive accounts while the show-inactive toggle is off', async () => {
+  it('patches dev_no_password from the dev checkbox', async () => {
+    const updated = { ...USERS[0], dev_no_password: false }
+    const fetchMock = mockRoutes([
+      (url, init) =>
+        url.endsWith('/api/v1/users/2') && String(init.method) === 'PATCH'
+          ? jsonResponse(200, updated)
+          : undefined,
+      (url) =>
+        url.endsWith('/api/v1/users') ? jsonResponse(200, USERS) : undefined,
+    ])
+    const { wrapper } = await mountRouted(AdminView, {
+      path: '/admin',
+      setup: () => asRole(['admin']),
+    })
+    await flushPromises()
+
+    const row = wrapper.get('[data-testid="admin-users"] tbody tr')
+    const dev = row.get('[data-testid="admin-dev-toggle"]')
+    expect((dev.element as HTMLInputElement).checked).toBe(true)
+    await dev.setValue(false)
+    await row.get('button').trigger('click')
+    await flushPromises()
+
+    const call = fetchMock.mock.calls.find(
+      (entry) =>
+        String(entry[0]).endsWith('/api/v1/users/2') &&
+        String((entry[1] as RequestInit).method) === 'PATCH',
+    )
+    expect(bodyOf(call!).dev_no_password).toBe(false)
+  })
+
+  it('hides inactive accounts by default and shows them when toggled', async () => {
     mockRoutes([
       (url) =>
         url.endsWith('/api/v1/users') ? jsonResponse(200, USERS) : undefined,
@@ -171,16 +203,47 @@ describe('admin users', () => {
     })
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="admin-users"]').text()).toContain(
-      'inactive',
-    )
-    await wrapper.get('[data-testid="admin-show-inactive"]').setValue(false)
-    expect(wrapper.get('[data-testid="admin-users"]').text()).not.toContain(
-      'inactive@example.com',
-    )
+    const table = wrapper.get('[data-testid="admin-users"]').text()
+    expect(table).toContain('lmboswell')
+    expect(table).not.toContain('inactive@example.com')
     await wrapper.get('[data-testid="admin-show-inactive"]').setValue(true)
     expect(wrapper.get('[data-testid="admin-users"]').text()).toContain(
       'inactive@example.com',
     )
+  })
+
+  it('deletes only inactive accounts after confirmation', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const fetchMock = mockRoutes([
+      (url, init) =>
+        url.endsWith('/api/v1/users/4') && String(init.method) === 'DELETE'
+          ? jsonResponse(204, undefined)
+          : undefined,
+      (url) =>
+        url.endsWith('/api/v1/users') ? jsonResponse(200, USERS) : undefined,
+    ])
+    const { wrapper } = await mountRouted(AdminView, {
+      path: '/admin',
+      setup: () => asRole(['admin']),
+    })
+    await flushPromises()
+    await wrapper.get('[data-testid="admin-show-inactive"]').setValue(true)
+
+    const rows = wrapper.findAll('[data-testid="admin-users"] tbody tr')
+    expect(rows[0].find('[data-testid="admin-delete"]').exists()).toBe(false)
+    const row = rows[1]
+    expect(row.text()).toContain('inactive')
+
+    await row.get('[data-testid="admin-delete"]').trigger('click')
+    await flushPromises()
+
+    expect(confirm).toHaveBeenCalledWith('Delete inactive?')
+    const call = fetchMock.mock.calls.find(
+      (entry) =>
+        String(entry[0]).endsWith('/api/v1/users/4') &&
+        String((entry[1] as RequestInit).method) === 'DELETE',
+    )
+    expect(call).toBeTruthy()
+    expect(wrapper.text()).not.toContain('inactive@example.com')
   })
 })

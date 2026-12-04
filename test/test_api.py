@@ -843,6 +843,124 @@ async def test_admin_user_crud(app: Any) -> None:
     assert response.status_code == 409
 
 
+async def test_admin_delete_inactive_user(app: Any) -> None:
+    """admin: delete an inactive account, clearing its session rows."""
+    admin_client = await _logged_in(app, "cmendres")
+    created = await admin_client.client.post(
+        "/api/v1/users",
+        json={"username": "goner", "roles": ["auditor"]},
+        headers=admin_client.headers(),
+    )
+    assert created.status_code == 201, created.text
+    user_id = created.json()["id"]
+    dev = await admin_client.client.patch(
+        f"/api/v1/users/{user_id}",
+        json={"dev_no_password": True},
+        headers=admin_client.headers(),
+    )
+    assert dev.status_code == 200, dev.text
+    assert dev.json()["dev_no_password"] is True
+    target = await _logged_in(app, "goner")
+    await target.close()
+    deactivated = await admin_client.client.patch(
+        f"/api/v1/users/{user_id}",
+        json={"active": False},
+        headers=admin_client.headers(),
+    )
+    assert deactivated.status_code == 200, deactivated.text
+
+    response = await admin_client.client.delete(
+        f"/api/v1/users/{user_id}", headers=admin_client.headers()
+    )
+    assert response.status_code == 204, response.text
+    assert response.content == b""
+    listed = await admin_client.client.get("/api/v1/users")
+    assert user_id not in {u["id"] for u in listed.json()}
+    again = await admin_client.client.delete(
+        f"/api/v1/users/{user_id}", headers=admin_client.headers()
+    )
+    assert again.status_code == 404
+    assert again.json()["detail"]["code"] == "user_not_found"
+
+    from ccat.db.engine import async_session_factory
+    from ccat.db.models import SecurityAuditEvent
+
+    engine = create_async_engine(app.state.cfg.storage.database_url)
+    factory = async_session_factory(engine)
+    try:
+        async with factory() as session:
+            assert (
+                await session.scalar(
+                    select(SessionRow).where(SessionRow.user_id == user_id)
+                )
+                is None
+            )
+            events = (
+                await session.scalars(
+                    select(SecurityAuditEvent).where(
+                        SecurityAuditEvent.action == "user_delete"
+                    )
+                )
+            ).all()
+            assert [event.object_id for event in events] == ["goner"]
+    finally:
+        await engine.dispose()
+    await admin_client.close()
+
+
+async def test_admin_delete_active_user_409(app: Any) -> None:
+    """Deleting a still-active account is refused."""
+    client = await _logged_in(app, "cmendres")
+    created = await client.client.post(
+        "/api/v1/users",
+        json={"username": "still_here"},
+        headers=client.headers(),
+    )
+    assert created.status_code == 201, created.text
+    response = await client.client.delete(
+        f"/api/v1/users/{created.json()['id']}", headers=client.headers()
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "conflict"
+    await client.close()
+
+
+async def test_admin_delete_self_409(app: Any) -> None:
+    """An admin cannot delete their own account (lockout guard)."""
+    client = await _logged_in(app, "cmendres")
+    admin_id = [
+        u["id"]
+        for u in (await client.client.get("/api/v1/users")).json()
+        if u["username"] == "cmendres"
+    ][0]
+    response = await client.client.delete(
+        f"/api/v1/users/{admin_id}", headers=client.headers()
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "conflict"
+    await client.close()
+
+
+async def test_admin_patch_dev_no_password_roundtrip(app: Any) -> None:
+    """PATCH toggles dev_no_password in both directions."""
+    client = await _logged_in(app, "cmendres")
+    created = await client.client.post(
+        "/api/v1/users", json={"username": "devflag"}, headers=client.headers()
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["dev_no_password"] is False
+    user_id = created.json()["id"]
+    for value in (True, False):
+        response = await client.client.patch(
+            f"/api/v1/users/{user_id}",
+            json={"dev_no_password": value},
+            headers=client.headers(),
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["dev_no_password"] is value
+    await client.close()
+
+
 # ---------------------------------------------------------------------------
 # Audit lists / detail / patch.
 # ---------------------------------------------------------------------------
