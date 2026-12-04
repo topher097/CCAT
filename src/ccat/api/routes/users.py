@@ -3,13 +3,13 @@
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, Request
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 
 from ccat.api.auth import ROLES, AuthUser, record_event, require_csrf
 from ccat.api.auth import require_roles
 from ccat.api.dto import UserCreate, UserPatch, UserView
 from ccat.api.errors import ApiError
-from ccat.db.models import User
+from ccat.db.models import Base, User
 
 if TYPE_CHECKING:
     from ccat.db.uow import UnitOfWork
@@ -158,7 +158,7 @@ async def patch_user(
     _admin: AuthUser = Depends(require_roles("admin")),
     _csrf: None = Depends(require_csrf),
 ) -> UserView:
-    """Patch one account's username, active flag, or roles (admin).
+    """Patch one account's username, active flag, roles, or dev flag (admin).
 
     Email is immutable; it is the OTP login identity.
     An admin cannot deactivate their own account (lockout guard).
@@ -205,6 +205,8 @@ async def patch_user(
                     409, "conflict", "you cannot deactivate your own account"
                 )
             user.active = body.active
+        if "dev_no_password" in provided and body.dev_no_password is not None:
+            user.dev_no_password = body.dev_no_password
         session.add(user)
         view = _view(user)
         target_username = user.username
@@ -220,6 +222,69 @@ async def patch_user(
         details=details,
     )
     return view
+
+
+@router.delete("/{user_id}", status_code=204)
+async def delete_user(
+    user_id: int,
+    request: Request,
+    _admin: AuthUser = Depends(require_roles("admin")),
+    _csrf: None = Depends(require_csrf),
+) -> None:
+    """Delete one inactive staff account (admin only; audited).
+
+    An admin cannot delete their own account (lockout guard), and an
+    active account must be deactivated first. User references are
+    plain FKs, so session rows are deleted and nullable actor
+    snapshots are cleared before the row goes.
+
+    Args:
+        user_id: The target user id.
+        request: The current request.
+        _admin: Admin guard.
+        _csrf: CSRF guard.
+
+    Raises:
+        ApiError: 404 unknown user; 409 active or self-deletion.
+    """
+    uow: UnitOfWork = request.app.state.uow
+    async with uow.session() as session:
+        user = await _get_user(session, user_id)
+        if user.id == _admin.id:
+            raise ApiError(
+                409, "conflict", "you cannot delete your own account"
+            )
+        if user.active:
+            raise ApiError(
+                409, "conflict", "deactivate the account before deleting it"
+            )
+        username = user.username
+        for table in Base.metadata.sorted_tables:
+            for column in table.columns:
+                if not any(
+                    fk.column.table.name == "users"
+                    for fk in column.foreign_keys
+                ):
+                    continue
+                if column.nullable:
+                    await session.execute(
+                        update(table)
+                        .where(column == user_id)
+                        .values({column.name: None})
+                    )
+                else:
+                    await session.execute(
+                        delete(table).where(column == user_id)
+                    )
+        await session.delete(user)
+    await record_event(
+        uow.session_factory,
+        "user_delete",
+        user_id=_admin.id,
+        object_type="user",
+        object_id=username,
+        details={"active": False},
+    )
 
 
 __all__ = ["router"]

@@ -5354,6 +5354,17 @@
             ],
             "title": "Active"
           },
+          "dev_no_password": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dev No Password"
+          },
           "roles": {
             "anyOf": [
               {
@@ -11093,8 +11104,42 @@
       }
     },
     "/api/v1/users/{user_id}": {
+      "delete": {
+        "description": "Delete one inactive staff account (admin only; audited).\n\nAn admin cannot delete their own account (lockout guard), and an\nactive account must be deactivated first. User references are\nplain FKs, so session rows are deleted and nullable actor\nsnapshots are cleared before the row goes.\n\nArgs:\n    user_id: The target user id.\n    request: The current request.\n    _admin: Admin guard.\n    _csrf: CSRF guard.\n\nRaises:\n    ApiError: 404 unknown user; 409 active or self-deletion.",
+        "operationId": "delete_user_api_v1_users__user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete User",
+        "tags": [
+          "users"
+        ]
+      },
       "patch": {
-        "description": "Patch one account's username, active flag, or roles (admin).\n\nEmail is immutable; it is the OTP login identity.\nAn admin cannot deactivate their own account (lockout guard).\n\nArgs:\n    user_id: The target user id.\n    body: The patch (omitted fields unchanged).\n    request: The current request.\n    _admin: Admin guard.\n    _csrf: CSRF guard.\n\nReturns:\n    The updated account view.\n\nRaises:\n    ApiError: 404 unknown user; 409 self-deactivation or name in use.",
+        "description": "Patch one account's username, active flag, roles, or dev flag (admin).\n\nEmail is immutable; it is the OTP login identity.\nAn admin cannot deactivate their own account (lockout guard).\n\nArgs:\n    user_id: The target user id.\n    body: The patch (omitted fields unchanged).\n    request: The current request.\n    _admin: Admin guard.\n    _csrf: CSRF guard.\n\nReturns:\n    The updated account view.\n\nRaises:\n    ApiError: 404 unknown user; 409 self-deactivation or name in use.",
         "operationId": "patch_user_api_v1_users__user_id__patch",
         "parameters": [
           {

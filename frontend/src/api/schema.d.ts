@@ -2630,12 +2630,30 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete User
+         * @description Delete one inactive staff account (admin only; audited).
+         *
+         *     An admin cannot delete their own account (lockout guard), and an
+         *     active account must be deactivated first. User references are
+         *     plain FKs, so session rows are deleted and nullable actor
+         *     snapshots are cleared before the row goes.
+         *
+         *     Args:
+         *         user_id: The target user id.
+         *         request: The current request.
+         *         _admin: Admin guard.
+         *         _csrf: CSRF guard.
+         *
+         *     Raises:
+         *         ApiError: 404 unknown user; 409 active or self-deletion.
+         */
+        delete: operations["delete_user_api_v1_users__user_id__delete"];
         options?: never;
         head?: never;
         /**
          * Patch User
-         * @description Patch one account's username, active flag, or roles (admin).
+         * @description Patch one account's username, active flag, roles, or dev flag (admin).
          *
          *     Email is immutable; it is the OTP login identity.
          *     An admin cannot deactivate their own account (lockout guard).
@@ -5309,6 +5327,8 @@ export interface components {
         UserPatch: {
             /** Active */
             active?: boolean | null;
+            /** Dev No Password */
+            dev_no_password?: boolean | null;
             /** Roles */
             roles?: ("read_only" | "auditor" | "coordinator" | "admin")[] | null;
             /** Username */
@@ -8210,6 +8230,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["UserView"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_user_api_v1_users__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

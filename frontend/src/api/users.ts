@@ -1,6 +1,6 @@
 /** Admin user/role helpers (§7.1.11, §8). */
 
-import { api } from './client'
+import { api, request } from './client'
 import type { Schemas } from './client'
 
 /**
@@ -21,6 +21,8 @@ export type UserCreate = Omit<Schemas['UserCreate'], 'display_name'> & {
 }
 export type UserPatch = Omit<Schemas['UserPatch'], 'display_name'> & {
   username?: string | null
+  /** Allow passwordless dev sign-in (admin only). */
+  dev_no_password?: boolean
 }
 
 /** The fixed backend role matrix (D1). */
@@ -39,4 +41,10 @@ export function createUser(body: UserCreate): Promise<User> {
 /** PATCH one account's username/roles/active (admin only). */
 export function patchUser(userId: number, body: UserPatch): Promise<User> {
   return api.patch<User>(`/api/v1/users/${userId}`, body)
+}
+
+/** DELETE one inactive account (admin only). */
+export function deleteUser(userId: number): Promise<void> {
+  // client.ts has no `api.delete` helper yet; DELETE returns 204 (no body).
+  return request<void>(`/api/v1/users/${userId}`, { method: 'DELETE' })
 }
