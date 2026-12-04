@@ -9,7 +9,7 @@ the shared error-handler registrations.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, Request
 
 from ccat.api.auth import AuthUser, current_user, require_csrf, require_roles
 from ccat.api.deps import season_repo
@@ -51,6 +51,7 @@ async def _detail(
 
 @router.get("/gift-tracking", response_model=GiftTrackingListPage)
 async def list_gift_tracking(
+    request: Request,
     repo: SeasonStoreRepository = Depends(season_repo),
     _user: AuthUser = Depends(current_user),
     q: str = "",
@@ -62,10 +63,12 @@ async def list_gift_tracking(
     drop_off: str | None = None,
     ready: str | None = None,
     pickup: str | None = None,
+    location: str = "any",
 ) -> GiftTrackingListPage:
     """List gift-tracking rows (any authenticated user).
 
     Args:
+        request: The current request.
         repo: The season-bound repository.
         _user: Authenticated identity.
         q: Search with fuzzy fallback.
@@ -77,12 +80,15 @@ async def list_gift_tracking(
         drop_off: Dropped-off-state filter.
         ready: Ready-state filter.
         pickup: Pickup-state filter.
+        location: Canonical pickup-location bucket (``any`` disables).
 
     Returns:
         One page of rows.
     """
+    cfg = request.app.state.cfg
     rows, total = await gift_tracking.list_rows(
         repo,
+        cfg,
         q=q,
         status=status,
         ignore=ignore,
@@ -90,6 +96,7 @@ async def list_gift_tracking(
         drop_off=drop_off,
         ready=ready,
         pickup=pickup,
+        location=location,
         page=page,
         page_size=page_size,
     )

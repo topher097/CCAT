@@ -40,6 +40,7 @@ const query = ref('')
 const status = ref('all')
 const ignore = ref('any')
 const sponsored = ref('any')
+const location = ref('any')
 const dropOff = ref('any')
 const ready = ref('any')
 const pickup = ref('any')
@@ -79,6 +80,7 @@ async function load(): Promise<void> {
       status: status.value,
       ignore: triState(ignore.value),
       sponsored: triState(sponsored.value),
+      location: location.value,
       drop_off: progressState(dropOff.value),
       ready: progressState(ready.value),
       pickup: progressState(pickup.value),
@@ -212,6 +214,14 @@ onMounted(() => void load())
           <option value="any">any</option>
           <option value="yes">yes</option>
           <option value="no">no</option>
+        </select>
+      </label>
+      <label class="muted">
+        pickup location
+        <select v-model="location" name="location" @change="applyFilters">
+          <option value="any">any</option>
+          <option value="hancock">Hancock</option>
+          <option value="calumet">Calumet</option>
         </select>
       </label>
       <label class="muted">

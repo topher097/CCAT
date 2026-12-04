@@ -111,7 +111,7 @@ All paths are under `/api/v1/seasons/{season}`.
 
 | Method | Path | Auth | Notes |
 | --- | --- | --- | --- |
-| GET | `/gift-tracking` | any authenticated | Paginated list; `q`, `page`, `page_size`, `status`, `ignore`, `sponsored`, `drop_off`, `ready`, `pickup`. |
+| GET | `/gift-tracking` | any authenticated | Paginated list; `q`, `page`, `page_size`, `status`, `ignore`, `sponsored`, `location`, `drop_off`, `ready`, `pickup`. |
 | GET | `/gift-tracking/{family_id}` | any authenticated | Family row + children + calls. 404 for an unknown family. |
 | PATCH | `/gift-tracking/{family_id}` | `coordinator`/`admin` + CSRF | Partial save; `If-Match: <row_version>` required (`0` creates). Returns the fresh detail. |
 
@@ -153,8 +153,9 @@ The table's ID-confirmation toggle uses the same endpoint with only
   authenticated role).
 - `frontend/src/api/gift-tracking.ts`: typed helpers over the generated
   schema.
-- View: search input, filter chips (status, ignore, sponsored, drop-off,
-  ready, pickup), table, pagination, row click opens the popup.
+- View: search input, filter chips (status, ignore, sponsored, pickup
+  location, drop-off, ready, pickup), table, pagination, row click opens
+  the popup.
 - Table cells: emails/phones with `checkClass`/`checkLabel` badges that
   open `CheckInfoPopup`; sponsor/angel IDs as comma-separated links/text;
   calls as formatted entries; pickup date/time; ID-confirmation toggle
@@ -220,6 +221,13 @@ The table's ID-confirmation toggle uses the same endpoint with only
 - [x] Confirm `frontend/openapi.json` matches the app after the change
       (regeneration was byte-identical).
 - [x] Update this checklist and record any deliberate limitations.
+
+## 7b. Follow-up — pickup-location filter
+
+- [x] `location` query param (`any` / `hancock` / `calumet`) on the list
+      endpoint, using `canonical_location` against `cfg.location_groups`.
+- [x] Pickup-location select in the view (any / Hancock / Calumet).
+- [x] Backend filter test and frontend query test.
 
 ## 8. Deliberate limits
 

@@ -19,11 +19,13 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ccat.audit.store import as_bool
 from ccat.domain import normalize_phone
+from ccat.match import canonical_location
 from ccat.services import db_audit
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from ccat.config import Config
     from ccat.db.repositories import SeasonStoreRepository
 
 #: Family fields the gift-tracking save may change.
@@ -351,6 +353,7 @@ async def _load(repo: SeasonStoreRepository) -> _State:
 
 async def list_rows(
     repo: SeasonStoreRepository,
+    cfg: Config,
     *,
     q: str = "",
     status: str | None = None,
@@ -359,6 +362,7 @@ async def list_rows(
     drop_off: str | None = None,
     ready: str | None = None,
     pickup: str | None = None,
+    location: str = "any",
     page: int = 1,
     page_size: int = 50,
 ) -> tuple[list[dict[str, Any]], int]:
@@ -366,6 +370,7 @@ async def list_rows(
 
     Args:
         repo: The season-bound repository.
+        cfg: Pipeline configuration (the pickup-location buckets).
         q: All-text search query with fuzzy fallback.
         status: Stored-status equality filter.
         ignore: Ignore-flag filter.
@@ -373,6 +378,8 @@ async def list_rows(
         drop_off: ``done`` / ``pending`` (``any`` disables).
         ready: ``done`` / ``pending`` (``any`` disables).
         pickup: ``done`` / ``pending`` (``any`` disables).
+        location: Canonical pickup-location bucket (``hancock`` /
+            ``calumet``); ``any`` disables.
         page: 1-based page number.
         page_size: Rows per page, clamped to 1..200.
 
@@ -389,6 +396,7 @@ async def list_rows(
         )
         for family in state.families
     ]
+    wanted_location = (location or "any").strip().lower()
     filtered = [
         row
         for row in rows
@@ -402,6 +410,11 @@ async def list_rows(
             drop_off=drop_off,
             ready=ready,
             pickup=pickup,
+        )
+        and (
+            wanted_location == "any"
+            or canonical_location(row["pickup_location"], cfg.location_groups)
+            == wanted_location
         )
         and db_audit.matches_query({"text": _haystack(row)}, q)
     ]

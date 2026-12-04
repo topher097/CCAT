@@ -130,7 +130,14 @@ async def _seed_filter_pair(app: Any) -> None:
                     child_row("c1", angel_id="A1", assigned_sponsor_id=1),
                     child_row("c2", first_name="Lee", family_id=2),
                 ],
-                families=[family_row(1), family_row(2, last_name="Zephyr")],
+                families=[
+                    family_row(1, gift_pickup_location="Hancock"),
+                    family_row(
+                        2,
+                        last_name="Zephyr",
+                        gift_pickup_location="Calumet",
+                    ),
+                ],
                 sponsors=[sponsor_row(1)],
             )
     finally:
@@ -424,6 +431,10 @@ async def test_list_filters(app: Any) -> None:
             ({"drop_off": "pending"}, [2]),
             ({"sponsored": "yes"}, [1]),
             ({"sponsored": "no"}, [2]),
+            ({"location": "hancock"}, [1]),
+            ({"location": "calumet"}, [2]),
+            ({"location": "Hancock"}, [1]),
+            ({"location": "any"}, [1, 2]),
             ({"q": "zephir"}, [2]),
         ]
         for params, expected in cases:

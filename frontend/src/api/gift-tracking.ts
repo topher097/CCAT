@@ -29,6 +29,7 @@ export type GiftTrackingListParams = {
   drop_off?: GiftTrackingProgress | null
   ready?: GiftTrackingProgress | null
   pickup?: GiftTrackingProgress | null
+  location?: string | null
 }
 
 /** Season name -> URL-safe path segment. */
@@ -48,6 +49,8 @@ export function listGiftTracking(
   if (params.q) query.set('q', params.q)
   if (params.status && params.status !== 'all')
     query.set('status', params.status)
+  if (params.location && params.location !== 'any')
+    query.set('location', params.location)
   for (const name of ['ignore', 'sponsored'] as const) {
     const value = params[name]
     if (value !== undefined && value !== null)
