@@ -157,13 +157,60 @@ async def test_stats_data_matches_report(app: Any, auditor: Client) -> None:
     assert data["families"] == 2
     assert data["sponsors"] == 1
     assert data["genders"] == [
-        {"label": "Males", "key": "male", "count": 2},
-        {"label": "Females", "key": "female", "count": 1},
+        {
+            "label": "Males",
+            "key": "male",
+            "count": 2,
+            "breakdown": {"Calumet": 0, "Hancock": 2},
+        },
+        {
+            "label": "Females",
+            "key": "female",
+            "count": 1,
+            "breakdown": {"Calumet": 1, "Hancock": 0},
+        },
     ]
     assert data["ages"] == [
-        {"age": 8, "count": 2},
-        {"age": 10, "count": 1},
+        {
+            "age": 8,
+            "count": 2,
+            "breakdown": {
+                "male": 2,
+                "female": 0,
+                "non-binary": 0,
+                "unspecified": 0,
+            },
+        },
+        {
+            "age": 10,
+            "count": 1,
+            "breakdown": {
+                "male": 0,
+                "female": 1,
+                "non-binary": 0,
+                "unspecified": 0,
+            },
+        },
     ]
+    sponsor_daily = data["sponsor_daily"]
+    assert sponsor_daily["days"][0] == "2026-01-01"
+    assert sponsor_daily["days"][-1] == data["generated"]
+    sponsor_series = {
+        entry["label"]: dict(
+            zip(sponsor_daily["days"], entry["counts"], strict=True)
+        )
+        for entry in sponsor_daily["series"]
+    }
+    assert list(sponsor_series) == [
+        "Hancock",
+        "Calumet",
+        "Walmart",
+        "Any Location",
+    ]
+    assert sponsor_series["Hancock"]["2026-01-01"] == 2
+    assert sponsor_series["Calumet"]["2026-01-01"] == 3
+    assert sponsor_series["Walmart"]["2026-01-01"] == 0
+    assert sponsor_series["Any Location"]["2026-01-01"] == 0
     days = data["daily"]["days"]
     assert days[0] == "2026-02-01"
     assert days[-1] == data["generated"]
@@ -232,7 +279,18 @@ async def test_stats_data_population_filters(app: Any, auditor: Client) -> None:
         assert response.status_code == 200, response.text
         data = response.json()
         assert data["children"] == expected, (population, data)
-        assert data["ages"] == [{"age": 8, "count": expected}]
+        assert data["ages"] == [
+            {
+                "age": 8,
+                "count": expected,
+                "breakdown": {
+                    "male": expected,
+                    "female": 0,
+                    "non-binary": 0,
+                    "unspecified": 0,
+                },
+            }
+        ]
         assert data["table"][-1]["children"] == expected
 
     # The default population is "valid"; unknown values fail validation.
@@ -281,6 +339,7 @@ async def test_stats_data_unavailable_is_200(app: Any, auditor: Client) -> None:
     assert data["families"] == 0
     assert data["sponsors"] == 0
     assert data["daily"] == {"days": [], "series": []}
+    assert data["sponsor_daily"] == {"days": [], "series": []}
     assert data["genders"] == []
     assert data["ages"] == []
     assert data["table"] == []

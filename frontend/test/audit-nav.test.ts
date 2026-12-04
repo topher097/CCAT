@@ -34,7 +34,7 @@ function entityDetail(key: string, neighbours: Record<string, unknown> = {}) {
 
 const NAV_CARD = {
   label: 'Children',
-  to: '/audit/children',
+  to: '/registry/children',
   total: 12,
   valid: 11,
   validLabel: 'valid rows',
@@ -52,13 +52,13 @@ describe('audit navigation', () => {
         url.includes('/children/c1') ? jsonResponse(200, entityDetail('c1')) : undefined,
     ])
     const { wrapper } = await mountRouted(ChildDetailView, {
-      path: '/audit/children/c1?status=audited&q=kid',
+      path: '/registry/children/c1?status=audited&q=kid',
       setup: seedSeason,
     })
     await flushPromises()
 
     const back = wrapper.findComponent(AuditBackLink)
-    expect(back.props('to')).toBe('/audit/children?status=audited&q=kid')
+    expect(back.props('to')).toBe('/registry/children?status=audited&q=kid')
   })
 
   it('sends a child opened from a family back to that family', async () => {
@@ -67,13 +67,13 @@ describe('audit navigation', () => {
         url.includes('/children/c1') ? jsonResponse(200, entityDetail('c1')) : undefined,
     ])
     const { wrapper } = await mountRouted(ChildDetailView, {
-      path: '/audit/families/12/children/c1',
+      path: '/registry/families/12/children/c1',
       setup: seedSeason,
     })
     await flushPromises()
 
     const back = wrapper.findComponent(AuditBackLink)
-    expect(back.props('to')).toBe('/audit/families/12')
+    expect(back.props('to')).toBe('/registry/families/12')
     expect(back.text()).toContain('Family 12')
   })
 
@@ -87,21 +87,21 @@ describe('audit navigation', () => {
             : undefined,
     ])
     const family = await mountRouted(FamilyDetailView, {
-      path: '/audit/families/1?q=doe',
+      path: '/registry/families/1?q=doe',
       setup: seedSeason,
     })
     await flushPromises()
     expect(family.wrapper.findComponent(AuditBackLink).props('to')).toBe(
-      '/audit/families?q=doe',
+      '/registry/families?q=doe',
     )
 
     const sponsor = await mountRouted(SponsorDetailView, {
-      path: '/audit/sponsors/10',
+      path: '/registry/sponsors/10',
       setup: seedSeason,
     })
     await flushPromises()
     expect(sponsor.wrapper.findComponent(AuditBackLink).props('to')).toBe(
-      '/audit/sponsors',
+      '/registry/sponsors',
     )
   })
 
@@ -119,7 +119,7 @@ describe('audit navigation', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(ChildDetailView, {
-      path: '/audit/children/c1?status=audited&q=kid',
+      path: '/registry/children/c1?status=audited&q=kid',
       setup: seedSeason,
     })
     await flushPromises()
@@ -128,13 +128,13 @@ describe('audit navigation', () => {
     const next = links.find(
       (link) => link.attributes('data-testid') === 'next-entry',
     )
-    expect(next!.props('to')).toBe('/audit/children/c2?status=audited&q=kid')
+    expect(next!.props('to')).toBe('/registry/children/c2?status=audited&q=kid')
     expect(next!.text()).toContain('Next Kid')
     const previous = links.find(
       (link) => link.attributes('data-testid') === 'previous-entry',
     )
     expect(previous!.props('to')).toBe(
-      '/audit/children/c0?status=audited&q=kid',
+      '/registry/children/c0?status=audited&q=kid',
     )
   })
 
@@ -146,20 +146,20 @@ describe('audit navigation', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(AuditListView, {
-      path: '/audit/sponsors',
+      path: '/registry/sponsors',
       props: { segment: 'sponsors' },
       setup: seedSeason,
     })
     await flushPromises()
 
-    expect(wrapper.findComponent(AuditBackLink).props('to')).toBe('/audit')
+    expect(wrapper.findComponent(AuditBackLink).props('to')).toBe('/registry')
   })
 })
 
 describe('audit nav card totals', () => {
   it('makes the valid rows the big number and keeps the raw total muted', async () => {
     const { wrapper } = await mountRouted(AuditNavCard, {
-      path: '/audit',
+      path: '/registry',
       props: NAV_CARD,
     })
 
@@ -174,7 +174,7 @@ describe('audit nav card totals', () => {
 
   it('names the card with valid and total rows', async () => {
     const { wrapper } = await mountRouted(AuditNavCard, {
-      path: '/audit',
+      path: '/registry',
       props: NAV_CARD,
     })
 
@@ -185,11 +185,11 @@ describe('audit nav card totals', () => {
 
   it('shows every duplication row as valid', async () => {
     const { wrapper } = await mountRouted(AuditNavCard, {
-      path: '/audit/duplications',
+      path: '/registry/duplications',
       props: {
         ...NAV_CARD,
         label: 'Duplications',
-        to: '/audit/duplications',
+        to: '/registry/duplications',
         total: 4,
         valid: 4,
         validLabel: 'rows',

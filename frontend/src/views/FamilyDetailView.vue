@@ -15,7 +15,7 @@ const key = computed(() => String(route.params.id ?? ''))
 const children = ref<Record<string, unknown>[]>([])
 const childrenError = ref<string | null>(null)
 /** The back button returns to the families list this family came from. */
-const { listUrl } = useAuditNav('/audit/families')
+const { listUrl } = useAuditNav('/registry/families')
 
 async function loadChildren(): Promise<void> {
   const season = session.season?.name
@@ -71,7 +71,7 @@ onMounted(() => void loadChildren())
             <td><StatusBadge :status="String(child.status ?? 'new')" /></td>
             <td>
               <RouterLink
-                :to="`/audit/families/${key}/children/${child.zite_record_id}`"
+                :to="`/registry/families/${key}/children/${child.zite_record_id}`"
               >
                 {{ child.zite_record_id }}
               </RouterLink>
@@ -85,7 +85,7 @@ onMounted(() => void loadChildren())
                   matched
                 </span>
                 <RouterLink
-                  :to="`/audit/sponsors/${child.assigned_sponsor_id}`"
+                  :to="`/registry/sponsors/${child.assigned_sponsor_id}`"
                   data-testid="family-child-sponsor-link"
                 >
                   {{ child.assigned_sponsor_name ?? `Sponsor ${child.assigned_sponsor_id}` }}

@@ -1044,7 +1044,8 @@ class User(Base):
     "admin".  ``dev_no_password`` marks the development-only
     bootstrap accounts; no plaintext secrets are stored.  ``email`` is
     the OTP login identity and the Admin-page allowlist; the username
-    is the account's one human name.
+    is the account's one human name.  ``theme`` is the UI theme choice
+    ("light"/"dark"/"system"); ``None`` means the system default.
     """
 
     __tablename__ = "users"
@@ -1063,6 +1064,8 @@ class User(Base):
     otp_enrolled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=false()
     )
+    #: "light"/"dark"/"system"; NULL = the system default.
+    theme: OptionalStr = mapped_column(Text)
     created_at: OptionalTzDateTime = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

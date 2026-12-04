@@ -23,8 +23,10 @@ const props = withDefaults(
     mailConfigured?: boolean
     focusSponsorId?: number | null
     canMarkDispatched?: boolean
+    /** Packet generation enqueues a generate job (coordinator/admin). */
+    canGenerate?: boolean
   }>(),
-  { mailConfigured: true, focusSponsorId: null, canMarkDispatched: true },
+  { mailConfigured: true, focusSponsorId: null, canMarkDispatched: true, canGenerate: true },
 )
 
 const emit = defineEmits<{
@@ -377,7 +379,7 @@ function emailClass(row: DispatchRow): string {
             <strong>#{{ row.sponsor_id }} {{ personName(row) }}</strong>
             <div v-if="organization(row)" class="muted">{{ organization(row) }}</div>
             <div v-if="row.sponsor_type" class="muted">{{ row.sponsor_type }}</div>
-            <RouterLink :to="`/audit/sponsors/${row.sponsor_id}`" class="muted">
+            <RouterLink :to="`/registry/sponsors/${row.sponsor_id}`" class="muted">
               Audit sponsor
             </RouterLink>
           </td>
@@ -462,7 +464,7 @@ function emailClass(row: DispatchRow): string {
                 Mark dispatched
               </button>
               <button
-                v-if="row.packet_status !== 'ready'"
+                v-if="props.canGenerate && row.packet_status !== 'ready'"
                 type="button"
                 data-testid="generate-packet"
                 @click="emit('generatePacket', row.sponsor_id, false)"
@@ -470,7 +472,7 @@ function emailClass(row: DispatchRow): string {
                 Generate packet
               </button>
               <button
-                v-else
+                v-else-if="props.canGenerate"
                 type="button"
                 class="danger"
                 data-testid="regenerate-packet"
@@ -540,8 +542,8 @@ function emailClass(row: DispatchRow): string {
 }
 
 .dispatch-table tr[data-focused='true'] {
-  background: #fff4d6;
-  box-shadow: inset 4px 0 0 #b7791f;
+  background: var(--warn-bg);
+  box-shadow: inset 4px 0 0 var(--warn-border);
 }
 
 .actions {

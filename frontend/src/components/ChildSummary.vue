@@ -138,7 +138,7 @@ const auditClass = computed(() =>
 
 <style scoped>
 .child-summary {
-  border-top: 1px solid #e3e9ef;
+  border-top: 1px solid var(--border);
   padding: 0.5rem 0;
 }
 
@@ -163,7 +163,7 @@ const auditClass = computed(() =>
   font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
   font-size: 0.8rem;
   font-weight: 700;
-  color: #12324f;
+  color: var(--heading);
   white-space: nowrap;
 }
 
@@ -172,17 +172,17 @@ const auditClass = computed(() =>
   padding: 0.05rem 0.5rem;
   font-size: 0.78rem;
   border-radius: 999px;
-  color: #0b5cad;
+  color: var(--link);
   white-space: nowrap;
 }
 
 .details-button:hover {
-  background: #e8f0fa;
+  background: var(--active-bg);
 }
 
 .badge.audit-unset {
   border-style: dashed;
-  color: #5c6b7a;
+  color: var(--muted);
   background: transparent;
 }
 
@@ -196,7 +196,7 @@ const auditClass = computed(() =>
 }
 
 .child-details dt {
-  color: #5c6b7a;
+  color: var(--muted);
   font-size: 0.74rem;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -210,12 +210,12 @@ const auditClass = computed(() =>
 }
 
 .child-details dd.empty {
-  color: #8a96a3;
+  color: var(--muted);
 }
 
 .child-warnings {
   margin: 0.2rem 0 0;
   padding-left: 1.1rem;
-  color: #9a5b12;
+  color: var(--warn-fg);
 }
 </style>

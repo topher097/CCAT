@@ -26,6 +26,8 @@ const exporting = ref(false)
 const exportError = ref<string | null>(null)
 
 const seasonName = computed(() => session.season?.name ?? '')
+/** The CSV export enqueues a job; the API needs the coordinator role. */
+const canExport = computed(() => session.hasRole('coordinator', 'admin'))
 
 async function load(): Promise<void> {
   if (!seasonName.value) {
@@ -79,6 +81,7 @@ onMounted(() => void load())
       <div class="status-line">
         <button type="button" :disabled="loading" @click="load">Refresh</button>
         <button
+          v-if="canExport"
           type="button"
           class="primary"
           :disabled="exporting"

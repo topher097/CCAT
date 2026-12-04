@@ -132,6 +132,10 @@ class UserPatch(StrictModel):
     dev_no_password: bool | None = None
 
 
+#: The stored UI theme choice; ``None`` means the system default.
+Theme = Literal["light", "dark", "system"]
+
+
 class MeView(StrictModel):
     """The session status: identity plus CSRF token when signed in (§8).
 
@@ -144,6 +148,20 @@ class MeView(StrictModel):
     username: str | None = None
     roles: list[str] = Field(default_factory=list)
     csrf_token: str = ""
+    theme: Theme | None = None
+
+
+class MePatch(StrictModel):
+    """Self-service patch of the current account's UI theme.
+
+    ``theme`` is the only patchable field; ``None`` clears the stored
+    choice back to the system default.  An omitted field leaves the
+    stored theme unchanged.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    theme: Theme | None = None
 
 
 class SeasonView(StrictModel):
@@ -712,6 +730,8 @@ class StatsGenderCount(StrictModel):
     #: Key used in ``table[].genders`` (lowercase: "male", "female", …).
     key: str
     count: int = 0
+    #: Children of this gender per canonical pickup location label.
+    breakdown: dict[str, int] = Field(default_factory=dict)
 
 
 class StatsAgeCount(StrictModel):
@@ -719,6 +739,8 @@ class StatsAgeCount(StrictModel):
 
     age: int
     count: int = 0
+    #: Children of this age per gender key (all four keys, zero-filled).
+    breakdown: dict[str, int] = Field(default_factory=dict)
 
 
 class StatsTableRow(StrictModel):
@@ -749,6 +771,8 @@ class StatsData(StrictModel):
     families: int = 0
     sponsors: int = 0
     daily: StatsDaily = Field(default_factory=StatsDaily)
+    #: Daily requested angels (``num_children``) per sponsor dropoff site.
+    sponsor_daily: StatsDaily = Field(default_factory=StatsDaily)
     genders: list[StatsGenderCount] = Field(default_factory=list)
     ages: list[StatsAgeCount] = Field(default_factory=list)
     table: list[StatsTableRow] = Field(default_factory=list)
@@ -1664,6 +1688,7 @@ __all__ = [
     "ManualMatchSponsorPage",
     "ManualReleaseRequest",
     "MatchRunSettings",
+    "MePatch",
     "MeView",
     "NeighbourView",
     "Overview",

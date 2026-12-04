@@ -17,11 +17,15 @@ export type StatsGender = {
   /** Key used in table[].genders (lowercase: "male", "female", …). */
   key: string
   count: number
+  /** Per-pickup-location counts keyed by canonical location name. */
+  breakdown?: Record<string, number>
 }
 
 export type StatsAge = {
   age: number
   count: number
+  /** Per-gender counts keyed by gender (male, female, non-binary, unspecified). */
+  breakdown?: Record<string, number>
 }
 
 export type StatsTableRow = {
@@ -43,6 +47,8 @@ export type StatsData = {
   families: number
   sponsors: number
   daily: StatsDaily
+  /** Sponsor admissions per day; absent until the backend ships it. */
+  sponsor_daily?: StatsDaily
   genders: StatsGender[]
   ages: StatsAge[]
   table: StatsTableRow[]

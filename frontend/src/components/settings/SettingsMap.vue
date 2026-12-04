@@ -189,7 +189,7 @@ function rename(oldKey: string, event: Event): void {
 .map-header h4 {
   margin: 0;
   font-size: 1rem;
-  color: #12324f;
+  color: var(--heading);
 }
 
 .map-header p {
@@ -213,7 +213,7 @@ function rename(oldKey: string, event: Event): void {
   flex: 1 1 12rem;
   font: inherit;
   padding: 0.35rem 0.5rem;
-  border: 1px solid #9aa7b4;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
 }
 
@@ -249,19 +249,19 @@ function rename(oldKey: string, event: Event): void {
 
 .map-key label {
   font-size: 0.85rem;
-  color: #5c6b7a;
+  color: var(--muted);
 }
 
 .map-key input {
   font: inherit;
   padding: 0.35rem 0.5rem;
-  border: 1px solid #9aa7b4;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
 }
 
 .display-title {
   font-size: 0.85rem;
-  color: #5c6b7a;
+  color: var(--muted);
 }
 
 .map-value {

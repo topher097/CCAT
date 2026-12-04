@@ -60,13 +60,13 @@ const childKeys = computed<string[]>(() => {
 .group-header {
   margin-bottom: 0.5rem;
   padding-bottom: 0.5rem;
-  border-bottom: 1px solid #e2e8ee;
+  border-bottom: 1px solid var(--border);
 }
 
 .group-header h3 {
   margin: 0 0 0.2rem;
   font-size: 1.1rem;
-  color: #12324f;
+  color: var(--heading);
 }
 
 .group-header p {
@@ -74,7 +74,7 @@ const childKeys = computed<string[]>(() => {
 }
 
 .group-body > :deep(.settings-field) {
-  border-bottom: 1px solid #f0f2f5;
+  border-bottom: 1px solid var(--border);
 }
 
 .group-body > :deep(.settings-field:last-child) {

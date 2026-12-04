@@ -6,6 +6,12 @@ import { defineStore } from 'pinia'
 import * as authApi from '../api/auth'
 import { ApiError, api } from '../api/client'
 import type { Schemas } from '../api/client'
+import {
+  simulatedRoles,
+  simulating,
+  setSimulatedRoles,
+  toggleSimulatedRole,
+} from './simulatedRoles'
 import type { Router } from 'vue-router'
 
 export type LoginFailure = { status: number; message: string }
@@ -48,7 +54,8 @@ export const useSessionStore = defineStore('session', () => {
   const csrfToken = computed(() => me.value?.csrf_token ?? null)
 
   function hasRole(...names: string[]): boolean {
-    return names.some((name) => roles.value.includes(name))
+    const current = simulating.value ? simulatedRoles.value : roles.value
+    return names.some((name) => current.includes(name))
   }
 
   /** Drop all in-memory identity/season state (logout/season switch). */
@@ -56,6 +63,7 @@ export const useSessionStore = defineStore('session', () => {
     me.value = null
     season.value = null
     loginError.value = null
+    setSimulatedRoles([])
   }
 
   async function loadSeason(): Promise<void> {
@@ -160,6 +168,10 @@ export const useSessionStore = defineStore('session', () => {
     username,
     roles,
     csrfToken,
+    simulatedRoles,
+    simulating,
+    setSimulatedRoles,
+    toggleSimulatedRole,
     hasRole,
     clear,
     loadSeason,

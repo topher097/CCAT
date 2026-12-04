@@ -147,8 +147,8 @@ describe('home overview', () => {
     const links = wrapper
       .findAllComponents({ name: 'RouterLinkStub' })
       .map((link) => link.props('to'))
-    expect(links.indexOf('/audit/duplications')).toBe(
-      links.indexOf('/audit/sponsors') + 1,
+    expect(links.indexOf('/registry/duplications')).toBe(
+      links.indexOf('/registry/sponsors') + 1,
     )
   })
 

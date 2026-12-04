@@ -265,7 +265,25 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Patch Me
+         * @description Update the current account's UI theme (self-service only).
+         *
+         *     Args:
+         *         body: The theme patch; ``None`` clears the stored choice back
+         *             to the system default, an omitted field leaves it alone.
+         *         request: The current request.
+         *         user: The authenticated identity.
+         *         _csrf: CSRF guard.
+         *
+         *     Returns:
+         *         The refreshed identity view.
+         *
+         *     Raises:
+         *         ApiError: 401 unauthenticated; 403 bad/missing CSRF header;
+         *             404 when the account row is missing.
+         */
+        patch: operations["patch_me_api_v1_auth_me_patch"];
         trace?: never;
     };
     "/api/v1/auth/mode": {
@@ -4996,6 +5014,18 @@ export interface components {
             note?: string | null;
         };
         /**
+         * MePatch
+         * @description Self-service patch of the current account's UI theme.
+         *
+         *     ``theme`` is the only patchable field; ``None`` clears the stored
+         *     choice back to the system default.  An omitted field leaves the
+         *     stored theme unchanged.
+         */
+        MePatch: {
+            /** Theme */
+            theme?: ("light" | "dark" | "system") | null;
+        };
+        /**
          * MeView
          * @description The session status: identity plus CSRF token when signed in (§8).
          *
@@ -5013,6 +5043,8 @@ export interface components {
             csrf_token: string;
             /** Roles */
             roles?: string[];
+            /** Theme */
+            theme?: ("light" | "dark" | "system") | null;
             /** Username */
             username?: string | null;
         } & {
@@ -5159,6 +5191,10 @@ export interface components {
         StatsAgeCount: {
             /** Age */
             age: number;
+            /** Breakdown */
+            breakdown?: {
+                [key: string]: number;
+            };
             /**
              * Count
              * @default 0
@@ -5227,6 +5263,7 @@ export interface components {
             reason?: string | null;
             /** Season */
             season: string;
+            sponsor_daily?: components["schemas"]["StatsDaily"];
             /**
              * Sponsors
              * @default 0
@@ -5242,6 +5279,10 @@ export interface components {
          * @description One gender bucket count (display header + table cell key).
          */
         StatsGenderCount: {
+            /** Breakdown */
+            breakdown?: {
+                [key: string]: number;
+            };
             /**
              * Count
              * @default 0
@@ -5604,6 +5645,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MeView"];
+                };
+            };
+        };
+    };
+    patch_me_api_v1_auth_me_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

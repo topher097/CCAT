@@ -147,9 +147,9 @@ textarea {
   min-width: 220px;
   font: inherit;
   padding: 0.4rem 0.55rem;
-  border: 1px solid #9aa7b4;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #fff;
+  background: var(--surface);
   color: inherit;
 }
 

@@ -59,8 +59,10 @@ const NUMERIC_FIELDS = new Set(['age_reported', 'num_children'])
 const groupId = computed(() => String(route.params.id ?? ''))
 const seasonName = computed(() => session.season?.name ?? '')
 const isAdmin = computed(() => session.hasRole('admin'))
+/** Decisions, current-column saves, child assignment and audit need auditor. */
+const canAudit = computed(() => session.hasRole('auditor'))
 /** The back button returns to the duplications list this group came from. */
-const { listUrl, query: carriedQuery } = useAuditNav('/audit/duplications')
+const { listUrl, query: carriedQuery } = useAuditNav('/registry/duplications')
 /** The list's filters, carried in the URL, decide the neighbours. */
 const filters = computed(() => {
   const params = new URLSearchParams(carriedQuery.value)
@@ -359,7 +361,7 @@ function isEditable(field: string): boolean {
 
 /** The URL of one neighbouring group, keeping the list's filters. */
 function neighbourTo(key: string): string {
-  const path = `/audit/duplications/${encodeURIComponent(key)}`
+  const path = `/registry/duplications/${encodeURIComponent(key)}`
   return carriedQuery.value ? `${path}?${carriedQuery.value}` : path
 }
 
@@ -543,7 +545,7 @@ function releaseBlocked(member: DuplicationMember): boolean {
 
 /** Link to a released member's own row page. */
 function rowUrl(member: DuplicationMember): string {
-  return `/audit/${SEGMENT[entity.value]}/${encodeURIComponent(member.row_key)}`
+  return `/registry/${SEGMENT[entity.value]}/${encodeURIComponent(member.row_key)}`
 }
 
 /** Text for the released-member link. */
@@ -882,7 +884,10 @@ onMounted(() => {
         </div>
         <div class="status-line">
           <button
-            v-if="detail.status !== 'resolved' || !detail.audited_at"
+            v-if="
+              canAudit &&
+              (detail.status !== 'resolved' || !detail.audited_at)
+            "
             type="button"
             :class="detail.status === 'audited' ? '' : 'primary'"
             :disabled="saving"
@@ -1016,7 +1021,7 @@ onMounted(() => {
                 >
                   suggested survivor
                 </span>
-                <div class="status-line" style="gap: 0.5rem">
+                <div v-if="canAudit" class="status-line" style="gap: 0.5rem">
                   <label class="muted">
                     <input
                       type="checkbox"
@@ -1134,7 +1139,7 @@ onMounted(() => {
                   :value="boundMember?.row_key ?? ''"
                   aria-label="Sponsor number"
                   data-testid="sponsor-pick"
-                  :disabled="saving || currentReadonly || touched.size > 0"
+                  :disabled="saving || currentReadonly || touched.size > 0 || !canAudit"
                   @change="
                     pickSponsor(($event.target as HTMLSelectElement).value)
                   "
@@ -1200,7 +1205,7 @@ onMounted(() => {
                   type="text"
                   :value="(draft[field] as string)"
                   :data-field="field"
-                  :readonly="currentReadonly"
+                  :readonly="currentReadonly || !canAudit"
                   @input="
                     setField(
                       field,
@@ -1267,6 +1272,7 @@ onMounted(() => {
                 <select
                   :value="childrenDraft[child.zite_record_id] ?? ''"
                   data-testid="child-family-select"
+                  :disabled="!canAudit"
                   @change="
                     setChildFamily(
                       child.zite_record_id,
@@ -1289,6 +1295,7 @@ onMounted(() => {
         </table>
         <div class="status-line" style="margin-top: 0.75rem">
           <button
+            v-if="canAudit"
             type="button"
             class="primary"
             :disabled="saving || !childrenChanged"
@@ -1323,7 +1330,7 @@ onMounted(() => {
         <span v-else class="chip muted" data-testid="next-entry">Next →</span>
       </div>
 
-      <div class="status-line" style="margin-top: 0.75rem">
+      <div v-if="canAudit" class="status-line" style="margin-top: 0.75rem">
         <button
           type="button"
           class="primary"

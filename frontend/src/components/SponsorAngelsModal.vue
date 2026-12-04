@@ -236,7 +236,7 @@ function onKeydown(event: KeyboardEvent): void {
   min-height: 0;
   max-height: min(68vh, 44rem);
   overflow: auto;
-  border: 1px solid #d7dee6;
+  border: 1px solid var(--border);
   border-radius: 6px;
 }
 
@@ -255,8 +255,8 @@ function onKeydown(event: KeyboardEvent): void {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: #eef2f6;
-  color: #1c2530;
+  background: var(--surface-alt);
+  color: var(--fg);
   font-size: 0.85rem;
   font-weight: 600;
   text-align: left;
@@ -271,9 +271,9 @@ function onKeydown(event: KeyboardEvent): void {
 .angel-row {
   width: 100%;
   border: 0;
-  border-top: 1px solid #e2e8ee;
+  border-top: 1px solid var(--border);
   border-radius: 0;
-  background: #fff;
+  background: var(--surface);
   color: inherit;
   cursor: pointer;
   font: inherit;
@@ -281,12 +281,12 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 .angel-row:hover {
-  background: #f1f7fd;
+  background: var(--surface-alt);
 }
 
 .angel-row:focus-visible {
   position: relative;
-  outline: 2px solid #0b5cad;
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 

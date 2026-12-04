@@ -494,8 +494,8 @@ const visible = computed(() => props.sponsors.filter(matches).sort(compare))
   flex-direction: column;
   max-height: 24rem;
   overflow-y: auto;
-  background: #fff;
-  border: 1px solid #d7dee6;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 6px;
 }
 
@@ -508,7 +508,7 @@ const visible = computed(() => props.sponsors.filter(matches).sort(compare))
   gap: 0.2rem 0.75rem;
   align-items: center;
   padding: 0.45rem 0.7rem;
-  border-top: 1px solid #e3e9ef;
+  border-top: 1px solid var(--border);
   font-size: 0.86rem;
 }
 
@@ -517,18 +517,18 @@ const visible = computed(() => props.sponsors.filter(matches).sort(compare))
 }
 
 .row:focus-within {
-  outline: 2px solid #0b5cad;
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
 .row.selected {
-  background: #f1f7fd;
-  box-shadow: inset 3px 0 0 #0b5cad;
+  background: var(--active-bg);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 /* Badges and the dispatch button stay at full strength; only the details dim. */
 .row.unavailable {
-  background: #f1f4f7;
+  background: var(--surface-alt);
 }
 
 .row.unavailable .dim {
@@ -544,8 +544,8 @@ const visible = computed(() => props.sponsors.filter(matches).sort(compare))
   justify-self: start;
   padding: 0.05rem 0.45rem;
   border-radius: 4px;
-  background: #12324f;
-  color: #fff;
+  background: var(--header-bg);
+  color: var(--header-fg);
   font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
   font-size: 0.85rem;
   font-weight: 700;
@@ -568,7 +568,7 @@ const visible = computed(() => props.sponsors.filter(matches).sort(compare))
   display: flex;
   gap: 0.2rem 0.6rem;
   min-width: 0;
-  color: #5c6b7a;
+  color: var(--muted);
   font-size: 0.8rem;
 }
 
@@ -584,7 +584,7 @@ const visible = computed(() => props.sponsors.filter(matches).sort(compare))
 }
 
 .org {
-  color: #5c6b7a;
+  color: var(--muted);
   font-size: 0.8rem;
 }
 
@@ -597,16 +597,16 @@ const visible = computed(() => props.sponsors.filter(matches).sort(compare))
 
 .badge.audit-unset {
   border-style: dashed;
-  color: #5c6b7a;
+  color: var(--muted);
   background: transparent;
 }
 
 /* Quieter than the audit badge: smaller, no fill, light border. */
 .flag {
   padding: 0 0.4rem;
-  border: 1px solid #c3ccd6;
+  border: 1px solid var(--border-strong);
   border-radius: 999px;
-  color: #3d4b59;
+  color: var(--fg);
   font-size: 0.72rem;
   white-space: nowrap;
 }
@@ -624,11 +624,11 @@ const visible = computed(() => props.sponsors.filter(matches).sort(compare))
 }
 
 .prefs .empty {
-  color: #8a96a3;
+  color: var(--muted);
 }
 
 .label {
-  color: #5c6b7a;
+  color: var(--muted);
   font-size: 0.68rem;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -638,21 +638,21 @@ const visible = computed(() => props.sponsors.filter(matches).sort(compare))
 .assigned-trigger {
   padding: 0;
   border: 0;
-  border-bottom: 1px dotted #0b5cad;
+  border-bottom: 1px dotted var(--link);
   border-radius: 0;
   background: transparent;
-  color: #0b5cad;
+  color: var(--link);
   font: inherit;
   font-weight: 700;
 }
 
 .assigned-trigger:hover {
   border-bottom-style: solid;
-  background: #e8f0fa;
+  background: var(--active-bg);
 }
 
 .assigned-trigger:focus-visible {
-  outline: 2px solid #0b5cad;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -666,12 +666,12 @@ const visible = computed(() => props.sponsors.filter(matches).sort(compare))
 .details {
   padding: 0.05rem 0.45rem;
   border-radius: 999px;
-  color: #0b5cad;
+  color: var(--link);
   font-size: 0.85rem;
 }
 
 .details:hover {
-  background: #e8f0fa;
+  background: var(--active-bg);
 }
 
 .dispatch {

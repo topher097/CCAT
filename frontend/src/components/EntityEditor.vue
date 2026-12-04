@@ -47,7 +47,7 @@ const fieldSpecs = computed<FieldSpec[]>(() =>
   ENTITY_FIELDS[props.entity].filter((spec) => !spec.hidden),
 )
 /** The list's filters, carried in the URL, decide the neighbours. */
-const { query: carriedQuery } = useAuditNav('/audit')
+const { query: carriedQuery } = useAuditNav('/registry')
 const listFilters = computed(() => {
   // The host page's query belongs to the host, not to an audit list.
   if (props.embedded) return { q: '', status: null }
@@ -74,6 +74,8 @@ const isDirty = computed(() => touched.value.size > 0)
 const isIgnored = computed(() => detail.value?.row.ignore === true)
 const isAudited = computed(() => detail.value?.status === 'audited')
 const isAdmin = computed(() => session.hasRole('admin'))
+/** Saving, auditing, ignoring and duplicate marking all need the auditor role. */
+const canAudit = computed(() => session.hasRole('auditor'))
 const auditConfirm = ref(false)
 /** Status control sent with the next save (null = plain field save). */
 const pendingStatus = ref<'audited' | 'new' | null>(null)
@@ -302,7 +304,7 @@ async function load(): Promise<void> {
 
 /** The URL of one neighbouring entry, keeping the list's filters. */
 function neighbourTo(key: string): string {
-  const path = `/audit/${SEGMENT[props.entity]}/${encodeURIComponent(key)}`
+  const path = `/registry/${SEGMENT[props.entity]}/${encodeURIComponent(key)}`
   return carriedQuery.value ? `${path}?${carriedQuery.value}` : path
 }
 
@@ -489,6 +491,7 @@ onMounted(() => void load())
         </div>
         <div class="status-line">
           <button
+            v-if="canAudit"
             type="button"
             :disabled="saving || !isDirty || isAudited"
             @click="save"
@@ -496,7 +499,7 @@ onMounted(() => void load())
             Save changes
           </button>
           <button
-            v-if="!isAudited || isAdmin"
+            v-if="canAudit && (!isAudited || isAdmin)"
             type="button"
             :class="isAudited ? '' : 'primary'"
             :disabled="
@@ -522,6 +525,15 @@ onMounted(() => void load())
       </p>
       <p class="muted">“Mark audited” {{ auditHint }}</p>
 
+      <p
+        v-if="!canAudit"
+        class="banner"
+        role="note"
+        data-testid="editor-readonly"
+      >
+        Read-only: changing or auditing this row needs the auditor role.
+      </p>
+
       <p v-if="isOrphan" class="card" data-testid="orphan-warning">
         <strong>Orphaned child:</strong> no matching family registration.
         Audited status stays disabled (legacy behavior); fix the family link
@@ -537,7 +549,7 @@ onMounted(() => void load())
         audited.
         <RouterLink
           v-if="duplicateGroupId"
-          :to="`/audit/duplications/${duplicateGroupId}`"
+          :to="`/registry/duplications/${duplicateGroupId}`"
         >
           Resolve it in Duplications
         </RouterLink>
@@ -554,7 +566,7 @@ onMounted(() => void load())
         <strong>Children in family:</strong> {{ familyChildCount }}
         <template v-if="childFamilyId">
           ·
-          <RouterLink :to="`/audit/families/${childFamilyId}`">
+          <RouterLink :to="`/registry/families/${childFamilyId}`">
             Family {{ childFamilyId }}
           </RouterLink>
         </template>
@@ -679,7 +691,7 @@ onMounted(() => void load())
                 <SpecialNeedsEditor
                   v-if="spec.field === 'special_needs'"
                   :model-value="(draft.special_needs as string | null)"
-                  :disabled="isAudited"
+                  :disabled="isAudited || !canAudit"
                   @update:model-value="setField('special_needs', $event)"
                 />
                 <input
@@ -688,7 +700,7 @@ onMounted(() => void load())
                   type="checkbox"
                   :aria-label="spec.label"
                   :checked="draft[spec.field] === true"
-                  :disabled="isAudited"
+                  :disabled="isAudited || !canAudit"
                   @change="
                     setField(spec.field, ($event.target as HTMLInputElement).checked)
                   "
@@ -698,7 +710,7 @@ onMounted(() => void load())
                   :name="spec.field"
                   rows="3"
                   :value="(draft[spec.field] as string)"
-                  :disabled="isAudited"
+                  :disabled="isAudited || !canAudit"
                   @input="
                     setField(
                       spec.field,
@@ -711,7 +723,7 @@ onMounted(() => void load())
                   :name="spec.field"
                   :type="spec.kind === 'number' ? 'number' : spec.kind === 'date' ? 'date' : 'text'"
                   :value="(draft[spec.field] as string)"
-                  :disabled="isAudited"
+                  :disabled="isAudited || !canAudit"
                   @input="
                     setField(spec.field, ($event.target as HTMLInputElement).value)
                   "
@@ -726,7 +738,7 @@ onMounted(() => void load())
                   name="clarification_notes"
                   rows="4"
                   :value="(draft.clarification_notes as string)"
-                  :disabled="isAudited"
+                  :disabled="isAudited || !canAudit"
                   @input="
                     setField(
                       'clarification_notes',
@@ -742,6 +754,7 @@ onMounted(() => void load())
 
       <div class="status-line" style="margin-top: 0.75rem">
         <button
+          v-if="canAudit"
           type="button"
           class="primary"
           :disabled="saving || !isDirty || isAudited"
@@ -751,6 +764,7 @@ onMounted(() => void load())
           Save
         </button>
         <button
+          v-if="canAudit"
           type="button"
           :disabled="saving || !isDirty || isAudited"
           @click="resetDraft"
@@ -758,7 +772,7 @@ onMounted(() => void load())
           Reset local edits
         </button>
         <button
-          v-if="!isAudited || isAdmin"
+          v-if="canAudit && (!isAudited || isAdmin)"
           type="button"
           :class="isAudited ? '' : 'primary'"
           :disabled="
@@ -810,7 +824,7 @@ onMounted(() => void load())
         <span v-else class="chip muted" data-testid="next-entry">Next →</span>
       </div>
 
-      <section class="card" style="margin-top: 1rem">
+      <section v-if="canAudit" class="card" style="margin-top: 1rem">
         <h2 style="margin-top: 0">Ignore controls</h2>
         <p class="muted">
           Ignoring destroys this row's adjudicated data — it is reduced to its
@@ -833,7 +847,7 @@ onMounted(() => void load())
         </button>
       </section>
 
-      <section class="card" style="margin-top: 1rem">
+      <section v-if="canAudit" class="card" style="margin-top: 1rem">
         <h2 style="margin-top: 0">Mark as duplicate</h2>
         <p class="muted">
           Suspect this {{ entity }} is the same person as another row the

@@ -17,14 +17,27 @@ const JOB = {
 }
 
 function withSeason(): void {
-  useSessionStore().season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+  const session = useSessionStore()
+  session.season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+  // Runs are coordinator/admin-gated; the suite exercises the write path.
+  session.me = { username: 'runner', roles: ['coordinator'], csrf_token: 'test' }
 }
 
-async function mountForm(command: 'acquire' | 'screen' | 'match' | 'generate' | 'stats') {
+async function mountForm(
+  command: 'acquire' | 'screen' | 'match' | 'generate' | 'stats',
+  roles: string[] = ['coordinator'],
+) {
   return mountRouted(PipelineRunForm, {
     path: '/screen',
     props: { command },
-    setup: withSeason,
+    setup: () => {
+      withSeason()
+      useSessionStore().me = {
+        username: 'runner',
+        roles,
+        csrf_token: 'test',
+      }
+    },
   })
 }
 
@@ -316,5 +329,16 @@ describe('pipeline run forms', () => {
     expect(wrapper.get('h2').text()).toBe('Screen run')
     expect(wrapper.find('[data-testid="run-toggle"]').exists()).toBe(false)
     expect(wrapper.find('input[name="test"]').exists()).toBe(true)
+  })
+
+  it('hides the write controls from a read-only user', async () => {
+    mockRoutes([])
+    const { wrapper } = await mountForm('screen', ['read_only'])
+
+    expect(wrapper.get('[data-testid="run-readonly"]').text()).toContain(
+      'Read-only',
+    )
+    expect(wrapper.find('input[name="test"]').exists()).toBe(false)
+    expect(wrapper.find('button[type="submit"]').exists()).toBe(false)
   })
 })

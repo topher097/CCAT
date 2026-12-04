@@ -560,7 +560,7 @@ watch(
                 <td>
                   <RouterLink
                     v-if="child.assigned_sponsor_id !== null"
-                    :to="`/audit/sponsors/${child.assigned_sponsor_id}`"
+                    :to="`/registry/sponsors/${child.assigned_sponsor_id}`"
                   >
                     {{
                       child.assigned_sponsor_name ||
@@ -752,7 +752,7 @@ watch(
   font-size: 0.7rem;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  color: #5c6b7a;
+  color: var(--muted);
 }
 
 .date-group {
@@ -770,8 +770,8 @@ watch(
   width: 7.5rem;
   font: inherit;
   padding: 0.35rem 0.5rem;
-  border: 1px solid #9aa7b4;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #fff;
+  background: var(--surface);
 }
 </style>

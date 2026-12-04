@@ -13,7 +13,7 @@ const familyId = computed(() => {
   return typeof value === 'string' && value ? value : null
 })
 /** The back button returns to the list this child was opened from. */
-const { listUrl } = useAuditNav('/audit/children')
+const { listUrl } = useAuditNav('/registry/children')
 </script>
 
 <template>
@@ -22,7 +22,7 @@ const { listUrl } = useAuditNav('/audit/children')
       <template #back>
         <AuditBackLink
           v-if="familyId"
-          :to="`/audit/families/${familyId}`"
+          :to="`/registry/families/${familyId}`"
           :label="`Family ${familyId}`"
         />
         <AuditBackLink v-else :to="listUrl" label="All children" />

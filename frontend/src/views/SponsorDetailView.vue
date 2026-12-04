@@ -13,7 +13,7 @@ const route = useRoute()
 const session = useSessionStore()
 const key = computed(() => String(route.params.id ?? ''))
 /** The back button returns to the sponsors list this sponsor came from. */
-const { listUrl } = useAuditNav('/audit/sponsors')
+const { listUrl } = useAuditNav('/registry/sponsors')
 
 const children = ref<Record<string, unknown>[]>([])
 const childrenError = ref<string | null>(null)
@@ -70,7 +70,7 @@ onMounted(() => void loadChildren())
           <tr v-for="child in children" :key="String(child.zite_record_id)">
             <td><StatusBadge :status="String(child.status ?? 'new')" /></td>
             <td>
-              <RouterLink :to="`/audit/children/${child.zite_record_id}`">
+              <RouterLink :to="`/registry/children/${child.zite_record_id}`">
                 {{ child.zite_record_id }}
               </RouterLink>
             </td>
@@ -78,7 +78,7 @@ onMounted(() => void loadChildren())
             <td>
               <RouterLink
                 v-if="child.family_id != null"
-                :to="`/audit/families/${child.family_id}`"
+                :to="`/registry/families/${child.family_id}`"
                 data-testid="sponsor-child-family-link"
               >
                 family {{ child.family_id }}

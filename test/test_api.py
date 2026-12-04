@@ -572,6 +572,74 @@ async def test_dev_mode_login_still_wins(app: Any) -> None:
     assert "auditor" in me.json()["roles"]
 
 
+async def test_auth_me_returns_stored_theme(app: Any) -> None:
+    """GET /me reports the account's stored theme."""
+    async with app.state.uow.session() as session:
+        row = await session.scalar(
+            select(User).where(User.username == "lmboswell")
+        )
+        row.theme = "dark"
+    client = await _logged_in(app)
+    try:
+        me = await client.client.get("/api/v1/auth/me")
+        assert me.status_code == 200
+        assert me.json()["theme"] == "dark"
+    finally:
+        await client.close()
+
+
+async def test_auth_patch_me_updates_theme(app: Any) -> None:
+    """PATCH /me stores the theme; the next /me reflects it."""
+    client = await _logged_in(app)
+    try:
+        before = await client.client.get("/api/v1/auth/me")
+        assert before.json()["theme"] is None
+        response = await client.client.patch(
+            "/api/v1/auth/me",
+            json={"theme": "light"},
+            headers=client.headers(),
+        )
+        assert response.status_code == 200
+        assert response.json()["theme"] == "light"
+        me = await client.client.get("/api/v1/auth/me")
+        assert me.json()["theme"] == "light"
+        cleared = await client.client.patch(
+            "/api/v1/auth/me",
+            json={"theme": None},
+            headers=client.headers(),
+        )
+        assert cleared.status_code == 200
+        assert cleared.json()["theme"] is None
+    finally:
+        await client.close()
+
+
+async def test_auth_patch_me_invalid_theme_422(app: Any) -> None:
+    """An unknown theme value is a validation error."""
+    client = await _logged_in(app)
+    try:
+        response = await client.client.patch(
+            "/api/v1/auth/me",
+            json={"theme": "neon"},
+            headers=client.headers(),
+        )
+        assert response.status_code == 422
+    finally:
+        await client.close()
+
+
+async def test_auth_patch_me_unauthenticated_401(oidc_app: Any) -> None:
+    """PATCH /me requires a signed-in account outside dev mode."""
+    client = Client(oidc_app)
+    try:
+        response = await client.client.patch(
+            "/api/v1/auth/me", json={"theme": "dark"}
+        )
+        assert response.status_code == 401
+    finally:
+        await client.close()
+
+
 async def test_logout_revokes_session(oidc_app: Any) -> None:
     """Logout revokes the server session; the cookie stops working."""
     token = await _session_token(oidc_app, "lmboswell")

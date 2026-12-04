@@ -29,7 +29,7 @@ const SPONSOR_ROWS = [
 
 async function mountList(segment: 'sponsors' | 'families' | 'children') {
   const { wrapper } = await mountRouted(AuditListView, {
-    path: `/audit/${segment}`,
+    path: `/registry/${segment}`,
     props: { segment },
     setup: () => {
       useSessionStore().season = {
@@ -104,7 +104,7 @@ describe('audit list', () => {
         url.includes('/sponsors?') ? pageOf(SPONSOR_ROWS, 2) : undefined,
     ])
     const { wrapper, router } = await mountRouted(AuditListView, {
-      path: '/audit/sponsors?status=audited&q=ada',
+      path: '/registry/sponsors?status=audited&q=ada',
       props: { segment: 'sponsors' },
       setup: () => {
         useSessionStore().season = {
@@ -124,7 +124,7 @@ describe('audit list', () => {
     const link = wrapper
       .findAllComponents({ name: 'RouterLinkStub' })
       .find((candidate) => candidate.text() === '10')
-    expect(link!.props('to')).toBe('/audit/sponsors/10?status=audited&q=ada')
+    expect(link!.props('to')).toBe('/registry/sponsors/10?status=audited&q=ada')
   })
 
   it('advances and disables pagination at the boundaries', async () => {

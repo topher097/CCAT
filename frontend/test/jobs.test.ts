@@ -47,7 +47,13 @@ class FakeEventSource {
 }
 
 function withSeason(): void {
-  useSessionStore().season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+  const session = useSessionStore()
+  session.season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+  session.me = {
+    username: 'lmboswell',
+    roles: ['coordinator'],
+    csrf_token: 't',
+  }
 }
 
 function detailRoutes(overrides: Record<string, unknown> = {}) {
@@ -317,8 +323,8 @@ describe('job detail', () => {
 
     const links = wrapper.findAllComponents(RouterLinkStub)
     const targets = links.map((link) => link.props('to'))
-    expect(targets).toContain('/audit/families/7')
-    expect(targets).toContain('/audit/sponsors/9')
+    expect(targets).toContain('/registry/families/7')
+    expect(targets).toContain('/registry/sponsors/9')
     expect(wrapper.get('[data-testid="result-links"]').text()).toContain(
       'Unmatched family 7',
     )
@@ -443,5 +449,26 @@ describe('job detail', () => {
     expect(wrapper.get('[data-testid="job-log-empty"]').text()).toBe(
       'Job finished with no log output.',
     )
+  })
+})
+
+describe('job detail read-only gating', () => {
+  it('hides the cancel action from a user without a write role', async () => {
+    detailRoutes()
+    const { wrapper } = await mountRouted(JobDetailView, {
+      path: '/jobs/5',
+      setup: () => {
+        const session = useSessionStore()
+        session.season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+        session.me = {
+          username: 'viewer',
+          roles: ['read_only'],
+          csrf_token: 't',
+        }
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="cancel-job"]').exists()).toBe(false)
   })
 })

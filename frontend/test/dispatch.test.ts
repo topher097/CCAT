@@ -394,6 +394,9 @@ describe('dispatch work list and generation', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="mark-dispatched"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="generation-bar"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="generate-packet"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="regenerate-packet"]').exists()).toBe(false)
   })
 
   it('enqueues a one-child sheet job from the collapsed controls', async () => {

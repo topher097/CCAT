@@ -244,6 +244,23 @@ describe('gift tracking modal', () => {
     expect(wrapper.find('[data-testid="gift-save"]').exists()).toBe(false)
   })
 
+  it('hides Save for an auditor, who has no gift-tracking write role', async () => {
+    mockRoutes([
+      (url) => (url.includes('/gift-tracking/7') ? detailResponse() : undefined),
+    ])
+    const { wrapper } = await mountRouted(GiftTrackingModal, {
+      props: { open: true, familyId: 7 },
+      setup: () => setSession(['auditor']),
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="gift-readonly"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="gift-save"]').exists()).toBe(false)
+    const pickup = wrapper.get('[data-testid="gift-pickup-date"]')
+      .element as HTMLInputElement
+    expect(pickup.disabled).toBe(true)
+  })
+
   it('labels the primary and secondary contacts and names each call contact', async () => {
     mockRoutes([(url) => (url.includes('/gift-tracking/7') ? detailResponse() : undefined)])
     const { wrapper } = await mountRouted(GiftTrackingModal, {

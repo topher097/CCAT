@@ -5,7 +5,7 @@ import { RouterLink } from 'vue-router'
 const props = defineProps<{
   /** The section name, e.g. "Children". */
   label: string
-  /** The route the card links to, e.g. "/audit/children". */
+  /** The route the card links to, e.g. "/registry/children". */
   to: string
   /** How many rows the section holds in total. */
   total: number

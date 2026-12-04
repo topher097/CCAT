@@ -341,7 +341,7 @@ function sizeLabel(bytes: number): string {
   width: 100%;
   margin-top: 0.3rem;
   padding: 0.4rem 0.5rem;
-  border: 1px solid #9aa7b4;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   font: inherit;
 }
@@ -350,7 +350,7 @@ function sizeLabel(bytes: number): string {
   display: block;
   width: 100%;
   min-height: 20rem;
-  border: 1px solid #d7dee6;
-  background: #fff;
+  border: 1px solid var(--border);
+  background: var(--surface);
 }
 </style>

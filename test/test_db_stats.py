@@ -319,6 +319,184 @@ def test_daily_admissions_zero_filled(tmp_path: Path) -> None:
     assert calumet == [0, 0, 1, 0]
 
 
+def test_sponsor_daily_sums_num_children(tmp_path: Path) -> None:
+    """Sponsor daily counts sum requested angels per normalized dropoff."""
+    cfg = _prepare(tmp_path)
+    children = [_stats_child("c1", "2026-02-01T09:00:00Z")]
+    families = [family_row(1)]
+    sponsors = [
+        sponsor_row(
+            1,
+            create="2026-02-01T10:00:00Z",
+            num_children=3,
+            dropoff_location="Hancock",
+        ),
+        sponsor_row(
+            2,
+            create="2026-02-01T11:00:00Z",
+            num_children=2,
+            dropoff_location="TSA (Hancock)",
+        ),
+        sponsor_row(
+            3,
+            create="2026-02-03T10:00:00Z",
+            num_children=4,
+            dropoff_location="CCAM (Calumet)",
+        ),
+        sponsor_row(
+            4,
+            create="2026-02-03T12:00:00Z",
+            num_children=None,
+            dropoff_location="",
+        ),
+        sponsor_row(
+            5,
+            create="2026-02-02T10:00:00Z",
+            num_children=5,
+            dropoff_location="Any Location",
+        ),
+        sponsor_row(
+            6,
+            create="2026-02-02T11:00:00Z",
+            num_children=1,
+            dropoff_location="Wapakoneta",
+        ),
+    ]
+    asyncio.run(
+        _seed(cfg, children=children, families=families, sponsors=sponsors)
+    )
+    finals = {
+        e: asyncio.run(_rows(cfg, e)) for e in ("child", "family", "sponsor")
+    }
+    enriched, family, sponsor, locations = db_stats._load_enriched(
+        cfg, finals, raw=False
+    )
+    payload = db_stats._stats_payload(
+        enriched,
+        family,
+        sponsor,
+        locations,
+        date(2026, 2, 4),
+        "final_child",
+        "final",
+    )
+    sponsor_daily = payload["sponsor_daily"]
+    assert sponsor_daily["days"] == [
+        "2026-02-01",
+        "2026-02-02",
+        "2026-02-03",
+        "2026-02-04",
+    ]
+    series = {
+        entry["label"]: entry["counts"] for entry in sponsor_daily["series"]
+    }
+    # Fixed labels first (Walmart zero), then extras sorted.
+    assert list(series) == [
+        "Hancock",
+        "Calumet",
+        "Walmart",
+        "Any Location",
+        "Wapakoneta",
+    ]
+    assert series["Hancock"] == [5, 0, 0, 0]
+    assert series["Calumet"] == [0, 0, 4, 0]
+    assert series["Walmart"] == [0, 0, 0, 0]
+    # "Any Location" counts the spelled-out value; blank stays zero.
+    assert series["Any Location"] == [0, 5, 0, 0]
+    assert series["Wapakoneta"] == [0, 1, 0, 0]
+
+
+def test_sponsor_daily_without_created_is_empty(tmp_path: Path) -> None:
+    """Sponsors without usable timestamps answer an empty chart, no error."""
+    cfg = _prepare(tmp_path)
+    children = [_stats_child("c1", "2026-02-01T09:00:00Z")]
+    families = [family_row(1)]
+    sponsors = [sponsor_row(1, create=None, num_children=2)]
+    asyncio.run(
+        _seed(cfg, children=children, families=families, sponsors=sponsors)
+    )
+    finals = {
+        e: asyncio.run(_rows(cfg, e)) for e in ("child", "family", "sponsor")
+    }
+    enriched, family, sponsor, locations = db_stats._load_enriched(
+        cfg, finals, raw=False
+    )
+    payload = db_stats._stats_payload(
+        enriched,
+        family,
+        sponsor,
+        locations,
+        date(2026, 2, 4),
+        "final_child",
+        "final",
+    )
+    assert payload["sponsor_daily"] == {"days": [], "series": []}
+
+
+def test_gender_and_age_breakdowns(tmp_path: Path) -> None:
+    """Gender rows carry per-location counts; ages carry per-gender counts."""
+    cfg = _prepare(tmp_path)
+    children = [
+        _stats_child("c1", "2026-02-01T09:00:00Z"),  # male, 8
+        _stats_child(
+            "c2",
+            "2026-02-02T09:00:00Z",
+            family_id=2,
+            gender="Female",
+            age_at_xmas=10,
+        ),
+        _stats_child(
+            "c3",
+            "2026-02-02T09:00:00Z",
+            family_id=2,
+            gender="Non-binary",
+        ),  # 8
+    ]
+    families = [
+        family_row(1),
+        family_row(2, gift_pickup_location="CCAM (Calumet)"),
+    ]
+    asyncio.run(_seed(cfg, children=children, families=families))
+    finals = {
+        e: asyncio.run(_rows(cfg, e)) for e in ("child", "family", "sponsor")
+    }
+    enriched, family, sponsor, locations = db_stats._load_enriched(
+        cfg, finals, raw=False
+    )
+    payload = db_stats._stats_payload(
+        enriched,
+        family,
+        sponsor,
+        locations,
+        date(2026, 2, 4),
+        "final_child",
+        "final",
+    )
+    genders = {entry["key"]: entry for entry in payload["genders"]}
+    assert genders["male"]["count"] == 1
+    assert genders["male"]["breakdown"] == {"Calumet": 0, "Hancock": 1}
+    assert genders["female"]["breakdown"] == {"Calumet": 1, "Hancock": 0}
+    assert genders["non-binary"]["breakdown"] == {
+        "Calumet": 1,
+        "Hancock": 0,
+    }
+    ages = {entry["age"]: entry for entry in payload["ages"]}
+    assert ages[8]["count"] == 2
+    assert ages[8]["breakdown"] == {
+        "male": 1,
+        "female": 0,
+        "non-binary": 1,
+        "unspecified": 0,
+    }
+    assert ages[10]["count"] == 1
+    assert ages[10]["breakdown"] == {
+        "male": 0,
+        "female": 1,
+        "non-binary": 0,
+        "unspecified": 0,
+    }
+
+
 def test_requested_angels_vs_assigned_sponsors(tmp_path: Path) -> None:
     """Requested num_children and assigned sponsor counts stay distinct."""
     cfg = _prepare(tmp_path)

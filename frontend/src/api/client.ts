@@ -8,6 +8,7 @@
  */
 
 import type { components } from './schema'
+import { writeBlocked } from '../stores/simulatedRoles'
 
 export type Schemas = components['schemas']
 export type JsonObject = Record<string, unknown>
@@ -86,6 +87,19 @@ export async function request<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase()
+  // Admins can simulate a lesser role; a read-only simulation must not
+  // write. Auth itself stays reachable so login/logout still work.
+  if (
+    !SAFE_METHODS.has(method) &&
+    !path.startsWith('/api/v1/auth/') &&
+    writeBlocked()
+  ) {
+    throw new ApiError(
+      403,
+      'simulated_read_only',
+      'Simulating read-only: write blocked',
+    )
+  }
   const headers: Record<string, string> = { ...options.headers }
   if (!SAFE_METHODS.has(method)) {
     const token = hooks.csrfToken()

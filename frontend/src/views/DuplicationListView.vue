@@ -39,7 +39,7 @@ const totalPages = computed(() =>
 )
 const seasonName = computed(() => session.season?.name ?? '')
 /** The filters travel in the URL, so a detail link carries them. */
-const { query: carriedQuery } = useAuditNav('/audit/duplications')
+const { query: carriedQuery } = useAuditNav('/registry/duplications')
 
 function conflicts(row: DuplicationListItem): string {
   const columns = row.conflict_columns ?? []
@@ -60,7 +60,7 @@ function releasedText(row: DuplicationListItem): string {
 }
 
 function detailTo(row: DuplicationListItem): string {
-  const path = `/audit/duplications/${row.id}`
+  const path = `/registry/duplications/${row.id}`
   return carriedQuery.value ? `${path}?${carriedQuery.value}` : path
 }
 
@@ -149,7 +149,7 @@ onMounted(() => {
   <section>
     <div class="status-line" style="justify-content: space-between">
       <div class="status-line">
-        <AuditBackLink to="/audit" label="Registry" />
+        <AuditBackLink to="/registry" label="Registry" />
         <h1>Duplications</h1>
       </div>
     </div>

@@ -57,7 +57,7 @@ describe('sponsor detail', () => {
             : undefined,
     ])
     const { wrapper } = await mountRouted(SponsorDetailView, {
-      path: '/audit/sponsors/47',
+      path: '/registry/sponsors/47',
       setup: seedSeason,
     })
     await flushPromises()
@@ -78,8 +78,8 @@ describe('sponsor detail', () => {
     const targets = wrapper
       .findAllComponents({ name: 'RouterLinkStub' })
       .map((row) => row.props('to'))
-    expect(targets).toContain('/audit/children/c1')
-    expect(targets).toContain('/audit/families/8')
+    expect(targets).toContain('/registry/children/c1')
+    expect(targets).toContain('/registry/families/8')
   })
 
   it('shows an empty state when no child is assigned', async () => {
@@ -97,7 +97,7 @@ describe('sponsor detail', () => {
             : undefined,
     ])
     const { wrapper } = await mountRouted(SponsorDetailView, {
-      path: '/audit/sponsors/47',
+      path: '/registry/sponsors/47',
       setup: seedSeason,
     })
     await flushPromises()
