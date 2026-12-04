@@ -435,7 +435,7 @@ onMounted(() => void load())
                 <template v-for="(id, index) in row.sponsor_ids" :key="id">
                   <span v-if="index > 0">, </span>
                   <RouterLink
-                    :to="`/audit/sponsors/${id}`"
+                    :to="`/registry/sponsors/${id}`"
                     @click.stop
                   >{{ id }}</RouterLink>
                 </template>
@@ -531,8 +531,8 @@ onMounted(() => void load())
 }
 
 .gift-card {
-  background: #fff;
-  border: 1px solid #d7dee6;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.45rem 0.6rem;
   cursor: pointer;
@@ -541,12 +541,12 @@ onMounted(() => void load())
 
 .gift-card:hover,
 .gift-card:focus-visible {
-  border-color: #0b5cad;
+  border-color: var(--accent);
   box-shadow: 0 4px 12px rgba(18, 50, 79, 0.12);
 }
 
 .gift-card:focus-visible {
-  outline: 2px solid #0b5cad;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -560,7 +560,7 @@ onMounted(() => void load())
 
 .gift-card-title {
   font-weight: 600;
-  color: #12324f;
+  color: var(--heading);
 }
 
 .gift-detail {
@@ -585,7 +585,7 @@ onMounted(() => void load())
   font-size: 0.7rem;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  color: #5c6b7a;
+  color: var(--muted);
 }
 
 .gift-value {

@@ -56,7 +56,7 @@ const totalPages = computed(() =>
 )
 const seasonName = computed(() => session.season?.name ?? '')
 /** The filters travel in the URL, so a detail link carries them. */
-const { query: carriedQuery } = useAuditNav(() => `/audit/${props.segment}`)
+const { query: carriedQuery } = useAuditNav(() => `/registry/${props.segment}`)
 
 function keyOf(row: Record<string, unknown>): string {
   return String(row[KEY_FIELD[entity.value]] ?? '')
@@ -94,10 +94,10 @@ function openChecks(row: Record<string, unknown>): void {
 function detailTo(row: Record<string, unknown>): string {
   const path =
     entity.value === 'sponsor'
-      ? `/audit/sponsors/${keyOf(row)}`
+      ? `/registry/sponsors/${keyOf(row)}`
       : entity.value === 'family'
-        ? `/audit/families/${keyOf(row)}`
-        : `/audit/children/${keyOf(row)}`
+        ? `/registry/families/${keyOf(row)}`
+        : `/registry/children/${keyOf(row)}`
   return carriedQuery.value ? `${path}?${carriedQuery.value}` : path
 }
 
@@ -233,7 +233,7 @@ onMounted(() => {
   <section>
     <div class="status-line" style="justify-content: space-between">
       <div class="status-line">
-        <AuditBackLink to="/audit" label="Registry" />
+        <AuditBackLink to="/registry" label="Registry" />
         <h1 style="text-transform: capitalize">{{ props.segment }}</h1>
       </div>
     </div>
@@ -336,7 +336,7 @@ onMounted(() => {
           <td v-if="entity === 'child'">
             <RouterLink
               v-if="row.family_id !== null"
-              :to="`/audit/families/${row.family_id}`"
+              :to="`/registry/families/${row.family_id}`"
             >
               {{ row.family_id }}
             </RouterLink>

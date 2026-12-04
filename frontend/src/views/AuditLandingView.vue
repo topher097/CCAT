@@ -28,13 +28,13 @@ type EntityCounts = {
 
 /** One card per audit section, in the order the sections are audited. */
 const SECTIONS = [
-  { key: 'child', label: 'Children', to: '/audit/children', statuses: STATUSES },
-  { key: 'family', label: 'Families', to: '/audit/families', statuses: STATUSES },
-  { key: 'sponsor', label: 'Sponsors', to: '/audit/sponsors', statuses: STATUSES },
+  { key: 'child', label: 'Children', to: '/registry/children', statuses: STATUSES },
+  { key: 'family', label: 'Families', to: '/registry/families', statuses: STATUSES },
+  { key: 'sponsor', label: 'Sponsors', to: '/registry/sponsors', statuses: STATUSES },
   {
     key: 'duplication',
     label: 'Duplications',
-    to: '/audit/duplications',
+    to: '/registry/duplications',
     statuses: DUPLICATION_STATUSES,
   },
 ]
@@ -89,8 +89,12 @@ const cards = computed(() =>
       total,
       valid: total - (duplication ? 0 : (entry?.ignored ?? 0)),
       validLabel: duplication ? 'rows' : 'valid rows',
-      done: byStatus.audited ?? 0,
-      doneLabel: 'audited',
+      // Duplication groups are done once resolved or audited; only pending
+      // remains to work through.
+      done: duplication
+        ? (byStatus.resolved ?? 0) + (byStatus.audited ?? 0)
+        : (byStatus.audited ?? 0),
+      doneLabel: duplication ? 'done' : 'audited',
       statuses: section.statuses.map((key) => ({
         key,
         label: statusLabel(key),
@@ -222,7 +226,7 @@ function searchGo(next: number): void {
 }
 
 function searchRowTo(row: SearchRow): string {
-  return `/audit/${SEGMENT[row.entity as Entity]}/${encodeURIComponent(String(row.key))}`
+  return `/registry/${SEGMENT[row.entity as Entity]}/${encodeURIComponent(String(row.key))}`
 }
 
 onMounted(() => {

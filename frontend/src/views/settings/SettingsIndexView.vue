@@ -58,13 +58,13 @@ function keyPreview(keys: string[]): string {
 }
 
 .section-link:hover {
-  border-color: #0b5cad;
+  border-color: var(--accent);
   box-shadow: 0 4px 12px rgba(11, 92, 173, 0.1);
 }
 
 .section-link h3 {
   margin: 0 0 0.35rem;
-  color: #0b5cad;
+  color: var(--link);
   font-size: 1.15rem;
 }
 

@@ -93,7 +93,7 @@ function topPath(key: string): Path {
 }
 
 .breadcrumb span:last-child {
-  color: #5c6b7a;
+  color: var(--muted);
 }
 
 .section-header {
@@ -102,7 +102,7 @@ function topPath(key: string): Path {
 
 .section-header h2 {
   margin: 0 0 0.2rem;
-  color: #12324f;
+  color: var(--heading);
 }
 
 .section-header p {

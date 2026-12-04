@@ -985,8 +985,9 @@ onBeforeUnmount(() => {
                 : 'Run automatic match'
           }}
         </button>
-        <RunMenu command="generate" />
+        <RunMenu v-if="canRunAutomatic" command="generate" />
         <button
+          v-if="canRunAutomatic"
           type="button"
           data-testid="regenerate"
           :disabled="generating || lastPlacedSponsorId === null"
@@ -1203,6 +1204,7 @@ onBeforeUnmount(() => {
         role="listitem"
         :card="card"
         :selected="selection"
+        :can-release-hold="canRunAutomatic"
         @toggle="toggleChild"
         @select-all="selectFamily"
         @release-hold="onReleaseHold"
@@ -1270,6 +1272,7 @@ onBeforeUnmount(() => {
 
       <div class="filters" style="margin-bottom: 0">
         <button
+          v-if="canRunAutomatic"
           type="button"
           class="primary"
           data-testid="assign"
@@ -1279,6 +1282,7 @@ onBeforeUnmount(() => {
           Assign {{ selection.size }} children
         </button>
         <button
+          v-if="canRunAutomatic"
           type="button"
           data-testid="release"
           :disabled="!canRelease"
@@ -1287,6 +1291,7 @@ onBeforeUnmount(() => {
           Release {{ assignedSelectedIds.length }} assignments
         </button>
         <button
+          v-if="canRunAutomatic"
           type="button"
           data-testid="hold-family"
           :disabled="holdFamilyId === null || automaticRun.active"
@@ -1384,8 +1389,8 @@ onBeforeUnmount(() => {
   gap: 0.8rem;
   padding: 0.8rem 1rem;
   margin-bottom: 1rem;
-  background: #eef4fa;
-  border: 2px solid #12324f;
+  background: var(--active-bg);
+  border: 2px solid var(--heading);
   border-radius: 6px;
 }
 
@@ -1403,8 +1408,8 @@ onBeforeUnmount(() => {
   position: sticky;
   bottom: 0;
   z-index: 10;
-  background: #fff;
-  border-top: 2px solid #12324f;
+  background: var(--surface);
+  border-top: 2px solid var(--heading);
   padding: 0.6rem 0.8rem;
   margin-top: 1rem;
   box-shadow: 0 -4px 16px rgba(10, 20, 30, 0.12);
@@ -1413,7 +1418,7 @@ onBeforeUnmount(() => {
 .live-warnings {
   margin: 0.3rem 0;
   padding-left: 1.1rem;
-  color: #9a5b12;
+  color: var(--warn-fg);
   max-height: 9rem;
   overflow-y: auto;
 }

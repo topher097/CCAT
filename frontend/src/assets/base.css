@@ -1,8 +1,72 @@
 :root {
   color-scheme: light;
+  --bg: #f5f7fa;
+  --fg: #1c2530;
+  --surface: #fff;
+  --surface-alt: #eef2f6;
+  --border: #d7dee6;
+  --border-strong: #9aa7b4;
+  --muted: #5c6b7a;
+  --link: #0b5cad;
+  --accent: #0b5cad;
+  --accent-fg: #fff;
+  --header-bg: #12324f;
+  --header-fg: #fff;
+  --heading: #12324f;
+  --active-bg: #dbe8f5;
+  --danger: #8c1c16;
+  --danger-border: #b3261e;
+  --ok: #2e6b3a;
+  --ok-bg: #dff0e2;
+  --ok-border: #2e6b3a;
+  --warn-bg: #fdf4d8;
+  --warn-border: #9a7b12;
+  --warn-fg: #9a5b12;
+  --bad-bg: #f8dedc;
+  --bad-border: #9e2b25;
+  --clarify-bg: #fde8d2;
+  --clarify-border: #b05c12;
+  --banner-error-bg: #fbe9e7;
+  --banner-error-fg: #8c1c16;
+  --banner-loading-bg: #e8f0fa;
+
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-  color: #1c2530;
-  background: #f5f7fa;
+  color: var(--fg);
+  background: var(--bg);
+}
+
+/* Dark palette: the same variables, so every surface keeps its contrast. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0f1419;
+  --fg: #dbe4ec;
+  --surface: #1a222b;
+  --surface-alt: #232d38;
+  --border: #2f3b47;
+  --border-strong: #4a5865;
+  --muted: #9aa9b7;
+  --link: #6cb0ee;
+  --accent: #2f7fd0;
+  --accent-fg: #fff;
+  --header-bg: #0b1a28;
+  --header-fg: #eaf1f7;
+  --heading: #cfe3f2;
+  --active-bg: #1f3a52;
+  --danger: #f3b0aa;
+  --danger-border: #c4564e;
+  --ok: #8fd6a0;
+  --ok-bg: #17301d;
+  --ok-border: #4e9a5e;
+  --warn-bg: #33290f;
+  --warn-border: #b8912a;
+  --warn-fg: #e0b45c;
+  --bad-bg: #3a1f1f;
+  --bad-border: #c4564e;
+  --clarify-bg: #3a2412;
+  --clarify-border: #d08a3e;
+  --banner-error-bg: #3a1f1f;
+  --banner-error-fg: #f3b0aa;
+  --banner-loading-bg: #1b2b3d;
 }
 
 * {
@@ -11,18 +75,30 @@
 
 body {
   margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+/* Native controls (scoped or not) follow the dark palette. */
+:root[data-theme='dark'] input:not([type='checkbox']):not([type='radio']),
+:root[data-theme='dark'] select,
+:root[data-theme='dark'] textarea {
+  background: var(--surface);
+  color: var(--fg);
+  border-color: var(--border-strong);
 }
 
 a {
-  color: #0b5cad;
+  color: var(--link);
 }
 
 button {
   font: inherit;
+  color: var(--fg);
   padding: 0.35rem 0.75rem;
-  border: 1px solid #9aa7b4;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #fff;
+  background: var(--surface);
   cursor: pointer;
 }
 
@@ -32,14 +108,14 @@ button:disabled {
 }
 
 button.danger {
-  border-color: #b3261e;
-  color: #8c1c16;
+  border-color: var(--danger-border);
+  color: var(--danger);
 }
 
 button.primary {
-  background: #0b5cad;
-  border-color: #0b5cad;
-  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
 }
 
 .app-header {
@@ -48,13 +124,13 @@ button.primary {
   align-items: center;
   gap: 1rem;
   padding: 0.6rem 1.2rem;
-  background: #12324f;
-  color: #fff;
+  background: var(--header-bg);
+  color: var(--header-fg);
 }
 
 .app-header a,
 .app-header a:visited {
-  color: #fff;
+  color: var(--header-fg);
 }
 
 .app-header .season {
@@ -73,13 +149,20 @@ button.primary {
   font-size: 0.85rem;
 }
 
+/* Theme picker sits in the header identity row. */
+.theme-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
 .app-nav {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;
   padding: 0.4rem 1.2rem;
-  background: #fff;
-  border-bottom: 1px solid #d7dee6;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
 }
 
 .app-nav a {
@@ -89,7 +172,7 @@ button.primary {
 }
 
 .app-nav a.router-link-exact-active {
-  background: #dbe8f5;
+  background: var(--active-bg);
   font-weight: 600;
 }
 
@@ -111,12 +194,12 @@ button.primary {
 
 .banner-offline,
 .banner-error {
-  background: #fbe9e7;
-  color: #8c1c16;
+  background: var(--banner-error-bg);
+  color: var(--banner-error-fg);
 }
 
 .banner-loading {
-  background: #e8f0fa;
+  background: var(--banner-loading-bg);
 }
 
 .badge {
@@ -124,8 +207,8 @@ button.primary {
   padding: 0.1rem 0.45rem;
   border-radius: 999px;
   font-size: 0.78rem;
-  border: 1px solid #6b7a88;
-  background: #eef2f6;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-alt);
   white-space: nowrap;
 }
 
@@ -134,63 +217,63 @@ button.primary {
 }
 
 .badge.status-in-progress {
-  border-color: #9a7b12;
-  background: #fdf4d8;
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
 }
 
 .badge.status-needs-clarification {
-  border-color: #b05c12;
-  background: #fde8d2;
+  border-color: var(--clarify-border);
+  background: var(--clarify-bg);
 }
 
 .badge.status-ignored {
-  border-color: #9e2b25;
-  background: #f8dedc;
+  border-color: var(--bad-border);
+  background: var(--bad-bg);
 }
 
 .badge.status-audited {
-  border-color: #2e6b3a;
-  background: #dff0e2;
+  border-color: var(--ok-border);
+  background: var(--ok-bg);
 }
 
 /* Duplications carry their own pending/resolved vocabulary. */
 .badge.status-pending {
-  border-color: #9a7b12;
-  background: #fdf4d8;
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
 }
 
 .badge.status-resolved {
-  border-color: #2e6b3a;
-  background: #dff0e2;
+  border-color: var(--ok-border);
+  background: var(--ok-bg);
 }
 
 .badge.check-ok,
 .flag.check-ok {
-  border-color: #2e6b3a;
-  background: #dff0e2;
+  border-color: var(--ok-border);
+  background: var(--ok-bg);
 }
 
 .badge.check-warn,
 .flag.check-warn {
-  border-color: #9a7b12;
-  background: #fdf4d8;
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
 }
 
 .badge.check-bad,
 .flag.check-bad {
-  border-color: #9e2b25;
-  background: #f8dedc;
+  border-color: var(--bad-border);
+  background: var(--bad-bg);
 }
 
 .badge.check-unchecked,
 .flag.check-unchecked {
-  border-color: #6b7a88;
-  background: #eef2f6;
+  border-color: var(--border-strong);
+  background: var(--surface-alt);
 }
 
 .card {
-  background: #fff;
-  border: 1px solid #d7dee6;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.9rem 1rem;
 }
@@ -221,25 +304,25 @@ button.primary {
 }
 
 .muted {
-  color: #5c6b7a;
+  color: var(--muted);
 }
 
 table.data {
   width: 100%;
   border-collapse: collapse;
-  background: #fff;
+  background: var(--surface);
 }
 
 table.data th,
 table.data td {
-  border-bottom: 1px solid #e2e8ee;
+  border-bottom: 1px solid var(--border);
   padding: 0.4rem 0.5rem;
   text-align: left;
   vertical-align: top;
 }
 
 table.data th {
-  background: #eef2f6;
+  background: var(--surface-alt);
   font-size: 0.85rem;
 }
 
@@ -257,9 +340,9 @@ table.editor-table textarea {
   font: inherit;
   color: inherit;
   padding: 0.35rem 0.5rem;
-  border: 1px solid #9aa7b4;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #fff;
+  background: var(--surface);
 }
 
 table.editor-table textarea {
@@ -270,17 +353,17 @@ table.editor-table textarea {
 
 .diff-changed,
 tr.diff-changed > td {
-  background: #fdf4d8;
+  background: var(--warn-bg);
 }
 
 .diff-neutral {
-  background: #eef2f6;
+  background: var(--surface-alt);
 }
 
 mark.diff-neutral {
-  background: #eef2f6;
+  background: var(--surface-alt);
   color: inherit;
-  outline: 1px dashed #6b7a88;
+  outline: 1px dashed var(--border-strong);
 }
 
 .field-grid {
@@ -296,9 +379,9 @@ mark.diff-neutral {
 }
 
 .chip[aria-pressed='true'] {
-  background: #12324f;
-  border-color: #12324f;
-  color: #fff;
+  background: var(--header-bg);
+  border-color: var(--header-bg);
+  color: var(--header-fg);
 }
 
 .status-line {
@@ -324,7 +407,7 @@ mark.diff-neutral {
 }
 
 .dialog {
-  background: #fff;
+  background: var(--surface);
   border-radius: 6px;
   padding: 1.1rem 1.2rem;
   max-width: 34rem;
@@ -342,11 +425,11 @@ mark.diff-neutral {
 }
 
 .error-text {
-  color: #8c1c16;
+  color: var(--danger);
 }
 
 .notice {
-  color: #2e6b3a;
+  color: var(--ok);
 }
 
 .pagination {
@@ -381,31 +464,31 @@ mark.diff-neutral {
 
 .audit-nav-card:hover,
 .audit-nav-card:focus-visible {
-  border-color: #0b5cad;
+  border-color: var(--link);
   box-shadow: 0 4px 12px rgba(18, 50, 79, 0.12);
 }
 
 .audit-nav-card:focus-visible {
-  outline: 2px solid #0b5cad;
+  outline: 2px solid var(--link);
   outline-offset: 2px;
 }
 
 .audit-nav-card.router-link-active {
-  border-color: #0b5cad;
-  background: #f5f7fa;
+  border-color: var(--link);
+  background: var(--bg);
 }
 
 .audit-nav-card-label {
   font-size: 1.15rem;
   font-weight: 600;
-  color: #12324f;
+  color: var(--fg);
 }
 
 .audit-nav-card-total {
   font-size: 2.5rem;
   font-weight: 700;
   line-height: 1;
-  color: #0b5cad;
+  color: var(--link);
 }
 
 .audit-nav-card-progress {
@@ -416,7 +499,7 @@ mark.diff-neutral {
 
 .audit-nav-card-progress-track {
   height: 0.5rem;
-  background: #eef2f6;
+  background: var(--surface-alt);
   border-radius: 999px;
   overflow: hidden;
 }
@@ -424,7 +507,7 @@ mark.diff-neutral {
 .audit-nav-card-progress-fill {
   display: block;
   height: 100%;
-  background: #0b5cad;
+  background: var(--accent);
   border-radius: 999px;
   min-width: 2px;
 }
@@ -461,5 +544,11 @@ mark.diff-neutral {
 
 .audit-nav-card-note {
   font-size: 0.85rem;
-  color: #5c6b7a;
+  color: var(--muted);
+}
+
+/* Scoped chart tooltips still need a dark surface. */
+:root[data-theme='dark'] .chart-tooltip {
+  background: var(--surface);
+  border-color: var(--border);
 }

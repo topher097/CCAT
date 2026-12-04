@@ -64,7 +64,7 @@ const OVERVIEW = {
 
 async function mountLanding(roles?: string[]) {
   return mountRouted(AuditLandingView, {
-    path: '/audit',
+    path: '/registry',
     setup: () => {
       useSessionStore().season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
       if (roles) {
@@ -131,6 +131,12 @@ describe('audit landing', () => {
     expect(duplication.props('total')).toBe(4)
     expect(duplication.get('.audit-nav-card-total').text()).toBe('4')
     expect(duplication.text()).toContain('4 total rows')
+    // Resolved and audited both count as done; only pending is outstanding.
+    expect(duplication.props('done')).toBe(2)
+    expect(duplication.props('doneLabel')).toBe('done')
+    expect(
+      duplication.get('.audit-nav-card-progress-text').text(),
+    ).toContain('2 done of 4')
   })
 
   it('links each card to its audit section', async () => {
@@ -141,10 +147,10 @@ describe('audit landing', () => {
     const targets = wrapper
       .findAllComponents({ name: 'RouterLinkStub' })
       .map((link) => link.props('to'))
-    expect(targets).toContain('/audit/children')
-    expect(targets).toContain('/audit/families')
-    expect(targets).toContain('/audit/sponsors')
-    expect(targets).toContain('/audit/duplications')
+    expect(targets).toContain('/registry/children')
+    expect(targets).toContain('/registry/families')
+    expect(targets).toContain('/registry/sponsors')
+    expect(targets).toContain('/registry/duplications')
   })
 
   it('offers the acquire and screen runs to coordinators and admins only', async () => {
@@ -268,9 +274,9 @@ describe('registry search', () => {
     const links = wrapper
       .findAllComponents({ name: 'RouterLinkStub' })
       .map((link) => String(link.props('to')))
-    expect(links).toContain('/audit/families/42')
-    expect(links).toContain('/audit/children/z-1')
-    expect(links).toContain('/audit/sponsors/77')
+    expect(links).toContain('/registry/families/42')
+    expect(links).toContain('/registry/children/z-1')
+    expect(links).toContain('/registry/sponsors/77')
     expect(wrapper.get('[data-testid="registry-total"]').text()).toContain('3')
   })
 

@@ -306,6 +306,103 @@ def _daily_admissions(
     return days, per_location
 
 
+#: Sponsor dropoff labels always present in the daily sponsor chart.
+_SPONSOR_DROPOFF_LABELS = ("Hancock", "Calumet", "Walmart", "Any Location")
+
+#: Sponsor dropoff spellings mapped to the fixed chart labels.
+_SPONSOR_DROPOFF_ALIASES = {
+    "hancock": "Hancock",
+    "tsa (hancock)": "Hancock",
+    "calumet": "Calumet",
+    "ccam (calumet)": "Calumet",
+    "walmart": "Walmart",
+    "any location": "Any Location",
+}
+
+
+def _normalize_dropoff(value: Any) -> str:
+    """Coerce one sponsor dropoff cell to a daily-chart label.
+
+    Unlike :func:`ccat.stats._normalize_location`, site-less sponsors
+    keep their own ``Any Location`` bucket instead of ``Unknown``.
+
+    Args:
+        value: Raw ``dropoff_location`` cell (may be null/blank).
+
+    Returns:
+        The fixed label for a known spelling, else the stripped label;
+        null/blank is ``Any Location``.
+    """
+    if value is None:
+        return "Any Location"
+    text = str(value).strip()
+    if not text:
+        return "Any Location"
+    return _SPONSOR_DROPOFF_ALIASES.get(text.lower(), text)
+
+
+def _sponsor_daily(sponsor: pl.DataFrame, today: date) -> "dict[str, Any]":
+    """Sum requested angels per sponsor dropoff day.
+
+    Every calendar day from the earliest sponsor ``created`` date
+    through ``today`` inclusive, zero-filled per dropoff label.
+
+    Args:
+        sponsor: The sponsor frame (``create``/``created``,
+            ``num_children``, ``dropoff_location``).
+        today: The report generation day (horizon end).
+
+    Returns:
+        ``{"days": [...], "series": [...]}``, empty when no sponsor has
+        a usable ``created`` timestamp.
+    """
+    stamped = sponsor
+    if "created" not in stamped.columns and "create" in stamped.columns:
+        stamped = stamped.rename({"create": "created"})
+    if "created" not in stamped.columns:
+        return {"days": [], "series": []}
+    stamped = stats_module._coerce_created(stamped, "sponsor").filter(
+        pl.col("created").is_not_null()
+    )
+    if stamped.is_empty():
+        return {"days": [], "series": []}
+    totals = (
+        stamped.with_columns(
+            pl.col("created").dt.truncate("1d").dt.date().alias("day"),
+            pl.col("dropoff_location")
+            .fill_null("")
+            .map_elements(_normalize_dropoff, return_dtype=pl.String)
+            .alias("label"),
+            pl.col("num_children")
+            .cast(pl.Int64, strict=False)
+            .fill_null(0)
+            .alias("angels"),
+        )
+        .group_by(["day", "label"])
+        .agg(pl.col("angels").sum())
+    )
+    first = stamped.select(pl.col("created").dt.date().min()).item()
+    end = today if today >= first else first
+    days = [
+        first + timedelta(days=offset)
+        for offset in range((end - first).days + 1)
+    ]
+    index = {day: position for position, day in enumerate(days)}
+    labels = list(_SPONSOR_DROPOFF_LABELS) + sorted(
+        set(totals["label"].to_list()) - set(_SPONSOR_DROPOFF_LABELS)
+    )
+    series = {label: [0] * len(days) for label in labels}
+    for row in totals.iter_rows(named=True):
+        series[row["label"]][index[row["day"]]] = row["angels"]
+    return {
+        "days": [day.isoformat() for day in days],
+        "series": [
+            {"label": label, "counts": counts}
+            for label, counts in series.items()
+        ],
+    }
+
+
 def _render_html(
     cfg: Config,
     *,
@@ -454,9 +551,10 @@ def _stats_payload(
     """Compute the report numbers without rendering any figure (§9.6).
 
     Replicates the calculations in :func:`_compute` (gender columns,
-    age counts, per-location table, sponsor totals) but skips the
-    matplotlib figures and HTML/PDF rendering, so the result can be
-    served as JSON.
+    age counts, per-location table, sponsor totals) plus the chart-only
+    per-gender/per-age breakdowns and the daily sponsor admissions
+    (:func:`_sponsor_daily`), but skips the matplotlib figures and
+    HTML/PDF rendering, so the result can be served as JSON.
 
     Args:
         enriched: The enriched child frame.
@@ -503,6 +601,24 @@ def _stats_payload(
         .sort("age_at_xmas")
         .iter_rows()
     }
+    location_labels = sorted(set(enriched["gift_pickup_location"].to_list()))
+    gender_locations = {
+        (row["gender_key"], row["gift_pickup_location"]): row["len"]
+        for row in enriched.group_by(["gender_key", "gift_pickup_location"])
+        .len()
+        .iter_rows(named=True)
+    }
+    age_genders = {
+        (row["age"], row["gender_key"]): row["len"]
+        for row in enriched.filter(pl.col("age_at_xmas").is_not_null())
+        .select(
+            pl.col("age_at_xmas").cast(pl.Int64).alias("age"),
+            pl.col("gender_key"),
+        )
+        .group_by(["age", "gender_key"])
+        .len()
+        .iter_rows(named=True)
+    }
     return {
         "generated": today.isoformat(),
         "mode": mode,
@@ -520,16 +636,29 @@ def _stats_payload(
                 for location, counts in per_location.items()
             ],
         },
+        "sponsor_daily": _sponsor_daily(sponsor, today),
         "genders": [
             {
                 "label": label,
                 "key": key,
                 "count": gender_counts[label],
+                "breakdown": {
+                    location: gender_locations.get((key, location), 0)
+                    for location in location_labels
+                },
             }
             for key, label in ((key, headers[key]) for key in gender_keys)
         ],
         "ages": [
-            {"age": age, "count": count} for age, count in age_counts.items()
+            {
+                "age": age,
+                "count": count,
+                "breakdown": {
+                    gender_key: age_genders.get((age, gender_key), 0)
+                    for gender_key in headers
+                },
+            }
+            for age, count in age_counts.items()
         ],
         "table": table_rows,
     }

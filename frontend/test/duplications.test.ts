@@ -99,7 +99,13 @@ function detail(
 }
 
 function seedSeason() {
-  useSessionStore().season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+  const session = useSessionStore()
+  session.season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+  session.me = {
+    username: 'lmboswell',
+    roles: ['auditor'],
+    csrf_token: 't',
+  }
 }
 
 beforeEach(() => setActivePinia(createPinia()))
@@ -118,7 +124,7 @@ describe('duplication list', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationListView, {
-      path: '/audit/duplications',
+      path: '/registry/duplications',
       setup: seedSeason,
     })
     await flushPromises()
@@ -135,7 +141,7 @@ describe('duplication list', () => {
     const groupLink = wrapper
       .findAllComponents({ name: 'RouterLinkStub' })
       .find((link) => link.text() === 'key-1')
-    expect(groupLink!.props('to')).toBe('/audit/duplications/g1')
+    expect(groupLink!.props('to')).toBe('/registry/duplications/g1')
     expect(wrapper.get('[data-testid="list-page"]').text()).toContain(
       'Page 1 of 1',
     )
@@ -155,7 +161,7 @@ describe('duplication list', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationListView, {
-      path: '/audit/duplications',
+      path: '/registry/duplications',
       setup: seedSeason,
     })
     await flushPromises()
@@ -194,7 +200,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -252,7 +258,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -313,7 +319,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -354,7 +360,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -397,7 +403,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -463,7 +469,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -509,7 +515,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -566,7 +572,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -605,7 +611,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -663,7 +669,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -686,7 +692,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -773,7 +779,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -839,7 +845,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: () => {
         seedSeason()
         const session = useSessionStore()
@@ -893,7 +899,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -924,7 +930,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -976,7 +982,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -1036,7 +1042,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -1074,7 +1080,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -1158,7 +1164,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -1262,7 +1268,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -1322,7 +1328,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -1331,7 +1337,7 @@ describe('duplication detail', () => {
     expect(r2Header!.text()).toContain('released — its own entry now')
     const link = r2Header!.findComponent({ name: 'RouterLinkStub' })
     expect(link.text()).toBe('Open its own row — still needs its own audit')
-    expect(link.props('to')).toBe('/audit/children/r2')
+    expect(link.props('to')).toBe('/registry/children/r2')
   })
 
   it('asks what to do with unsaved decisions before resolving the group', async () => {
@@ -1391,7 +1397,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -1462,13 +1468,13 @@ describe('duplication detail', () => {
             : undefined,
     ])
     const { wrapper, router } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
     expect(wrapper.get('h1').text()).toContain('key-1')
 
-    await router.push('/audit/duplications/g2')
+    await router.push('/registry/duplications/g2')
     await flushPromises()
 
     expect(
@@ -1505,7 +1511,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -1555,7 +1561,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -1610,7 +1616,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: () => {
         seedSeason()
         const session = useSessionStore()
@@ -1673,7 +1679,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: () => {
         seedSeason()
         const session = useSessionStore()
@@ -1715,7 +1721,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -1798,7 +1804,7 @@ describe('duplication detail', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -1880,7 +1886,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -1909,7 +1915,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -1982,7 +1988,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2028,7 +2034,7 @@ describe('duplication detail', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2130,7 +2136,7 @@ describe('duplication decision round trips', () => {
     async (entity) => {
       const group = statefulGroup(entity)
       const { wrapper } = await mountRouted(DuplicationDetailView, {
-        path: '/audit/duplications/g1',
+        path: '/registry/duplications/g1',
         setup: seedSeason,
       })
       await flushPromises()
@@ -2174,7 +2180,7 @@ describe('duplication decision round trips', () => {
     async (entity) => {
       const group = statefulGroup(entity)
       const { wrapper } = await mountRouted(DuplicationDetailView, {
-        path: '/audit/duplications/g1',
+        path: '/registry/duplications/g1',
         setup: seedSeason,
       })
       await flushPromises()
@@ -2224,7 +2230,7 @@ describe('duplication decision round trips', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2246,7 +2252,7 @@ describe('duplication kind', () => {
           : undefined,
     ])
     const { wrapper, router } = await mountRouted(DuplicationListView, {
-      path: '/audit/duplications',
+      path: '/registry/duplications',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2292,7 +2298,7 @@ describe('duplication kind', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationListView, {
-      path: '/audit/duplications?kind=angel_claim_conflict',
+      path: '/registry/duplications?kind=angel_claim_conflict',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2340,7 +2346,7 @@ describe('duplication kind', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1?kind=angel_claim_conflict',
+      path: '/registry/duplications/g1?kind=angel_claim_conflict',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2409,7 +2415,7 @@ describe('duplication merged current column', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2466,7 +2472,7 @@ describe('duplication merged current column', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2520,7 +2526,7 @@ describe('duplication merged current column', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2622,7 +2628,7 @@ describe('duplication merged current column', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2683,7 +2689,7 @@ describe('duplication merged current column', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2719,7 +2725,7 @@ describe('duplication merged current column', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2746,7 +2752,7 @@ describe('duplication merged current column', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2779,7 +2785,7 @@ describe('duplication merged current column', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2836,7 +2842,7 @@ describe('duplication merged current column', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2880,7 +2886,7 @@ describe('duplication merged current column', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2915,7 +2921,7 @@ describe('duplication merged current column', () => {
       },
     ])
     const { wrapper } = await mountRouted(DuplicationDetailView, {
-      path: '/audit/duplications/g1',
+      path: '/registry/duplications/g1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -2929,5 +2935,71 @@ describe('duplication merged current column', () => {
       (call) => (call[1] as RequestInit).method === 'PATCH',
     )
     expect(bodyOf(patch as unknown[])).toEqual({ first_name: 'Anne', dob: '2018-01-01' })
+  })
+})
+
+describe('duplication read-only gating', () => {
+  it('hides decisions, audit and saves from a read-only user', async () => {
+    mockRoutes([
+      (url) =>
+        url.includes('/duplications/g1')
+          ? jsonResponse(
+              200,
+              detail(
+                [
+                  member({ zite_record_id: 'r1', survivor: true }),
+                  member({
+                    zite_record_id: 'r2',
+                    survivor: false,
+                  }),
+                ],
+                { current: { first_name: 'Ann' }, current_row_key: 'r1' },
+              ),
+            )
+          : undefined,
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/registry/duplications/g1',
+      setup: () => {
+        const session = useSessionStore()
+        session.season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+        session.me = {
+          username: 'viewer',
+          roles: ['read_only'],
+          csrf_token: 't',
+        }
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="mark-audited"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="undo-audit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="not-duplicate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="ignore"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="save"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="save-children"]').exists()).toBe(false)
+    const firstName = wrapper.get('input[name="first_name"]')
+      .element as HTMLInputElement
+    expect(firstName.readOnly).toBe(true)
+    expect(firstName.value).toBe('Ann')
+  })
+
+  it('shows the audit controls to an auditor', async () => {
+    mockRoutes([
+      (url) =>
+        url.includes('/duplications/g1')
+          ? jsonResponse(200, detail([member({ zite_record_id: 'r1' })]))
+          : undefined,
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/registry/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="mark-audited"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="not-duplicate"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="ignore"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="save"]').exists()).toBe(true)
   })
 })

@@ -107,6 +107,9 @@ const canSend = computed(
 const canMarkDispatched = computed(() =>
   session.hasRole('coordinator', 'admin'),
 )
+// Packet generation enqueues a generate job, which the API restricts to
+// coordinators and admins.
+const canGenerate = computed(() => session.hasRole('coordinator', 'admin'))
 const jobProgress = computed(() =>
   activeJob.value ? progressOf(activeJob.value) : null,
 )
@@ -462,6 +465,7 @@ onUnmounted(() => {
 
     <template v-else-if="data">
       <DispatchGenerationBar
+        v-if="canGenerate"
         ref="generationBar"
         :totals="data.totals"
         :enqueueing="enqueueing"
@@ -486,6 +490,7 @@ onUnmounted(() => {
         :children="children"
         :can-send="canSend"
         :can-mark-dispatched="canMarkDispatched"
+        :can-generate="canGenerate"
         :mail-configured="data.mail_configured"
         style="margin-top: 1rem"
         @open-email="openEmail"

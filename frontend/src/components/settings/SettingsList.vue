@@ -161,7 +161,7 @@ function deleteLabel(index: number): string {
 .list-header h4 {
   margin: 0;
   font-size: 1rem;
-  color: #12324f;
+  color: var(--heading);
 }
 
 .list-header p {
@@ -175,7 +175,7 @@ function deleteLabel(index: number): string {
   padding: 0;
   max-height: 24rem;
   overflow-y: auto;
-  border: 1px solid #e2e8ee;
+  border: 1px solid var(--border);
   border-radius: 4px;
 }
 
@@ -184,7 +184,7 @@ function deleteLabel(index: number): string {
   align-items: center;
   gap: 0.5rem;
   padding: 0.45rem 0.6rem;
-  border-bottom: 1px solid #f0f2f5;
+  border-bottom: 1px solid var(--border);
 }
 
 .list-row:last-child {
@@ -200,7 +200,7 @@ function deleteLabel(index: number): string {
 .list-body.scalar input[type='number'] {
   font: inherit;
   padding: 0.35rem 0.5rem;
-  border: 1px solid #9aa7b4;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   min-width: 0;
 }

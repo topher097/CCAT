@@ -103,7 +103,7 @@ onMounted(() => {
 <style scoped>
 .settings-layout h1 {
   margin-top: 0;
-  color: #12324f;
+  color: var(--heading);
 }
 
 .file-path {
@@ -117,7 +117,7 @@ onMounted(() => {
 .file-path code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     'Liberation Mono', monospace;
-  background: #eef2f6;
+  background: var(--surface-alt);
   padding: 0.1rem 0.35rem;
   border-radius: 4px;
 }
@@ -129,8 +129,8 @@ onMounted(() => {
   gap: 0.75rem;
   padding: 0.75rem 0;
   margin-top: 1rem;
-  background: #f5f7fa;
-  border-top: 1px solid #d7dee6;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
 }
 
 .error-path {

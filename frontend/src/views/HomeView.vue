@@ -29,25 +29,25 @@ const ENTITY_CARDS = [
   {
     entity: 'child',
     label: 'Children',
-    to: '/audit/children',
+    to: '/registry/children',
     statuses: STATUSES,
   },
   {
     entity: 'family',
     label: 'Families',
-    to: '/audit/families',
+    to: '/registry/families',
     statuses: STATUSES,
   },
   {
     entity: 'sponsor',
     label: 'Sponsors',
-    to: '/audit/sponsors',
+    to: '/registry/sponsors',
     statuses: STATUSES,
   },
   {
     entity: 'duplication',
     label: 'Duplications',
-    to: '/audit/duplications',
+    to: '/registry/duplications',
     statuses: DUPLICATION_STATUSES,
   },
 ] as const
@@ -197,7 +197,7 @@ onUnmounted(() => overview.stopPolling())
         </RouterLink>
 
         <RouterLink
-          to="/audit"
+          to="/registry"
           class="card"
           style="text-decoration: none; color: inherit"
         >

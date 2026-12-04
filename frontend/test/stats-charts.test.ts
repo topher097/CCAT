@@ -67,6 +67,7 @@ describe('stats charts panel', () => {
     const wrapper = mountCharts()
     await flushPromises()
 
+    expect(wrapper.text()).toContain('Daily Angel Admissions')
     expect(wrapper.find('[data-testid="stats-daily"] svg').exists()).toBe(true)
     // Day 1: Site A 1 + Site B 2; day 2: Site A 2 only.
     expect(
@@ -79,6 +80,166 @@ describe('stats charts panel', () => {
       wrapper.findAll('[data-testid="stats-genders"] rect'),
     ).toHaveLength(2)
     expect(wrapper.findAll('[data-testid="stats-ages"] rect')).toHaveLength(2)
+    // Without breakdowns both distribution charts fall back to one block.
+    expect(
+      wrapper
+        .findAll('[data-testid="stats-gender-bar"]')
+        .map((bar) => bar.attributes('data-series')),
+    ).toEqual(['male', 'female'])
+    expect(
+      wrapper
+        .findAll('[data-testid="stats-age-bar"]')
+        .map((bar) => bar.attributes('data-series')),
+    ).toEqual(['all', 'all'])
+  })
+
+  it('renders a separate sponsor daily chart with independent toggles', async () => {
+    mockRoutes([
+      () =>
+        jsonResponse(200, {
+          ...SAMPLE,
+          sponsor_daily: {
+            days: ['2026-11-01', '2026-11-02'],
+            series: [
+              { label: 'Hancock', counts: [1, 0] },
+              { label: 'Calumet', counts: [0, 2] },
+            ],
+          },
+        }),
+    ])
+    const wrapper = mountCharts()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Daily Sponsor Admissions')
+    expect(
+      wrapper.find('[data-testid="stats-sponsor-daily"] svg').exists(),
+    ).toBe(true)
+    const segments = wrapper.findAll('[data-testid="stats-sponsor-segment"]')
+    expect(segments).toHaveLength(2)
+    expect(segments.map((bar) => bar.attributes('data-series'))).toEqual([
+      'Hancock',
+      'Calumet',
+    ])
+
+    await wrapper
+      .get('[data-testid="stats-sponsor-day"][data-day="2026-11-02"]')
+      .trigger('mouseenter')
+    expect(
+      wrapper.get('[data-testid="stats-sponsor-tooltip"]').text(),
+    ).toContain('Calumet: 2')
+
+    // Toggling the sponsor legend leaves the angel chart untouched.
+    await wrapper.get('[data-testid="Calumet"]').trigger('click')
+    expect(wrapper.findAll('[data-testid="stats-sponsor-segment"]')).toHaveLength(
+      1,
+    )
+    expect(wrapper.findAll('[data-testid="stats-daily-segment"]')).toHaveLength(
+      3,
+    )
+  })
+
+  it('hides the sponsor chart when sponsor_daily is absent', async () => {
+    mockRoutes([() => jsonResponse(200, SAMPLE)])
+    const wrapper = mountCharts()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="stats-sponsor-card"]').exists()).toBe(
+      false,
+    )
+    expect(
+      wrapper.find('[data-testid="stats-sponsor-daily"]').exists(),
+    ).toBe(false)
+  })
+
+  it('stacks gender bars by location with toggleable legend chips', async () => {
+    mockRoutes([
+      () =>
+        jsonResponse(200, {
+          ...SAMPLE,
+          genders: [
+            {
+              label: 'Males',
+              key: 'male',
+              count: 3,
+              breakdown: { Hancock: 2, Calumet: 1 },
+            },
+            {
+              label: 'Females',
+              key: 'female',
+              count: 2,
+              breakdown: { Hancock: 2 },
+            },
+          ],
+        }),
+    ])
+    const wrapper = mountCharts()
+    await flushPromises()
+
+    const segments = wrapper.findAll('[data-testid="stats-gender-bar"]')
+    expect(segments).toHaveLength(3)
+    expect(segments.map((bar) => bar.attributes('data-series'))).toEqual([
+      'Hancock',
+      'Calumet',
+      'Hancock',
+    ])
+    // First palette slot is the light/dark-safe blue (was #12324f, invisible on
+    // the dark surface).
+    expect(segments[0]!.attributes('fill')).toBe('#4a86c8')
+    expect(segments[1]!.attributes('fill')).toBe('#2f6f8f')
+
+    await wrapper.get('[data-testid="gender-Hancock"]').trigger('click')
+    const remaining = wrapper.findAll('[data-testid="stats-gender-bar"]')
+    expect(remaining.map((bar) => bar.attributes('data-series'))).toEqual([
+      'Calumet',
+    ])
+  })
+
+  it('stacks age bars by gender with fixed segment colors', async () => {
+    mockRoutes([
+      () =>
+        jsonResponse(200, {
+          ...SAMPLE,
+          ages: [
+            { age: 4, count: 3, breakdown: { male: 2, female: 1 } },
+            { age: 5, count: 2, breakdown: { unspecified: 2 } },
+          ],
+        }),
+    ])
+    const wrapper = mountCharts()
+    await flushPromises()
+
+    const segments = wrapper.findAll('[data-testid="stats-age-bar"]')
+    expect(segments).toHaveLength(3)
+    expect(segments.map((bar) => bar.attributes('data-series'))).toEqual([
+      'male',
+      'female',
+      'unspecified',
+    ])
+    expect(segments[0]!.attributes('fill')).toBe('#2f6f8f')
+    expect(segments[1]!.attributes('fill')).toBe('#d9822b')
+    expect(segments[2]!.attributes('fill')).toBe('#b08968')
+
+    const legend = wrapper.get('[data-testid="stats-age-legend"]')
+    const entries = legend.findAll('[data-testid^="age-"]')
+    expect(entries.map((chip) => chip.text())).toEqual([
+      'Male',
+      'Female',
+      'Non-binary',
+      'Unspecified',
+    ])
+    expect(entries[0]!.get('.swatch').attributes('style')).toContain(
+      'rgb(47, 111, 143)',
+    )
+  })
+
+  it('hides the age legend while the bars do not stack', async () => {
+    mockRoutes([() => jsonResponse(200, SAMPLE)])
+    const wrapper = mountCharts()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="stats-age-legend"]').exists()).toBe(
+      false,
+    )
   })
 
   it('toggles a location off its segments and tooltip', async () => {

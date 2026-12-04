@@ -189,14 +189,14 @@ function freeLabel(entry: AiModel): string {
 }
 .error {
   margin: 0;
-  color: #a33;
+  color: var(--danger);
 }
 .reply {
   margin: 0;
   padding: 0.6rem;
-  border: 1px solid #d5dde5;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: #f7f9fb;
+  background: var(--surface-alt);
   white-space: pre-wrap;
   font-size: 0.9rem;
 }

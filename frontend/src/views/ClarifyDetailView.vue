@@ -28,6 +28,10 @@ const session = useSessionStore()
 
 const familyId = computed(() => String(route.params.familyId ?? ''))
 const seasonName = computed(() => session.season?.name ?? '')
+/** Draft edits and contact flags need the auditor role. */
+const canAudit = computed(() => session.hasRole('auditor'))
+/** Regenerate and export enqueue coordinator-only jobs. */
+const canEnqueue = computed(() => session.hasRole('coordinator', 'admin'))
 
 const family = ref<ClarifyFamily | null>(null)
 const loading = ref(false)
@@ -343,6 +347,7 @@ onMounted(() => void load())
         <h1 style="margin: 0">Family {{ family.family_id }}</h1>
         <div class="status-line">
           <button
+            v-if="canEnqueue"
             type="button"
             :disabled="jobBusy"
             data-testid="clarify-export"
@@ -351,6 +356,7 @@ onMounted(() => void load())
             Export CSV
           </button>
           <button
+            v-if="canEnqueue"
             type="button"
             :disabled="jobBusy"
             data-testid="regenerate-draft"
@@ -377,7 +383,10 @@ onMounted(() => void load())
           <button
             type="button"
             :aria-pressed="family.contacted"
-            :disabled="contactBusy !== null"
+            :disabled="!canAudit || contactBusy !== null"
+            :title="
+              !canAudit ? 'Contact tracking needs the auditor role.' : undefined
+            "
             data-testid="toggle-contacted"
             @click="toggle('contacted')"
           >
@@ -386,7 +395,10 @@ onMounted(() => void load())
           <button
             type="button"
             :aria-pressed="family.replied"
-            :disabled="contactBusy !== null"
+            :disabled="!canAudit || contactBusy !== null"
+            :title="
+              !canAudit ? 'Contact tracking needs the auditor role.' : undefined
+            "
             data-testid="toggle-replied"
             @click="toggle('replied')"
           >
@@ -417,7 +429,7 @@ onMounted(() => void load())
           <tbody>
             <tr v-for="row in children" :key="String(row.zite_record_id)">
               <td>
-                <RouterLink :to="`/audit/children/${row.zite_record_id}`">
+                <RouterLink :to="`/registry/children/${row.zite_record_id}`">
                   {{ row.angel_id ?? row.zite_record_id }}
                 </RouterLink>
               </td>
@@ -443,7 +455,7 @@ onMounted(() => void load())
             <span v-if="draft" class="muted">v{{ draft.version }}</span>
           </h2>
           <button
-            v-if="draft && !editing"
+            v-if="draft && !editing && canAudit"
             type="button"
             data-testid="edit-draft"
             @click="editing = true"

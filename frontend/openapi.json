@@ -4805,6 +4805,30 @@
         "title": "ManualReleaseRequest",
         "type": "object"
       },
+      "MePatch": {
+        "additionalProperties": false,
+        "description": "Self-service patch of the current account's UI theme.\n\n``theme`` is the only patchable field; ``None`` clears the stored\nchoice back to the system default.  An omitted field leaves the\nstored theme unchanged.",
+        "properties": {
+          "theme": {
+            "anyOf": [
+              {
+                "enum": [
+                  "light",
+                  "dark",
+                  "system"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme"
+          }
+        },
+        "title": "MePatch",
+        "type": "object"
+      },
       "MeView": {
         "additionalProperties": true,
         "description": "The session status: identity plus CSRF token when signed in (\u00a78).\n\n``authenticated=False`` is the anonymous answer (200, not 401), so\nthe SPA's session probe never produces 401 log noise on a cold\nload or on the login page.",
@@ -4831,6 +4855,22 @@
             },
             "title": "Roles",
             "type": "array"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "enum": [
+                  "light",
+                  "dark",
+                  "system"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme"
           },
           "username": {
             "anyOf": [
@@ -5069,6 +5109,13 @@
             "title": "Age",
             "type": "integer"
           },
+          "breakdown": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Breakdown",
+            "type": "object"
+          },
           "count": {
             "default": 0,
             "title": "Count",
@@ -5187,6 +5234,9 @@
             "title": "Season",
             "type": "string"
           },
+          "sponsor_daily": {
+            "$ref": "#/components/schemas/StatsDaily"
+          },
           "sponsors": {
             "default": 0,
             "title": "Sponsors",
@@ -5213,6 +5263,13 @@
         "additionalProperties": true,
         "description": "One gender bucket count (display header + table cell key).",
         "properties": {
+          "breakdown": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Breakdown",
+            "type": "object"
+          },
           "count": {
             "default": 0,
             "title": "Count",
@@ -5790,6 +5847,46 @@
           }
         },
         "summary": "Me",
+        "tags": [
+          "auth"
+        ]
+      },
+      "patch": {
+        "description": "Update the current account's UI theme (self-service only).\n\nArgs:\n    body: The theme patch; ``None`` clears the stored choice back\n        to the system default, an omitted field leaves it alone.\n    request: The current request.\n    user: The authenticated identity.\n    _csrf: CSRF guard.\n\nReturns:\n    The refreshed identity view.\n\nRaises:\n    ApiError: 401 unauthenticated; 403 bad/missing CSRF header;\n        404 when the account row is missing.",
+        "operationId": "patch_me_api_v1_auth_me_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Me",
         "tags": [
           "auth"
         ]

@@ -58,7 +58,7 @@ async function mountEditor(
   embedded = false,
 ) {
   const { wrapper } = await mountRouted(EntityEditor, {
-    path: `/audit/${entity === 'child' ? 'children' : entity === 'family' ? 'families' : 'sponsors'}/${key}`,
+    path: `/registry/${entity === 'child' ? 'children' : entity === 'family' ? 'families' : 'sponsors'}/${key}`,
     props: { entity, entityKey: key, embedded },
     setup: () => {
       const session = useSessionStore()
@@ -67,12 +67,12 @@ async function mountEditor(
         name: '2026',
         xmas_date: '2026-12-25',
       }
-      if (admin) {
-        session.me = {
-          username: 'cmendres',
-          roles: ['admin', 'coordinator', 'auditor'],
-          csrf_token: 't',
-        }
+      session.me = {
+        username: admin ? 'cmendres' : 'lmboswell',
+        roles: admin
+          ? ['admin', 'coordinator', 'auditor']
+          : ['auditor'],
+        csrf_token: 't',
       }
     },
   })
@@ -346,8 +346,8 @@ describe('entity editor', () => {
     expect(block.text()).toContain('Children in family: 2')
     const link = wrapper
       .findAllComponents({ name: 'RouterLinkStub' })
-      .find((candidate) => String(candidate.props('to')).startsWith('/audit/families/'))
-    expect(link!.props('to')).toBe('/audit/families/1')
+      .find((candidate) => String(candidate.props('to')).startsWith('/registry/families/'))
+    expect(link!.props('to')).toBe('/registry/families/1')
   })
 
   it('blocks auditing a row whose duplicate group still awaits audit', async () => {
@@ -374,8 +374,8 @@ describe('entity editor', () => {
     ).toContain('has not been audited')
     const link = wrapper
       .findAllComponents({ name: 'RouterLinkStub' })
-      .find((candidate) => String(candidate.props('to')).startsWith('/audit/duplications/'))
-    expect(link!.props('to')).toBe('/audit/duplications/g7')
+      .find((candidate) => String(candidate.props('to')).startsWith('/registry/duplications/'))
+    expect(link!.props('to')).toBe('/registry/duplications/g7')
     expect(
       (wrapper.get('[data-testid="mark-audited"]').element as HTMLButtonElement)
         .disabled,
@@ -967,7 +967,7 @@ describe('progress to next on audit', () => {
       },
     ])
     const { wrapper, router } = await mountRouted(EntityEditor, {
-      path: '/audit/children/c1',
+      path: '/registry/children/c1',
       props: { entity: 'child', entityKey: 'c1' },
       setup: () => {
         useSessionStore().season = {
@@ -979,6 +979,12 @@ describe('progress to next on audit', () => {
           useSessionStore().me = {
             username: 'cmendres',
             roles: ['admin', 'coordinator', 'auditor'],
+            csrf_token: 't',
+          }
+        } else {
+          useSessionStore().me = {
+            username: 'lmboswell',
+            roles: ['auditor'],
             csrf_token: 't',
           }
         }
@@ -1004,7 +1010,7 @@ describe('progress to next on audit', () => {
     await flushPromises()
 
     expect(bodyOf(patchCall(fetchMock)!)).toEqual({ status: 'audited' })
-    expect(router.currentRoute.value.path).toBe('/audit/children/c2')
+    expect(router.currentRoute.value.path).toBe('/registry/children/c2')
     expect(confirm).not.toHaveBeenCalled()
     confirm.mockRestore()
   })
@@ -1021,7 +1027,7 @@ describe('progress to next on audit', () => {
     await flushPromises()
 
     expect(bodyOf(patchCall(fetchMock)!)).toEqual({ status: 'audited' })
-    expect(router.currentRoute.value.path).toBe('/audit/children/c1')
+    expect(router.currentRoute.value.path).toBe('/registry/children/c1')
   })
 
   it('stays on the last entry and never advances on a conflict', async () => {
@@ -1048,13 +1054,19 @@ describe('progress to next on audit', () => {
       },
     ])
     const { wrapper, router } = await mountRouted(EntityEditor, {
-      path: '/audit/children/c1',
+      path: '/registry/children/c1',
       props: { entity: 'child', entityKey: 'c1' },
       setup: () => {
-        useSessionStore().season = {
+        const session = useSessionStore()
+        session.season = {
           id: 1,
           name: '2026',
           xmas_date: '2026-12-25',
+        }
+        session.me = {
+          username: 'lmboswell',
+          roles: ['auditor'],
+          csrf_token: 't',
         }
       },
     })
@@ -1064,7 +1076,7 @@ describe('progress to next on audit', () => {
     await wrapper.get('[data-testid="mark-audited"]').trigger('click')
     await flushPromises()
     expect(bodyOf(patchCall(fetchMock)!)).toEqual({ status: 'audited' })
-    expect(router.currentRoute.value.path).toBe('/audit/children/c1')
+    expect(router.currentRoute.value.path).toBe('/registry/children/c1')
 
     // A stale version (conflict) aborts the advance too.
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
@@ -1072,7 +1084,7 @@ describe('progress to next on audit', () => {
     await wrapper.get('[data-testid="mark-audited"]').trigger('click')
     await wrapper.get('[data-testid="confirm"]').trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/audit/children/c1')
+    expect(router.currentRoute.value.path).toBe('/registry/children/c1')
     expect(wrapper.find('[data-testid="conflict-panel"]').exists()).toBe(true)
     confirm.mockRestore()
   })
@@ -1098,7 +1110,7 @@ describe('progress to next on audit', () => {
       },
     ])
     const { wrapper, router } = await mountRouted(EntityEditor, {
-      path: '/audit/children/c1',
+      path: '/registry/children/c1',
       props: { entity: 'child', entityKey: 'c1', embedded: true },
       setup: () => {
         useSessionStore().season = {
@@ -1113,6 +1125,46 @@ describe('progress to next on audit', () => {
     // Embedded renders no auto-advance checkbox and no neighbour chips.
     expect(wrapper.find('[data-testid="auto-advance"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="next-entry"]').exists()).toBe(false)
-    expect(router.currentRoute.value.path).toBe('/audit/children/c1')
+    expect(router.currentRoute.value.path).toBe('/registry/children/c1')
+  })
+
+  it('hides the write controls from a read-only user but keeps the values', async () => {
+    mockRoutes([
+      (url) =>
+        url.includes('/children/c1') ? jsonResponse(200, childDetail()) : undefined,
+    ])
+    const { wrapper } = await mountRouted(EntityEditor, {
+      path: '/registry/children/c1',
+      props: { entity: 'child', entityKey: 'c1' },
+      setup: () => {
+        const session = useSessionStore()
+        session.season = {
+          id: 1,
+          name: '2026',
+          xmas_date: '2026-12-25',
+        }
+        session.me = {
+          username: 'viewer',
+          roles: ['read_only'],
+          csrf_token: 't',
+        }
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="editor-readonly"]').text()).toContain(
+      'Read-only',
+    )
+    expect(wrapper.find('[data-testid="save"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="mark-audited"]').exists()).toBe(false)
+    expect(
+      wrapper.find('[data-testid="mark-audited-bottom"]').exists(),
+    ).toBe(false)
+    expect(wrapper.find('[data-testid="ignore-toggle"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="mark-duplicate"]').exists()).toBe(false)
+    const firstName = wrapper.get('input[name="first_name"]')
+      .element as HTMLInputElement
+    expect(firstName.disabled).toBe(true)
+    expect(firstName.value).toBe('Ann')
   })
 })

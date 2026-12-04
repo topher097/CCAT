@@ -34,7 +34,7 @@ function show(value: unknown): string {
     class="card diff-changed"
     role="alert"
     data-testid="conflict-panel"
-    style="border-color: #b05c12"
+    style="border-color: var(--clarify-border)"
   >
     <h2 style="margin-top: 0">Save conflict — someone else changed this row</h2>
     <p>

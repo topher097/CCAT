@@ -82,6 +82,9 @@ const open = ref(false)
 /** Whether this command carries the global AI screening flag. */
 const hasGlobalAiFlag = computed(() => props.command === 'screen')
 
+/** Runs are enqueued as jobs: only coordinators and admins may run them. */
+const canRun = computed(() => session.hasRole('coordinator', 'admin'))
+
 /** Load the global AI screening flag and the caller's right to change it. */
 async function loadSettings(): Promise<void> {
   if (!hasGlobalAiFlag.value) return
@@ -247,6 +250,10 @@ async function enqueue(): Promise<void> {
     </button>
     <h2 v-else style="margin-top: 0">{{ heading }}</h2>
     <div v-if="!props.collapsible || open">
+    <p v-if="!canRun" class="muted" data-testid="run-readonly">
+      Read-only: you need the coordinator or admin role to run this.
+    </p>
+    <div v-else>
       <p class="muted">{{ SCOPE[props.command] }}</p>
 
     <fieldset
@@ -441,6 +448,7 @@ async function enqueue(): Promise<void> {
       @cancel="confirmOpen = false"
     />
     </div>
+    </div>
   </form>
 </template>
 
@@ -463,6 +471,6 @@ async function enqueue(): Promise<void> {
 
 .run-toggle-chevron {
   font-size: 0.9rem;
-  color: #6b7a88;
+  color: var(--muted);
 }
 </style>

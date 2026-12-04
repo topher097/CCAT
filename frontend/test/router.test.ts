@@ -78,14 +78,15 @@ describe('router map', () => {
       expect.arrayContaining([
         '/',
         '/login',
-        '/audit',
-        '/audit/sponsors',
-        '/audit/sponsors/:id',
-        '/audit/families',
-        '/audit/families/:id',
-        '/audit/families/:familyId/children/:childId',
-        '/audit/children',
-        '/audit/children/:id',
+        '/registry',
+        '/registry/sponsors',
+        '/registry/sponsors/:id',
+        '/registry/families',
+        '/registry/families/:id',
+        '/registry/families/:familyId/children/:childId',
+        '/registry/children',
+        '/registry/children/:id',
+        '/audit/:rest(.*)*',
         '/match',
         '/generate',
         '/stats',
@@ -105,9 +106,30 @@ describe('router map', () => {
     authenticated()
     const router = createAppRouter()
     await router.push('/acquire')
-    expect(router.currentRoute.value.path).toBe('/audit')
+    expect(router.currentRoute.value.path).toBe('/registry')
     await router.push('/screen')
-    expect(router.currentRoute.value.path).toBe('/audit')
+    expect(router.currentRoute.value.path).toBe('/registry')
+  })
+
+  it('renders the registry landing at /registry', async () => {
+    authenticated()
+    const router = createAppRouter()
+    await router.push('/registry')
+    expect(router.currentRoute.value.name).toBe('registry')
+    expect(router.currentRoute.value.path).toBe('/registry')
+  })
+
+  it('redirects old /audit addresses to /registry and keeps the query', async () => {
+    authenticated()
+    const router = createAppRouter()
+
+    await router.push('/audit')
+    expect(router.currentRoute.value.path).toBe('/registry')
+
+    await router.push('/audit/sponsors/42?status=audited&q=ada')
+    expect(router.currentRoute.value.path).toBe('/registry/sponsors/42')
+    expect(router.currentRoute.value.query.status).toBe('audited')
+    expect(router.currentRoute.value.query.q).toBe('ada')
   })
 
   it('redirects the old manual matching address to the match page', async () => {
@@ -121,9 +143,9 @@ describe('router map', () => {
   it('redirects unauthenticated users to /login with a redirect', async () => {
     unauthenticated()
     const router = createAppRouter()
-    await router.push('/audit/sponsors')
+    await router.push('/registry/sponsors')
     expect(router.currentRoute.value.path).toBe('/login')
-    expect(router.currentRoute.value.query.redirect).toBe('/audit/sponsors')
+    expect(router.currentRoute.value.query.redirect).toBe('/registry/sponsors')
   })
 
   it('allows /login without a session', async () => {
@@ -143,8 +165,8 @@ describe('router map', () => {
   it('keeps an authenticated user on the requested route', async () => {
     authenticated()
     const router = createAppRouter()
-    await router.push('/audit/children')
-    expect(router.currentRoute.value.path).toBe('/audit/children')
+    await router.push('/registry/children')
+    expect(router.currentRoute.value.path).toBe('/registry/children')
   })
 
   it('redirects non-admins away from /admin', async () => {
@@ -168,19 +190,19 @@ describe('router map', () => {
   it('blocks navigation while a form is dirty unless confirmed', async () => {
     authenticated()
     const router = createAppRouter()
-    await router.push('/audit/sponsors')
+    await router.push('/registry/sponsors')
     setDirty(true)
 
     const confirm = vi.fn(() => false)
     vi.stubGlobal('confirm', confirm)
-    await router.push('/audit/families')
-    expect(router.currentRoute.value.path).toBe('/audit/sponsors')
+    await router.push('/registry/families')
+    expect(router.currentRoute.value.path).toBe('/registry/sponsors')
     expect(confirm).toHaveBeenCalledOnce()
     expect(formDirty.value).toBe(true)
 
     confirm.mockReturnValue(true)
-    await router.push('/audit/families')
-    expect(router.currentRoute.value.path).toBe('/audit/families')
+    await router.push('/registry/families')
+    expect(router.currentRoute.value.path).toBe('/registry/families')
     expect(formDirty.value).toBe(false)
   })
 })
@@ -212,7 +234,7 @@ describe('session expiry handling', () => {
     const push = vi.fn()
     const router = {
       currentRoute: {
-        value: { path: '/audit', fullPath: '/audit' },
+        value: { path: '/registry', fullPath: '/registry' },
       },
       push,
     } as unknown as Router
@@ -223,7 +245,7 @@ describe('session expiry handling', () => {
     expect(session.loginError).toBeNull()
     expect(push).toHaveBeenCalledWith({
       path: '/login',
-      query: { redirect: '/audit' },
+      query: { redirect: '/registry' },
     })
   })
 

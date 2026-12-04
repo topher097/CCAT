@@ -7,10 +7,15 @@ import type { ManualMatchFamilyCard } from '../api/manual-match'
 import { formatTime } from '../utils/format'
 import ChildSummary from './ChildSummary.vue'
 
-const props = defineProps<{
-  card: ManualMatchFamilyCard
-  selected: Set<string>
-}>()
+const props = withDefaults(
+  defineProps<{
+    card: ManualMatchFamilyCard
+    selected: Set<string>
+    /** Releasing a hold writes to the row; only coordinators may. */
+    canReleaseHold?: boolean
+  }>(),
+  { canReleaseHold: true },
+)
 
 const emit = defineEmits<{
   toggle: [id: string]
@@ -156,6 +161,7 @@ const hold = computed(() =>
         {{ formatTime(hold.created_at) }}: “{{ hold.note }}”
       </p>
       <button
+        v-if="props.canReleaseHold"
         type="button"
         data-testid="release-hold"
         @click="emit('releaseHold', card.family_id)"
@@ -220,27 +226,27 @@ const hold = computed(() =>
 /* The family number: square, dark and monospaced so it reads as an ID, not a status. */
 .family-id {
   padding: 0.1rem 0.5rem;
-  border-color: #12324f;
+  border-color: var(--header-bg);
   border-radius: 4px;
-  background: #12324f;
-  color: #fff;
+  background: var(--header-bg);
+  color: var(--header-fg);
   font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
   font-size: 0.9rem;
   font-weight: 700;
 }
 
 .family-id:hover {
-  background: #1d4d78;
+  filter: brightness(1.25);
 }
 
 .family-id:focus-visible {
-  outline: 2px solid #0b5cad;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
 .badge.audit-unset {
   border-style: dashed;
-  color: #5c6b7a;
+  color: var(--muted);
   background: transparent;
 }
 
@@ -251,9 +257,9 @@ const hold = computed(() =>
 }
 
 .hold {
-  border: 1px solid #9e2b25;
+  border: 1px solid var(--bad-border);
   border-radius: 4px;
-  background: #f8dedc;
+  background: var(--bad-bg);
   padding: 0.4rem 0.6rem;
   margin-top: 0.5rem;
 }
@@ -265,6 +271,6 @@ const hold = computed(() =>
 .family-warnings {
   margin: 0.4rem 0 0;
   padding-left: 1.1rem;
-  color: #9a5b12;
+  color: var(--warn-fg);
 }
 </style>

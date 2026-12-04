@@ -11,7 +11,7 @@ session yet; the rate limiter protects them.
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, field_validator, Field
@@ -30,15 +30,17 @@ from ccat.api.auth import (
     require_csrf,
     verify_otp_code,
 )
-from ccat.api.dto import MeView
+from ccat.api.dto import MePatch, MeView
 from ccat.api.errors import ApiError
 from ccat.api.routes.dispatch import _transport
 from ccat.db.models import LoginCode
+from ccat.db.models import User
 from ccat.db.models import Session as SessionRow
 from ccat.mail import MailError
 from ccat.services.ports import SendRequest
 
 if TYPE_CHECKING:
+    from ccat.api.dto import Theme
     from ccat.config import Config
     from ccat.db.uow import UnitOfWork
 
@@ -532,11 +534,58 @@ async def me(request: Request) -> MeView:
         user = await current_user(request)
     except ApiError:
         return MeView(authenticated=False)
+    uow: UnitOfWork = request.app.state.uow
+    theme: Theme | None = None
+    async with uow.session() as session:
+        row = await session.get(User, user.id)
+        if row is not None:
+            theme = cast("Theme | None", row.theme)
     return MeView(
         authenticated=True,
         username=user.username,
         roles=user.roles,
         csrf_token=user.csrf_token,
+        theme=theme,
+    )
+
+
+@router.patch("/me", response_model=MeView)
+async def patch_me(
+    body: MePatch,
+    request: Request,
+    user: AuthUser = Depends(current_user),
+    _csrf: None = Depends(require_csrf),
+) -> MeView:
+    """Update the current account's UI theme (self-service only).
+
+    Args:
+        body: The theme patch; ``None`` clears the stored choice back
+            to the system default, an omitted field leaves it alone.
+        request: The current request.
+        user: The authenticated identity.
+        _csrf: CSRF guard.
+
+    Returns:
+        The refreshed identity view.
+
+    Raises:
+        ApiError: 401 unauthenticated; 403 bad/missing CSRF header;
+            404 when the account row is missing.
+    """
+    uow: UnitOfWork = request.app.state.uow
+    async with uow.session() as session:
+        row = await session.get(User, user.id)
+        if row is None:
+            raise ApiError(404, "not_found", "account not found")
+        if "theme" in body.model_fields_set:
+            row.theme = body.theme
+        theme = cast("Theme | None", row.theme)
+    return MeView(
+        authenticated=True,
+        username=user.username,
+        roles=user.roles,
+        csrf_token=user.csrf_token,
+        theme=theme,
     )
 
 

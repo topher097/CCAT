@@ -14,7 +14,13 @@ import type {
 import { bodyOf, jsonResponse, mockRoutes, mountRouted } from './helpers'
 
 function withSeason(): void {
-  useSessionStore().season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+  const session = useSessionStore()
+  session.season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+  session.me = {
+    username: 'coord',
+    roles: ['coordinator'],
+    csrf_token: 'csrf',
+  }
 }
 
 /** A session that may enqueue a run (the API's coordinator/admin rule). */
@@ -1120,10 +1126,23 @@ describe('automatic matcher', () => {
   })
 
   it('hides the button from a role that may not run it', async () => {
-    const { wrapper } = await mountPage([
+    mockRoutes([
       poolHandler(() => pool([family()])),
       sponsorsHandler([sponsor()]),
     ])
+    const { wrapper } = await mountRouted(MatchView, {
+      path: SHOPPING_PATH,
+      setup: () => {
+        const session = useSessionStore()
+        session.season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+        session.me = {
+          username: 'viewer',
+          roles: ['read_only'],
+          csrf_token: 't',
+        }
+      },
+    })
+    await flushPromises()
 
     expect(wrapper.find('[data-testid="run-automatic-match"]').exists()).toBe(false)
     expect(wrapper.get('h1').text()).toBe('Match')
@@ -1151,5 +1170,36 @@ describe('automatic matcher', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]!.text()).toContain('unmatched_family')
     expect(rows[0]!.text()).toContain('no sponsor capacity')
+  })
+})
+
+describe('match read-only gating', () => {
+  it('hides the assignment and run controls from a user without a write role', async () => {
+    mockRoutes([
+      poolHandler(() => pool([family()])),
+      sponsorsHandler([sponsor()]),
+    ])
+    const { wrapper } = await mountRouted(MatchView, {
+      path: SHOPPING_PATH,
+      setup: () => {
+        const session = useSessionStore()
+        session.season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+        session.me = {
+          username: 'viewer',
+          roles: ['read_only'],
+          csrf_token: 't',
+        }
+      },
+    })
+    await flushPromises()
+
+    expect(
+      wrapper.find('[data-testid="run-automatic-match"]').exists(),
+    ).toBe(false)
+    expect(wrapper.find('[data-testid="regenerate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="run-trigger"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="assign"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="release"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="hold-family"]').exists()).toBe(false)
   })
 })

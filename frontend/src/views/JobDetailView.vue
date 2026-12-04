@@ -23,6 +23,7 @@ import {
   type Job,
 } from '../api/jobs'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import { useSessionStore } from '../stores/session'
 import { formatTime } from '../utils/format'
 import { jobStatusClass } from '../utils/status'
 
@@ -45,6 +46,9 @@ const SCROLL_BOTTOM_THRESHOLD = 12
 
 const route = useRoute()
 const jobId = computed(() => String(route.params.id ?? ''))
+const session = useSessionStore()
+/** Cancelling a job needs the coordinator role. */
+const canCancelRole = computed(() => session.hasRole('coordinator', 'admin'))
 
 const job = ref<Job | null>(null)
 const events = ref<JobEvent[]>([])
@@ -64,6 +68,7 @@ const progress = computed(() => (job.value ? progressOf(job.value) : {}))
 const partial = computed(() => (job.value ? isPartialFailure(job.value) : false))
 const canCancel = computed(
   () =>
+    canCancelRole.value &&
     job.value !== null &&
     ['queued', 'running'].includes(job.value.status) &&
     !job.value.cancel_requested,
@@ -167,12 +172,12 @@ const resultLinks = computed<{ label: string; to: string }[]>(() => {
   const links: { label: string; to: string }[] = []
   if (jobValue.job_type === 'match') {
     for (const id of ids('unmatched_family_ids')) {
-      links.push({ label: `Unmatched family ${id}`, to: `/audit/families/${id}` })
+      links.push({ label: `Unmatched family ${id}`, to: `/registry/families/${id}` })
     }
     for (const id of ids('unmatched_sponsor_ids')) {
       links.push({
         label: `Unmatched sponsor ${id}`,
-        to: `/audit/sponsors/${id}`,
+        to: `/registry/sponsors/${id}`,
       })
     }
     if (result.run_id !== undefined && result.run_id !== null) {
@@ -180,7 +185,7 @@ const resultLinks = computed<{ label: string; to: string }[]>(() => {
     }
   } else if (jobValue.job_type === 'screen') {
     for (const id of ids('ai_failed')) {
-      links.push({ label: `Unscreened child ${id}`, to: `/audit/children/${id}` })
+      links.push({ label: `Unscreened child ${id}`, to: `/registry/children/${id}` })
     }
   } else if (jobValue.job_type === 'clarify_generate') {
     for (const id of ids('failed_family_ids')) {
@@ -193,7 +198,7 @@ const resultLinks = computed<{ label: string; to: string }[]>(() => {
   } else if (jobValue.job_type === 'clarify_export') {
     links.push({ label: 'Clarification artifacts', to: '/clarify' })
   } else if (jobValue.job_type === 'acquire') {
-    links.push({ label: 'Audit rows from the new snapshot', to: '/audit' })
+    links.push({ label: 'Audit rows from the new snapshot', to: '/registry' })
   }
   return links
 })
@@ -378,7 +383,7 @@ onUnmounted(() => {
           <section
             v-if="job.error"
             class="card"
-            style="margin-top: 1rem; border-color: #b3261e"
+            style="margin-top: 1rem; border-color: var(--danger-border)"
             role="alert"
             data-testid="job-error-detail"
           >
@@ -522,7 +527,7 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.9rem 1rem;
-  border-bottom: 1px solid #d7dee6;
+  border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
 
@@ -573,11 +578,11 @@ onUnmounted(() => {
   grid-template-columns: 5rem 4rem 7rem 1fr;
   gap: 0.6rem;
   padding: 0.15rem 0;
-  border-bottom: 1px solid #f0f2f5;
+  border-bottom: 1px solid var(--border);
 }
 
 .job-log-time {
-  color: #5c6b7a;
+  color: var(--muted);
 }
 
 .job-log-level {
@@ -586,19 +591,19 @@ onUnmounted(() => {
 }
 
 .job-log-level.log-level-error {
-  color: #8c1c16;
+  color: var(--danger);
 }
 
 .job-log-level.log-level-warning {
-  color: #9a7b12;
+  color: var(--warn-fg);
 }
 
 .job-log-level.log-level-info {
-  color: #1c2530;
+  color: var(--fg);
 }
 
 .job-log-level.log-level-debug {
-  color: #8a99a8;
+  color: var(--muted);
 }
 
 .job-log-logger {
@@ -616,7 +621,7 @@ onUnmounted(() => {
   margin: 0.5rem 0 0;
   padding: 0.4rem 0;
   text-align: center;
-  border-top: 1px dashed #d7dee6;
+  border-top: 1px dashed var(--border);
   font-size: 0.78rem;
 }
 

@@ -54,7 +54,13 @@ function family(overrides: Record<string, unknown> = {}) {
 }
 
 function withSeason(): void {
-  useSessionStore().season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+  const session = useSessionStore()
+  session.season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+  session.me = {
+    username: 'lmboswell',
+    roles: ['auditor', 'coordinator'],
+    csrf_token: 't',
+  }
 }
 
 beforeEach(() => {
@@ -349,5 +355,39 @@ describe('clarify detail', () => {
       job_type: 'clarify_generate',
       options: { overwrite: true },
     })
+  })
+})
+
+describe('clarify read-only gating', () => {
+  it('hides draft and job writes but keeps the contact state readable', async () => {
+    mockRoutes([
+      (url) =>
+        url.endsWith('/seasons/2026/clarifications/1')
+          ? jsonResponse(200, family())
+          : undefined,
+    ])
+    const { wrapper } = await mountRouted(ClarifyDetailView, {
+      path: '/clarify/1',
+      setup: () => {
+        const session = useSessionStore()
+        session.season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
+        session.me = {
+          username: 'viewer',
+          roles: ['read_only'],
+          csrf_token: 't',
+        }
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="edit-draft"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="clarify-export"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="regenerate-draft"]').exists()).toBe(false)
+    expect(
+      wrapper.get('[data-testid="toggle-contacted"]').attributes('disabled'),
+    ).toBeDefined()
+    expect(wrapper.get('[data-testid="toggle-contacted"]').text()).toContain(
+      'Contacted: no',
+    )
   })
 })

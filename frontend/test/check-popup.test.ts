@@ -47,7 +47,7 @@ describe('check info popup', () => {
           : undefined,
     ])
     const { wrapper } = await mountRouted(CheckInfoPopup, {
-      path: '/audit/families/1',
+      path: '/registry/families/1',
       props: { open: true, entity: 'family', entityKey: '1' },
       setup: () => {
         useSessionStore().season = {
@@ -78,7 +78,7 @@ describe('check info popup', () => {
   it('does not request anything while closed', async () => {
     const fetchMock = mockRoutes([])
     await mountRouted(CheckInfoPopup, {
-      path: '/audit/families/1',
+      path: '/registry/families/1',
       props: { open: false, entity: 'family', entityKey: '1' },
       setup: () => {
         useSessionStore().season = {

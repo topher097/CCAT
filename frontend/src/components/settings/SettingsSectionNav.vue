@@ -33,7 +33,7 @@ defineProps<{
   margin-bottom: 1rem;
   overflow-x: auto;
   white-space: nowrap;
-  border-bottom: 1px solid #e2e8ee;
+  border-bottom: 1px solid var(--border);
 }
 
 .section-link {
@@ -41,11 +41,11 @@ defineProps<{
   border-radius: 4px;
   text-decoration: none;
   font-size: 0.9rem;
-  color: #0b5cad;
+  color: var(--link);
 }
 
 .section-link.router-link-active {
-  background: #dbe8f5;
+  background: var(--active-bg);
   font-weight: 600;
 }
 </style>

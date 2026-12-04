@@ -5,7 +5,17 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 import PipelineRunForm from '../src/components/PipelineRunForm.vue'
+import { useSessionStore } from '../src/stores/session'
 import { jsonResponse, mockRoutes, mountRouted } from './helpers'
+
+/** The run form's write controls are coordinator/admin-gated. */
+function asCoordinator(): void {
+  useSessionStore().me = {
+    username: 'runner',
+    roles: ['coordinator'],
+    csrf_token: 'test',
+  }
+}
 
 const SETTINGS = {
   command: 'screen',
@@ -18,6 +28,7 @@ const SETTINGS = {
 describe('screen page global flag', () => {
   it('renders the checkbox on the screen page only', async () => {
     setActivePinia(createPinia())
+    asCoordinator()
     mockRoutes([
       (url) =>
         url.endsWith('/runs/screen/settings') ? jsonResponse(200, SETTINGS) : undefined,
@@ -25,6 +36,7 @@ describe('screen page global flag', () => {
     const { wrapper } = await mountRouted(PipelineRunForm, {
       path: '/screen',
       props: { command: 'screen' },
+      setup: asCoordinator,
     })
     await flushPromises()
     expect(wrapper.find('input[name="overwrite_new"]').exists()).toBe(true)
@@ -52,6 +64,7 @@ describe('screen page global flag', () => {
 
   it('disables the checkbox for a caller without the editor role', async () => {
     setActivePinia(createPinia())
+    asCoordinator()
     mockRoutes([
       (url) =>
         url.endsWith('/runs/screen/settings')
@@ -61,6 +74,7 @@ describe('screen page global flag', () => {
     const { wrapper } = await mountRouted(PipelineRunForm, {
       path: '/screen',
       props: { command: 'screen' },
+      setup: asCoordinator,
     })
     await flushPromises()
     const box = wrapper.get('input[name="overwrite_new"]')

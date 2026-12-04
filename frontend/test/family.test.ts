@@ -53,7 +53,7 @@ describe('family detail', () => {
             : undefined,
     ])
     const { wrapper } = await mountRouted(FamilyDetailView, {
-      path: '/audit/families/1',
+      path: '/registry/families/1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -110,7 +110,7 @@ describe('family detail', () => {
             : undefined,
     ])
     const { wrapper } = await mountRouted(FamilyDetailView, {
-      path: '/audit/families/1',
+      path: '/registry/families/1',
       setup: seedSeason,
     })
     await flushPromises()
@@ -125,7 +125,7 @@ describe('family detail', () => {
     const targets = wrapper
       .findAllComponents({ name: 'RouterLinkStub' })
       .map((row) => row.props('to'))
-    expect(targets).toContain('/audit/sponsors/47')
+    expect(targets).toContain('/registry/sponsors/47')
 
     const unmatched = rows[1]!.get('[data-testid="family-child-sponsored"]')
     expect(unmatched.classes()).toContain('check-unchecked')
