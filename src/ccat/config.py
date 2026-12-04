@@ -1094,7 +1094,10 @@ def _apply_env_overrides(cfg: Config) -> Config:
             " config file carries no DSN"
         )
     dispatch_enabled = os.environ.get("CCAT_DISPATCH_ENABLED")
-    if dispatch_enabled is not None:
+    # The compose file always defines the variable (empty default), so an
+    # empty value must mean "no override", not "disable" — prod relies on
+    # the DB settings row while dev sets an explicit false.
+    if dispatch_enabled is not None and dispatch_enabled.strip():
         cfg.dispatch.enabled = dispatch_enabled.strip().lower() in (
             "1",
             "true",

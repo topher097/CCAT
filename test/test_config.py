@@ -484,6 +484,10 @@ def test_dispatch_enabled_env_override(
     assert load_config(path).dispatch.enabled is False
     monkeypatch.setenv("CCAT_DISPATCH_ENABLED", "1")
     assert load_config(path).dispatch.enabled is True
+    # The compose file always defines the variable; an empty value must
+    # not disable dispatch (the prod regression this guards against).
+    monkeypatch.setenv("CCAT_DISPATCH_ENABLED", "")
+    assert load_config(path).dispatch.enabled is True
     monkeypatch.delenv("CCAT_DISPATCH_ENABLED")
     assert load_config(path).dispatch.enabled is True
 
