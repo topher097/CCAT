@@ -23,7 +23,7 @@ from ccat.match import canonical_location
 from ccat.services import db_audit
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from ccat.config import Config
     from ccat.db.repositories import SeasonStoreRepository
@@ -172,9 +172,22 @@ def _family_row(
             if child.get("assigned_sponsor_id") is not None
         }
     )
-    angel_ids = sorted(
-        {str(child["angel_id"]) for child in children if child.get("angel_id")}
-    )
+    angel_status: dict[str, bool] = {}
+    for child in children:
+        angel_id = child.get("angel_id")
+        if not angel_id:
+            continue
+        child_tracking = (
+            state.tracking_children.get(str(child.get("zite_record_id"))) or {}
+        )
+        angel_status[str(angel_id)] = bool(
+            child_tracking.get("dropped_off_date")
+        )
+    assigned_angel_ids = sorted(angel_status)
+    assigned_angels = [
+        {"angel_id": angel_id, "dropped_off": dropped}
+        for angel_id, dropped in sorted(angel_status.items())
+    ]
     return {
         "family_id": family_id,
         "primary_first_name": family.get("first_name"),
@@ -189,7 +202,8 @@ def _family_row(
         "secondary_phone": family.get("secondary_phone"),
         "pickup_location": family.get("gift_pickup_location"),
         "sponsor_ids": sponsor_ids,
-        "assigned_angel_ids": angel_ids,
+        "assigned_angel_ids": assigned_angel_ids,
+        "assigned_angels": assigned_angels,
         "num_children": state.counts.get(family_id, len(children)),
         "calls": state.calls.get(family_id, []),
         "pickup_date": tracking.get("pickup_date"),
@@ -244,6 +258,59 @@ def _haystack(row: dict[str, Any]) -> str:
     if row["id_confirmation"]:
         values.append("id confirmed")
     return " ".join(str(value) for value in values if value is not None)
+
+
+def _text(value: Any) -> str:
+    """Normalize one value for case-insensitive text sorting.
+
+    Args:
+        value: The displayed value, possibly None.
+
+    Returns:
+        The stripped lowercase text (empty for null).
+    """
+    return str(value or "").strip().lower()
+
+
+def _latest_call(calls: list[dict[str, Any]]) -> tuple[str, str]:
+    """Return the newest call log entry as a sortable pair.
+
+    Args:
+        calls: The family's call log.
+
+    Returns:
+        ``(date, time or "")`` for the latest call, or ``("", "")``.
+    """
+    return max(
+        (
+            (str(call.get("date") or ""), str(call.get("time") or ""))
+            for call in calls
+        ),
+        default=("", ""),
+    )
+
+
+#: Sort keys accepted by :func:`list_rows`, keyed by column name.
+_SORT_KEYS: dict[str, Callable[[dict[str, Any]], Any]] = {
+    "family_id": lambda row: int(row["family_id"]),
+    "primary_first_name": lambda row: _text(row["primary_first_name"]),
+    "primary_last_name": lambda row: _text(row["primary_last_name"]),
+    "primary_email": lambda row: _text(row["primary_email"]),
+    "primary_phone": lambda row: _text(row["primary_phone"]),
+    "secondary_name": lambda row: _text(row["secondary_name"]),
+    "secondary_email": lambda row: _text(row["secondary_email"]),
+    "secondary_phone": lambda row: _text(row["secondary_phone"]),
+    "pickup_location": lambda row: _text(row["pickup_location"]),
+    "sponsor_ids": lambda row: tuple(row["sponsor_ids"]),
+    "assigned_angel_ids": lambda row: tuple(row["assigned_angel_ids"]),
+    "num_children": lambda row: int(row["num_children"]),
+    "dates_called": lambda row: _latest_call(row["calls"]),
+    "date_pickup": lambda row: (
+        row["pickup_date"] or "",
+        row["pickup_time"] or "",
+    ),
+    "id_confirmation": lambda row: bool(row["id_confirmation"]),
+}
 
 
 def _all_have(
@@ -363,10 +430,12 @@ async def list_rows(
     ready: str | None = None,
     pickup: str | None = None,
     location: str = "any",
+    sort: str = "family_id",
+    order: str = "asc",
     page: int = 1,
     page_size: int = 50,
 ) -> tuple[list[dict[str, Any]], int]:
-    """List the gift-tracking families with search, filters, and paging.
+    """List the gift-tracking families with search, filters, sort, and paging.
 
     Args:
         repo: The season-bound repository.
@@ -380,11 +449,16 @@ async def list_rows(
         pickup: ``done`` / ``pending`` (``any`` disables).
         location: Canonical pickup-location bucket (``hancock`` /
             ``calumet``); ``any`` disables.
+        sort: Column name from ``_SORT_KEYS``.
+        order: ``asc`` or ``desc``.
         page: 1-based page number.
         page_size: Rows per page, clamped to 1..200.
 
     Returns:
-        The page of enriched rows and the total row count.
+        The sorted page of enriched rows and the total row count.
+
+    Raises:
+        GiftTrackingError: On an unknown sort column or order.
     """
     state = await _load(repo)
     grouped = _children_by_family(state.children)
@@ -418,7 +492,16 @@ async def list_rows(
         )
         and db_audit.matches_query({"text": _haystack(row)}, q)
     ]
-    filtered.sort(key=lambda row: row["family_id"])
+    key = _SORT_KEYS.get(sort)
+    if key is None:
+        raise GiftTrackingError(f"unknown sort {sort!r}")
+    direction = (order or "asc").strip().lower()
+    if direction not in {"asc", "desc"}:
+        raise GiftTrackingError("order must be 'asc' or 'desc'")
+    filtered.sort(
+        key=lambda row: (key(row), row["family_id"]),
+        reverse=direction == "desc",
+    )
     total = len(filtered)
     page = max(1, page)
     page_size = max(1, min(200, page_size))

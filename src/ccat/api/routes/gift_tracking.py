@@ -64,6 +64,8 @@ async def list_gift_tracking(
     ready: str | None = None,
     pickup: str | None = None,
     location: str = "any",
+    sort: str = "family_id",
+    order: str = "asc",
 ) -> GiftTrackingListPage:
     """List gift-tracking rows (any authenticated user).
 
@@ -81,25 +83,35 @@ async def list_gift_tracking(
         ready: Ready-state filter.
         pickup: Pickup-state filter.
         location: Canonical pickup-location bucket (``any`` disables).
+        sort: Column to sort by.
+        order: ``asc`` or ``desc``.
 
     Returns:
         One page of rows.
+
+    Raises:
+        ApiError: 422 on an unknown sort column or order.
     """
     cfg = request.app.state.cfg
-    rows, total = await gift_tracking.list_rows(
-        repo,
-        cfg,
-        q=q,
-        status=status,
-        ignore=ignore,
-        sponsored=sponsored,
-        drop_off=drop_off,
-        ready=ready,
-        pickup=pickup,
-        location=location,
-        page=page,
-        page_size=page_size,
-    )
+    try:
+        rows, total = await gift_tracking.list_rows(
+            repo,
+            cfg,
+            q=q,
+            status=status,
+            ignore=ignore,
+            sponsored=sponsored,
+            drop_off=drop_off,
+            ready=ready,
+            pickup=pickup,
+            location=location,
+            sort=sort,
+            order=order,
+            page=page,
+            page_size=page_size,
+        )
+    except GiftTrackingError as error:
+        raise ApiError(422, "invalid_input", str(error)) from error
     return GiftTrackingListPage(
         items=rows, total=total, page=page, page_size=page_size
     )

@@ -27,6 +27,10 @@ const ROW = {
   pickup_location: 'Hancock',
   sponsor_ids: [3, 4],
   assigned_angel_ids: ['A1', 'A2'],
+  assigned_angels: [
+    { angel_id: 'A1', dropped_off: true },
+    { angel_id: 'A2', dropped_off: false },
+  ],
   num_children: 2,
   calls: [
     {
@@ -117,14 +121,50 @@ describe('gift tracking page', () => {
     expect(text).toContain('Jane')
     expect(text).toContain('John Doe')
     expect(text).toContain('Hancock')
-    expect(text).toContain('A1, A2')
+    const chips = wrapper.findAll('[data-testid="angel-chip"]')
+    expect(chips.map((chip) => chip.text())).toEqual(['A1', 'A2'])
+    expect(chips[0]?.classes()).toContain('check-ok')
+    expect(chips[1]?.classes()).toContain('check-bad')
     expect(text).toContain('primary 2026-12-01 10:00')
     expect(text).toContain('2026-12-18 14:30')
     expect(text).toContain('email: valid')
     expect(text).toContain('email: invalid')
-    expect(fetchMock.mock.calls[0]?.[0]).toContain(
-      '/api/v1/seasons/2026/gift-tracking',
+    const emailField = wrapper.get('[data-testid="gift-field-primary-email"]')
+    expect(emailField.text()).toContain('jane@example.com')
+    expect(emailField.text()).toContain('email: valid')
+    const firstUrl = String(fetchMock.mock.calls[0]?.[0])
+    expect(firstUrl).toContain('/api/v1/seasons/2026/gift-tracking')
+    expect(firstUrl).toContain('sort=family_id&order=asc')
+  })
+
+  it('sorts by the selected column and flips the direction', async () => {
+    const fetchMock = mockRoutes([
+      (url) =>
+        url.includes('/gift-tracking') ? listResponse() : undefined,
+    ])
+    const { wrapper } = await mountRouted(GiftTrackingView, {
+      setup: () => setSession(['read_only']),
+    })
+    await flushPromises()
+
+    await wrapper.get('select[name="sort"]').setValue('primary_last_name')
+    await flushPromises()
+
+    let urls = fetchMock.mock.calls.map(([url]) => String(url))
+    expect(urls[urls.length - 1] ?? '').toContain(
+      'sort=primary_last_name&order=asc',
     )
+
+    await wrapper.get('[data-testid="gift-sort-order"]').trigger('click')
+    await flushPromises()
+
+    urls = fetchMock.mock.calls.map(([url]) => String(url))
+    expect(urls[urls.length - 1] ?? '').toContain(
+      'sort=primary_last_name&order=desc',
+    )
+    expect(
+      wrapper.get('[data-testid="gift-sort-order"]').text(),
+    ).toContain('Descending')
   })
 
   it('sends the progress filters as done/pending and the boolean filters as true/false', async () => {
@@ -202,6 +242,48 @@ describe('gift tracking modal', () => {
       'contact an admin',
     )
     expect(wrapper.find('[data-testid="gift-save"]').exists()).toBe(false)
+  })
+
+  it('labels the primary and secondary contacts and names each call contact', async () => {
+    mockRoutes([(url) => (url.includes('/gift-tracking/7') ? detailResponse() : undefined)])
+    const { wrapper } = await mountRouted(GiftTrackingModal, {
+      props: { open: true, familyId: 7 },
+      setup: () => setSession(['coordinator']),
+    })
+    await flushPromises()
+
+    const primary = wrapper.get('[data-testid="gift-contact-primary"]')
+    expect(primary.text()).toContain('Primary contact')
+    expect(primary.text()).toContain('Jane Doe')
+    expect(primary.text()).toContain('jane@example.com')
+    expect(primary.text()).toContain('email: valid')
+    expect(primary.text()).toContain('9065550100')
+
+    const secondary = wrapper.get('[data-testid="gift-contact-secondary"]')
+    expect(secondary.text()).toContain('Secondary contact')
+    expect(secondary.text()).toContain('John Doe')
+    expect(secondary.text()).toContain('john@example.com')
+    expect(secondary.text()).toContain('email 2: invalid')
+
+    // The family header no longer carries the secondary name.
+    const familyLine = wrapper
+      .findAll('span.muted')
+      .find((node) => node.text().startsWith('Family #'))
+    expect(familyLine?.text()).toBe('Family #7')
+    expect(wrapper.text()).not.toContain('· John Doe')
+
+    // Existing calls read as the person, not the stored contact token.
+    expect(wrapper.text()).toContain('Jane Doe 2026-12-01 10:00')
+    expect(wrapper.text()).not.toContain('primary 2026-12-01 10:00')
+
+    const options = wrapper.findAll('select option')
+    expect(options.map((option) => option.text())).toEqual([
+      'Primary — Jane Doe',
+      'Secondary — John Doe',
+    ])
+    expect(
+      options.map((option) => (option.element as HTMLOptionElement).value),
+    ).toEqual(['primary', 'secondary'])
   })
 
   it('saves the family dates, children and staged calls with If-Match', async () => {

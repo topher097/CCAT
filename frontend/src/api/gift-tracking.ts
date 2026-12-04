@@ -30,6 +30,8 @@ export type GiftTrackingListParams = {
   ready?: GiftTrackingProgress | null
   pickup?: GiftTrackingProgress | null
   location?: string | null
+  sort?: string
+  order?: 'asc' | 'desc'
 }
 
 /** Season name -> URL-safe path segment. */
@@ -60,6 +62,9 @@ export function listGiftTracking(
     const value = params[name]
     if (value) query.set(name, value)
   }
+  // Always send the sort state; the server defaults to family_id asc.
+  query.set('sort', params.sort ?? 'family_id')
+  query.set('order', params.order ?? 'asc')
   const suffix = query.size ? `?${query.toString()}` : ''
   return api.get(
     `/api/v1/seasons/${seasonPath(season)}/gift-tracking${suffix}`,

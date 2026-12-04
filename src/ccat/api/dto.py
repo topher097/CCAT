@@ -579,6 +579,13 @@ class GiftTrackingChildView(StrictModel):
     row_version: int = 0
 
 
+class GiftAngelStatus(StrictModel):
+    """One assigned angel's gift drop-off state."""
+
+    angel_id: str
+    dropped_off: bool = False
+
+
 class GiftTrackingListRow(StrictModel):
     """One gift-tracking table row: final family data + tracking state."""
 
@@ -593,6 +600,7 @@ class GiftTrackingListRow(StrictModel):
     pickup_location: str | None = None
     sponsor_ids: list[int] = Field(default_factory=list)
     assigned_angel_ids: list[str] = Field(default_factory=list)
+    assigned_angels: list[GiftAngelStatus] = Field(default_factory=list)
     num_children: int = 0
     calls: list[GiftCallView] = Field(default_factory=list)
     pickup_date: str | None = None
@@ -1622,6 +1630,7 @@ __all__ = [
     "GenerateRunSettings",
     "GiftCallCreate",
     "GiftCallView",
+    "GiftAngelStatus",
     "GiftTrackingChildPatch",
     "GiftTrackingChildView",
     "GiftTrackingDetail",

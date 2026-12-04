@@ -9,9 +9,9 @@ only when its verification has run.
 Add a `/gift-tracking` page to the SPA that tracks the last mile of the
 Christmas drive per family:
 
-- A searchable table of live family data (family/contact details, pickup
-  location, sponsor and angel IDs, child count, call log, pickup date, ID
-  confirmation).
+- A searchable, sortable list of compact family cards built from live
+  family data (family/contact details, pickup location, sponsor and angel
+  IDs, child count, call log, pickup date, ID confirmation).
 - A per-row popup with the family's children (name, DOB, age at Christmas,
   matched sponsor or unassigned) and the editable gift workflow:
   dropped off, checked/ready for dispersal, picked up, ID confirmation,
@@ -82,11 +82,11 @@ Migration: `alembic/versions/20261203_0019_gift_tracking.py` (revises
 `20261203_0018`, idempotent create-table guard like the phone-check
 migration).
 
-## 4. Derived table columns
+## 4. Derived list fields
 
-The table is built from live `final_*` data plus the new tracking rows:
+The cards are built from live `final_*` data plus the new tracking rows:
 
-| Column | Source |
+| Field | Source |
 | --- | --- |
 | Family ID | `final_family.family_id` |
 | Primary First/Last Name | `final_family.first_name`, `last_name` |
@@ -95,7 +95,7 @@ The table is built from live `final_*` data plus the new tracking rows:
 | Secondary Email / Phone | `final_family.secondary_email`, `secondary_phone` |
 | Pickup Location | `final_family.gift_pickup_location` |
 | Sponsor IDs | distinct non-null `final_child.assigned_sponsor_id` for the family's non-ignored children, sorted |
-| Assigned Angel IDs | non-ignored children's `angel_id`, sorted |
+| Assigned Angel IDs | non-ignored children's `angel_id`, sorted, each with a `dropped_off` flag from `gift_tracking_child.dropped_off_date` |
 | Num Children | count of non-ignored children (same rule as `family_child_counts`) |
 | Dates Called | `gift_tracking_calls` rows, ordered by date/time |
 | Date Pickup | `gift_tracking_family.pickup_date/time` |
@@ -111,7 +111,7 @@ All paths are under `/api/v1/seasons/{season}`.
 
 | Method | Path | Auth | Notes |
 | --- | --- | --- | --- |
-| GET | `/gift-tracking` | any authenticated | Paginated list; `q`, `page`, `page_size`, `status`, `ignore`, `sponsored`, `location`, `drop_off`, `ready`, `pickup`. |
+| GET | `/gift-tracking` | any authenticated | Paginated list; `q`, `page`, `page_size`, `status`, `ignore`, `sponsored`, `location`, `drop_off`, `ready`, `pickup`, `sort`, `order`. Defaults: `family_id` ascending. |
 | GET | `/gift-tracking/{family_id}` | any authenticated | Family row + children + calls. 404 for an unknown family. |
 | PATCH | `/gift-tracking/{family_id}` | `coordinator`/`admin` + CSRF | Partial save; `If-Match: <row_version>` required (`0` creates). Returns the fresh detail. |
 
@@ -154,12 +154,20 @@ The table's ID-confirmation toggle uses the same endpoint with only
 - `frontend/src/api/gift-tracking.ts`: typed helpers over the generated
   schema.
 - View: search input, filter chips (status, ignore, sponsored, pickup
-  location, drop-off, ready, pickup), table, pagination, row click opens
-  the popup.
-- Table cells: emails/phones with `checkClass`/`checkLabel` badges that
-  open `CheckInfoPopup`; sponsor/angel IDs as comma-separated links/text;
-  calls as formatted entries; pickup date/time; ID-confirmation toggle
-  (interactive only for coordinators/admins).
+  location, drop-off, ready, pickup), sort controls, compact card list,
+  pagination, card click opens the popup.
+- Cards: all list fields in a compact grid, small gap between cards, a
+  clear hover/focus affordance that the card is clickable.
+- Indicators: every email/phone value renders its `checkClass`/
+  `checkLabel` badge directly underneath the value, left-aligned; the
+  badge opens `CheckInfoPopup`.
+- Angel IDs: each chip is green when that child's gift is dropped off and
+  red when it is not (`assigned_angels[].dropped_off`).
+- Sponsor IDs as comma-separated links; calls as formatted entries;
+  pickup date/time; ID-confirmation toggle (interactive only for
+  coordinators/admins).
+- Sorting: every column is selectable ascending/descending; the initial
+  sort is Family ID ascending.
 - Popup (`GiftTrackingModal.vue`):
   - Read-only disclaimer for non-coordinator/admin.
   - Family header + validation badges.
@@ -228,6 +236,24 @@ The table's ID-confirmation toggle uses the same endpoint with only
       endpoint, using `canonical_location` against `cfg.location_groups`.
 - [x] Pickup-location select in the view (any / Hancock / Calumet).
 - [x] Backend filter test and frontend query test.
+
+## 7c. UI refinement — cards, indicators, angel status, sorting
+
+- [x] Stack every email/phone validation badge directly under its value,
+      left-aligned, instead of beside it.
+- [x] Return `assigned_angels` (`angel_id` + `dropped_off`) from the list
+      and detail rows; render each angel as a chip, green when dropped
+      off and red when not.
+- [x] Replace the table with a compact card list; small gap between cards;
+      card hover/focus shows the click affordance.
+- [x] Add a sort control covering every column, ascending/descending;
+      default `family_id` ascending.
+- [x] Backend: `sort`/`order` list params, validated; `assigned_angels`
+      DTO + service derivation.
+- [x] Frontend: card layout, stacked badges, angel chips, sort controls.
+- [x] Update backend/frontend tests and regenerate the OpenAPI contract
+      (13 Python gift tests, 351 frontend tests).
+- [ ] Run the full Python/frontend gates and commit.
 
 ## 8. Deliberate limits
 

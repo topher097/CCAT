@@ -72,14 +72,28 @@ const checksOpen = ref(false)
 const checksKey = ref('')
 let opener: HTMLElement | null = null
 
+const primaryName = computed(() => {
+  const row = family.value
+  return [row?.primary_first_name, row?.primary_last_name]
+    .filter(Boolean)
+    .join(' ')
+})
+
+const secondaryName = computed(() => family.value?.secondary_name ?? '')
+
+/** Second contact block only exists when one of its fields does. */
+const hasSecondary = computed(() => {
+  const row = family.value
+  return Boolean(
+    row?.secondary_name || row?.secondary_email || row?.secondary_phone,
+  )
+})
+
 const title = computed(() => {
   const row = family.value
   if (!row) return 'Gift tracking'
-  const name = [row.primary_first_name, row.primary_last_name]
-    .filter(Boolean)
-    .join(' ')
-  return name
-    ? `Gift tracking — #${row.family_id} ${name}`
+  return primaryName.value
+    ? `Gift tracking — #${row.family_id} ${primaryName.value}`
     : `Gift tracking — family #${row.family_id}`
 })
 
@@ -294,8 +308,17 @@ function closeChecks(): void {
   checksOpen.value = false
 }
 
+/** Stored contact token -> the person it names, falling back to the token. */
+function contactLabel(contact: string): string {
+  if (contact === 'primary') return primaryName.value || contact
+  if (contact === 'secondary') return secondaryName.value || contact
+  return contact
+}
+
 function formatCall(call: { contact: string; date: string; time?: string | null }): string {
-  return [call.contact, call.date, call.time].filter(Boolean).join(' ')
+  return [contactLabel(call.contact), call.date, call.time]
+    .filter(Boolean)
+    .join(' ')
 }
 
 /** Esc closes (guarding dirty state); Tab stays inside the dialog. */
@@ -391,54 +414,70 @@ watch(
           <span v-if="family.pickup_location" class="badge">
             {{ family.pickup_location }}
           </span>
-          <span v-if="family.secondary_name" class="muted">
-            · {{ family.secondary_name }}
-          </span>
         </div>
 
-        <div class="status-line" data-testid="gift-contact-badges">
-          <span>{{ family.primary_email || 'no email' }}</span>
-          <button
-            v-if="family.primary_email"
-            type="button"
-            class="badge"
-            :class="checkClass(family.email_status)"
-            @click="openChecks"
-          >
-            email: {{ checkLabel(family.email_status) }}
-          </button>
-          <span>{{ family.primary_phone || 'no phone' }}</span>
-          <button
-            v-if="family.primary_phone"
-            type="button"
-            class="badge"
-            :class="checkClass(family.phone_status)"
-            @click="openChecks"
-          >
-            phone: {{ checkLabel(family.phone_status) }}
-          </button>
-          <template v-if="family.secondary_email">
-            <span>{{ family.secondary_email }}</span>
-            <button
-              type="button"
-              class="badge"
-              :class="checkClass(family.secondary_email_status)"
-              @click="openChecks"
-            >
-              email 2: {{ checkLabel(family.secondary_email_status) }}
-            </button>
-          </template>
-          <template v-if="family.secondary_phone">
-            <span>{{ family.secondary_phone }}</span>
-            <button
-              type="button"
-              class="badge"
-              :class="checkClass(family.phone_secondary_status)"
-              @click="openChecks"
-            >
-              phone 2: {{ checkLabel(family.phone_secondary_status) }}
-            </button>
-          </template>
+        <div class="gift-contacts" data-testid="gift-contact-badges">
+          <div data-testid="gift-contact-primary">
+            <span class="gift-label">Primary contact</span>
+            <div class="status-line">
+              <strong>{{ primaryName || 'Name not recorded' }}</strong>
+              <span>{{ family.primary_email || 'no email' }}</span>
+              <button
+                v-if="family.primary_email"
+                type="button"
+                class="badge"
+                :class="checkClass(family.email_status)"
+                @click="openChecks"
+              >
+                email: {{ checkLabel(family.email_status) }}
+              </button>
+              <span>{{ family.primary_phone || 'no phone' }}</span>
+              <button
+                v-if="family.primary_phone"
+                type="button"
+                class="badge"
+                :class="checkClass(family.phone_status)"
+                @click="openChecks"
+              >
+                phone: {{ checkLabel(family.phone_status) }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="hasSecondary" data-testid="gift-contact-secondary">
+            <span class="gift-label">Secondary contact</span>
+            <div class="status-line">
+              <strong>{{ secondaryName || 'Name not recorded' }}</strong>
+              <template v-if="family.secondary_email">
+                <span>{{ family.secondary_email }}</span>
+                <button
+                  type="button"
+                  class="badge"
+                  :class="checkClass(family.secondary_email_status)"
+                  @click="openChecks"
+                >
+                  email 2: {{ checkLabel(family.secondary_email_status) }}
+                </button>
+              </template>
+              <template v-if="family.secondary_phone">
+                <span>{{ family.secondary_phone }}</span>
+                <button
+                  type="button"
+                  class="badge"
+                  :class="checkClass(family.phone_secondary_status)"
+                  @click="openChecks"
+                >
+                  phone 2: {{ checkLabel(family.phone_secondary_status) }}
+                </button>
+              </template>
+              <span
+                v-if="!family.secondary_email && !family.secondary_phone"
+                class="muted"
+              >
+                no email or phone
+              </span>
+            </div>
+          </div>
         </div>
 
         <p
@@ -612,8 +651,12 @@ watch(
             <label class="muted">
               contact
               <select v-model="newCallContact">
-                <option value="primary">primary</option>
-                <option value="secondary">secondary</option>
+                <option value="primary">
+                  Primary — {{ primaryName || 'primary' }}
+                </option>
+                <option value="secondary">
+                  Secondary — {{ secondaryName || 'secondary' }}
+                </option>
               </select>
             </label>
             <label class="muted">
@@ -695,6 +738,21 @@ watch(
 
 .gift-children {
   min-width: 52rem;
+}
+
+/* Two labelled people, not one flat run of email/phone pairs. */
+.gift-contacts {
+  display: grid;
+  gap: 0.6rem;
+  margin-bottom: 0.5rem;
+}
+
+.gift-label {
+  display: block;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #5c6b7a;
 }
 
 .date-group {

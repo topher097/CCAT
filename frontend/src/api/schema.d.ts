@@ -1938,6 +1938,7 @@ export interface paths {
          * @description List gift-tracking rows (any authenticated user).
          *
          *     Args:
+         *         request: The current request.
          *         repo: The season-bound repository.
          *         _user: Authenticated identity.
          *         q: Search with fuzzy fallback.
@@ -1949,9 +1950,15 @@ export interface paths {
          *         drop_off: Dropped-off-state filter.
          *         ready: Ready-state filter.
          *         pickup: Pickup-state filter.
+         *         location: Canonical pickup-location bucket (``any`` disables).
+         *         sort: Column to sort by.
+         *         order: ``asc`` or ``desc``.
          *
          *     Returns:
          *         One page of rows.
+         *
+         *     Raises:
+         *         ApiError: 422 on an unknown sort column or order.
          */
         get: operations["list_gift_tracking_api_v1_seasons__season__gift_tracking_get"];
         put?: never;
@@ -3843,6 +3850,21 @@ export interface components {
             zip_code?: string | null;
         };
         /**
+         * GiftAngelStatus
+         * @description One assigned angel's gift drop-off state.
+         */
+        GiftAngelStatus: {
+            /** Angel Id */
+            angel_id: string;
+            /**
+             * Dropped Off
+             * @default false
+             */
+            dropped_off: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * GiftCallCreate
          * @description One new call-log entry to append (never edits an existing one).
          */
@@ -3971,6 +3993,8 @@ export interface components {
         GiftTrackingListRow: {
             /** Assigned Angel Ids */
             assigned_angel_ids?: string[];
+            /** Assigned Angels */
+            assigned_angels?: components["schemas"]["GiftAngelStatus"][];
             /** Calls */
             calls?: components["schemas"]["GiftCallView"][];
             /** Email Status */
@@ -7355,6 +7379,9 @@ export interface operations {
                 drop_off?: string | null;
                 ready?: string | null;
                 pickup?: string | null;
+                location?: string;
+                sort?: string;
+                order?: string;
             };
             header?: never;
             path: {

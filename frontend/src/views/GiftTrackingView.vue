@@ -19,6 +19,25 @@ import { STATUSES, checkClass, checkLabel } from '../utils/status'
 
 const PAGE_SIZE = 50
 
+/** Sortable columns, in table order; keys match the API's `sort` values. */
+const SORT_OPTIONS = [
+  { key: 'family_id', label: 'Family ID' },
+  { key: 'primary_first_name', label: 'Primary First Name' },
+  { key: 'primary_last_name', label: 'Primary Last Name' },
+  { key: 'primary_email', label: 'Primary Email' },
+  { key: 'primary_phone', label: 'Primary Phone' },
+  { key: 'secondary_name', label: 'Secondary Name' },
+  { key: 'secondary_email', label: 'Secondary Email' },
+  { key: 'secondary_phone', label: 'Secondary Phone' },
+  { key: 'pickup_location', label: 'Pickup Location' },
+  { key: 'sponsor_ids', label: 'Sponsor IDs' },
+  { key: 'assigned_angel_ids', label: 'Assigned Angel IDs' },
+  { key: 'num_children', label: 'Num Children' },
+  { key: 'dates_called', label: 'Dates Called' },
+  { key: 'date_pickup', label: 'Date Pickup' },
+  { key: 'id_confirmation', label: 'ID Confirmation' },
+] as const
+
 /** Tri-state filter values -> API boolean (any = omit the param). */
 function triState(value: string): boolean | undefined {
   return value === 'any' ? undefined : value === 'yes'
@@ -36,6 +55,8 @@ const canEdit = computed(() => session.hasRole('coordinator', 'admin'))
 const rows = ref<GiftTrackingListRow[]>([])
 const total = ref(0)
 const page = ref(1)
+const sort = ref<string>('family_id')
+const order = ref<'asc' | 'desc'>('asc')
 const query = ref('')
 const status = ref('all')
 const ignore = ref('any')
@@ -56,6 +77,12 @@ const checksKey = ref('')
 const totalPages = computed(() =>
   Math.max(1, Math.ceil(total.value / PAGE_SIZE)),
 )
+
+function fullName(row: GiftTrackingListRow): string {
+  return [row.primary_first_name, row.primary_last_name]
+    .filter(Boolean)
+    .join(' ')
+}
 
 function formatCall(call: GiftCallView): string {
   return [call.contact, call.date, call.time].filter(Boolean).join(' ')
@@ -84,6 +111,8 @@ async function load(): Promise<void> {
       drop_off: progressState(dropOff.value),
       ready: progressState(ready.value),
       pickup: progressState(pickup.value),
+      sort: sort.value,
+      order: order.value,
     })
     rows.value = result.items ?? []
     total.value = result.total
@@ -104,6 +133,11 @@ function submitSearch(): void {
   applyFilters()
 }
 
+function toggleOrder(): void {
+  order.value = order.value === 'desc' ? 'asc' : 'desc'
+  applyFilters()
+}
+
 function go(next: number): void {
   page.value = Math.min(Math.max(1, next), totalPages.value)
   void load()
@@ -116,7 +150,7 @@ function openChecks(row: GiftTrackingListRow, event: Event): void {
   checksOpen.value = true
 }
 
-/** Toggle ID confirmation from the table; row navigation is suppressed. */
+/** Toggle ID confirmation from the card; row navigation is suppressed. */
 async function toggleConfirmation(
   row: GiftTrackingListRow,
   event: Event,
@@ -174,7 +208,7 @@ onMounted(() => void load())
       <button type="button" :disabled="loading" @click="load">Refresh</button>
     </div>
     <p class="muted">
-      Track gift drop-off, readiness and pickup for each family. Click a row
+      Track gift drop-off, readiness and pickup for each family. Click a card
       to edit.
     </p>
 
@@ -250,6 +284,29 @@ onMounted(() => void load())
       </label>
     </div>
 
+    <div class="filters" role="group" aria-label="Gift tracking sort">
+      <label class="muted">
+        sort by
+        <select v-model="sort" name="sort" @change="applyFilters">
+          <option
+            v-for="option in SORT_OPTIONS"
+            :key="option.key"
+            :value="option.key"
+          >
+            {{ option.label }}
+          </option>
+        </select>
+      </label>
+      <button
+        type="button"
+        name="sort-order"
+        data-testid="gift-sort-order"
+        @click="toggleOrder"
+      >
+        {{ order === 'desc' ? '▼ Descending' : '▲ Ascending' }}
+      </button>
+    </div>
+
     <p
       v-if="actionError"
       class="error-text"
@@ -269,43 +326,51 @@ onMounted(() => void load())
       No matching families.
     </p>
 
-    <table v-else class="data">
-      <thead>
-        <tr>
-          <th>Family ID</th>
-          <th>Primary First Name</th>
-          <th>Primary Last Name</th>
-          <th>Primary Email</th>
-          <th>Primary Phone</th>
-          <th>Secondary Name</th>
-          <th>Secondary Email</th>
-          <th>Secondary Phone</th>
-          <th>Pickup Location</th>
-          <th>Sponsor ID</th>
-          <th>Assigned Angel IDs</th>
-          <th>Num Children</th>
-          <th>Dates Called</th>
-          <th>Date Pickup</th>
-          <th>ID Confirmation</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr
-          v-for="row in rows"
-          :key="row.family_id"
-          style="cursor: pointer"
-          data-testid="gift-row"
-          tabindex="0"
-          role="button"
-          @click="openFamily(row)"
-          @keydown.enter.prevent="openFamily(row)"
-          @keydown.space.prevent="openFamily(row)"
-        >
-          <td>{{ row.family_id }}</td>
-          <td>{{ row.primary_first_name || '—' }}</td>
-          <td>{{ row.primary_last_name || '—' }}</td>
-          <td>
-            <span>{{ row.primary_email || '—' }}</span>
+    <div v-else class="gift-list">
+      <article
+        v-for="row in rows"
+        :key="row.family_id"
+        class="gift-card"
+        data-testid="gift-row"
+        tabindex="0"
+        role="button"
+        @click="openFamily(row)"
+        @keydown.enter.prevent="openFamily(row)"
+        @keydown.space.prevent="openFamily(row)"
+      >
+        <div class="gift-card-header">
+          <span class="gift-card-title">
+            <span class="muted">#{{ row.family_id }}</span>
+            {{ fullName(row) || '—' }}
+          </span>
+          <span class="badge">{{ row.pickup_location || '—' }}</span>
+          <span class="muted">{{ row.num_children }} children</span>
+          <label
+            class="status-line"
+            :title="
+              canEdit
+                ? 'Confirm the family ID was checked'
+                : 'Only coordinators and admins can change this'
+            "
+            @click.stop
+          >
+            <input
+              type="checkbox"
+              :checked="row.id_confirmation"
+              :disabled="!canEdit || savingId === row.family_id"
+              :aria-label="`ID confirmed for family ${row.family_id}`"
+              @change="toggleConfirmation(row, $event)"
+            />
+            <span class="muted">
+              ID {{ row.id_confirmation ? 'confirmed' : 'unconfirmed' }}
+            </span>
+          </label>
+        </div>
+
+        <div class="gift-detail">
+          <div class="gift-field" data-testid="gift-field-primary-email">
+            <span class="gift-label">Primary Email</span>
+            <span class="gift-value">{{ row.primary_email || '—' }}</span>
             <button
               v-if="row.primary_email"
               type="button"
@@ -316,9 +381,10 @@ onMounted(() => void load())
             >
               email: {{ checkLabel(row.email_status) }}
             </button>
-          </td>
-          <td>
-            <span>{{ row.primary_phone || '—' }}</span>
+          </div>
+          <div class="gift-field" data-testid="gift-field-primary-phone">
+            <span class="gift-label">Primary Phone</span>
+            <span class="gift-value">{{ row.primary_phone || '—' }}</span>
             <button
               v-if="row.primary_phone"
               type="button"
@@ -329,10 +395,14 @@ onMounted(() => void load())
             >
               phone: {{ checkLabel(row.phone_status) }}
             </button>
-          </td>
-          <td>{{ row.secondary_name || '—' }}</td>
-          <td>
-            <span>{{ row.secondary_email || '—' }}</span>
+          </div>
+          <div class="gift-field" data-testid="gift-field-secondary-name">
+            <span class="gift-label">Secondary Name</span>
+            <span class="gift-value">{{ row.secondary_name || '—' }}</span>
+          </div>
+          <div class="gift-field" data-testid="gift-field-secondary-email">
+            <span class="gift-label">Secondary Email</span>
+            <span class="gift-value">{{ row.secondary_email || '—' }}</span>
             <button
               v-if="row.secondary_email"
               type="button"
@@ -343,9 +413,10 @@ onMounted(() => void load())
             >
               email: {{ checkLabel(row.secondary_email_status) }}
             </button>
-          </td>
-          <td>
-            <span>{{ row.secondary_phone || '—' }}</span>
+          </div>
+          <div class="gift-field" data-testid="gift-field-secondary-phone">
+            <span class="gift-label">Secondary Phone</span>
+            <span class="gift-value">{{ row.secondary_phone || '—' }}</span>
             <button
               v-if="row.secondary_phone"
               type="button"
@@ -356,61 +427,69 @@ onMounted(() => void load())
             >
               phone 2: {{ checkLabel(row.phone_secondary_status) }}
             </button>
-          </td>
-          <td>{{ row.pickup_location || '—' }}</td>
-          <td>
-            <template v-if="(row.sponsor_ids ?? []).length">
-              <template v-for="(id, index) in row.sponsor_ids" :key="id">
-                <span v-if="index > 0">, </span>
-                <RouterLink
-                  :to="`/audit/sponsors/${id}`"
-                  @click.stop
-                >{{ id }}</RouterLink>
+          </div>
+          <div class="gift-field" data-testid="gift-field-sponsor-ids">
+            <span class="gift-label">Sponsor IDs</span>
+            <span class="gift-value">
+              <template v-if="(row.sponsor_ids ?? []).length">
+                <template v-for="(id, index) in row.sponsor_ids" :key="id">
+                  <span v-if="index > 0">, </span>
+                  <RouterLink
+                    :to="`/audit/sponsors/${id}`"
+                    @click.stop
+                  >{{ id }}</RouterLink>
+                </template>
               </template>
-            </template>
-            <span v-else>—</span>
-          </td>
-          <td>
-            {{ (row.assigned_angel_ids ?? []).join(', ') || '—' }}
-          </td>
-          <td>{{ row.num_children }}</td>
-          <td>
-            <template v-if="(row.calls ?? []).length">
-              <div
-                v-for="call in row.calls"
-                :key="call.id"
-                class="call-entry"
-              >
-                {{ formatCall(call) }}
-              </div>
-            </template>
-            <span v-else>—</span>
-          </td>
-          <td>{{ formatPickup(row) }}</td>
-          <td @click.stop>
-            <label
-              class="status-line"
-              :title="
-                canEdit
-                  ? 'Confirm the family ID was checked'
-                  : 'Only coordinators and admins can change this'
-              "
+              <template v-else>—</template>
+            </span>
+          </div>
+          <div class="gift-field" data-testid="gift-field-assigned-angel-ids">
+            <span class="gift-label">Assigned Angel IDs</span>
+            <span
+              v-if="(row.assigned_angels ?? []).length"
+              class="gift-value gift-chips"
             >
-              <input
-                type="checkbox"
-                :checked="row.id_confirmation"
-                :disabled="!canEdit || savingId === row.family_id"
-                :aria-label="`ID confirmed for family ${row.family_id}`"
-                @change="toggleConfirmation(row, $event)"
-              />
-              <span class="muted">
-                {{ row.id_confirmation ? 'yes' : 'no' }}
-              </span>
-            </label>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+              <span
+                v-for="angel in row.assigned_angels"
+                :key="angel.angel_id"
+                class="badge"
+                :class="angel.dropped_off ? 'check-ok' : 'check-bad'"
+                :title="
+                  angel.dropped_off
+                    ? 'Gift dropped off'
+                    : 'Gift not dropped off'
+                "
+                data-testid="angel-chip"
+              >{{ angel.angel_id }}</span>
+            </span>
+            <span
+              v-else-if="(row.assigned_angel_ids ?? []).length"
+              class="gift-value"
+            >{{ (row.assigned_angel_ids ?? []).join(', ') }}</span>
+            <span v-else class="gift-value">—</span>
+          </div>
+          <div class="gift-field" data-testid="gift-field-dates-called">
+            <span class="gift-label">Dates Called</span>
+            <span class="gift-value">
+              <template v-if="(row.calls ?? []).length">
+                <span
+                  v-for="call in row.calls"
+                  :key="call.id"
+                  class="call-entry"
+                >
+                  {{ formatCall(call) }}
+                </span>
+              </template>
+              <template v-else>—</template>
+            </span>
+          </div>
+          <div class="gift-field" data-testid="gift-field-date-pickup">
+            <span class="gift-label">Date Pickup</span>
+            <span class="gift-value">{{ formatPickup(row) }}</span>
+          </div>
+        </div>
+      </article>
+    </div>
 
     <div class="pagination">
       <button type="button" :disabled="page <= 1" @click="go(page - 1)">
@@ -445,7 +524,82 @@ onMounted(() => void load())
 </template>
 
 <style scoped>
+.gift-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.gift-card {
+  background: #fff;
+  border: 1px solid #d7dee6;
+  border-radius: 6px;
+  padding: 0.45rem 0.6rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.gift-card:hover,
+.gift-card:focus-visible {
+  border-color: #0b5cad;
+  box-shadow: 0 4px 12px rgba(18, 50, 79, 0.12);
+}
+
+.gift-card:focus-visible {
+  outline: 2px solid #0b5cad;
+  outline-offset: 2px;
+}
+
+.gift-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.gift-card-title {
+  font-weight: 600;
+  color: #12324f;
+}
+
+.gift-detail {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.25rem 0.75rem;
+}
+
+.gift-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.05rem;
+}
+
+/* Badges sit under their value, never beside it. */
+.gift-field .badge {
+  align-self: flex-start;
+}
+
+.gift-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #5c6b7a;
+}
+
+.gift-value {
+  overflow-wrap: anywhere;
+}
+
+.gift-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}
+
 .call-entry {
+  display: block;
   white-space: nowrap;
 }
 </style>

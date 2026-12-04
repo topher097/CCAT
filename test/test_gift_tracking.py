@@ -438,7 +438,9 @@ async def test_list_filters(app: Any) -> None:
             ({"q": "zephir"}, [2]),
         ]
         for params, expected in cases:
-            listing = await admin.client.get(BASE, params=params)
+            listing = await admin.client.get(
+                BASE, params={**params, "order": "asc"}
+            )
             assert listing.status_code == 200, (params, listing.text)
             ids = [row["family_id"] for row in listing.json()["items"]]
             assert ids == expected, params
@@ -504,5 +506,54 @@ async def test_unchanged_child_keeps_row_version(app: Any) -> None:
         assert response.json()["family"]["row_version"] == 2
         after = await admin.client.get(f"{BASE}/1")
         assert _child_version(after.json(), "c1") == version
+    finally:
+        await admin.close()
+
+
+async def test_list_sorting(app: Any) -> None:
+    """Sorts by column in both directions; bad sort/order is 422."""
+    await _seed_filter_pair(app)
+    admin = await _logged_in(app, "cmendres")
+    try:
+        cases: list[tuple[dict[str, str], list[int]]] = [
+            ({"sort": "family_id", "order": "desc"}, [2, 1]),
+            ({"sort": "family_id", "order": "asc"}, [1, 2]),
+            ({"sort": "primary_last_name", "order": "asc"}, [1, 2]),
+            ({"sort": "primary_last_name", "order": "desc"}, [2, 1]),
+        ]
+        for params, expected in cases:
+            listing = await admin.client.get(BASE, params=params)
+            assert listing.status_code == 200, (params, listing.text)
+            ids = [row["family_id"] for row in listing.json()["items"]]
+            assert ids == expected, params
+        for params in ({"sort": "invalid"}, {"order": "sideways"}):
+            listing = await admin.client.get(BASE, params=params)
+            assert listing.status_code == 422, (params, listing.text)
+    finally:
+        await admin.close()
+
+
+async def test_assigned_angel_drop_off_status(app: Any) -> None:
+    """Each assigned angel carries its own drop-off state."""
+    await _seed_tracked(app)
+    admin = await _logged_in(app, "cmendres")
+    try:
+        response = await admin.client.patch(
+            f"{BASE}/1",
+            json={
+                "children": [
+                    {"zite_record_id": "c1", "dropped_off_date": "2026-12-10"}
+                ]
+            },
+            headers=_headers(admin, 0),
+        )
+        assert response.status_code == 200, response.text
+        listing = await admin.client.get(BASE)
+        assert listing.status_code == 200, listing.text
+        angels = listing.json()["items"][0]["assigned_angels"]
+        assert angels == [
+            {"angel_id": "A1", "dropped_off": True},
+            {"angel_id": "A2", "dropped_off": False},
+        ]
     finally:
         await admin.close()

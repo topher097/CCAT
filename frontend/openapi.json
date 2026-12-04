@@ -2436,6 +2436,26 @@
         "title": "EntityPatch",
         "type": "object"
       },
+      "GiftAngelStatus": {
+        "additionalProperties": true,
+        "description": "One assigned angel's gift drop-off state.",
+        "properties": {
+          "angel_id": {
+            "title": "Angel Id",
+            "type": "string"
+          },
+          "dropped_off": {
+            "default": false,
+            "title": "Dropped Off",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "angel_id"
+        ],
+        "title": "GiftAngelStatus",
+        "type": "object"
+      },
       "GiftCallCreate": {
         "additionalProperties": false,
         "description": "One new call-log entry to append (never edits an existing one).",
@@ -2778,6 +2798,13 @@
               "type": "string"
             },
             "title": "Assigned Angel Ids",
+            "type": "array"
+          },
+          "assigned_angels": {
+            "items": {
+              "$ref": "#/components/schemas/GiftAngelStatus"
+            },
+            "title": "Assigned Angels",
             "type": "array"
           },
           "calls": {
@@ -9033,7 +9060,7 @@
     },
     "/api/v1/seasons/{season}/gift-tracking": {
       "get": {
-        "description": "List gift-tracking rows (any authenticated user).\n\nArgs:\n    repo: The season-bound repository.\n    _user: Authenticated identity.\n    q: Search with fuzzy fallback.\n    page: 1-based page number.\n    page_size: Page size (max 200).\n    status: Stored-status filter.\n    ignore: Ignore-flag filter.\n    sponsored: Sponsorship filter.\n    drop_off: Dropped-off-state filter.\n    ready: Ready-state filter.\n    pickup: Pickup-state filter.\n\nReturns:\n    One page of rows.",
+        "description": "List gift-tracking rows (any authenticated user).\n\nArgs:\n    request: The current request.\n    repo: The season-bound repository.\n    _user: Authenticated identity.\n    q: Search with fuzzy fallback.\n    page: 1-based page number.\n    page_size: Page size (max 200).\n    status: Stored-status filter.\n    ignore: Ignore-flag filter.\n    sponsored: Sponsorship filter.\n    drop_off: Dropped-off-state filter.\n    ready: Ready-state filter.\n    pickup: Pickup-state filter.\n    location: Canonical pickup-location bucket (``any`` disables).\n    sort: Column to sort by.\n    order: ``asc`` or ``desc``.\n\nReturns:\n    One page of rows.\n\nRaises:\n    ApiError: 422 on an unknown sort column or order.",
         "operationId": "list_gift_tracking_api_v1_seasons__season__gift_tracking_get",
         "parameters": [
           {
@@ -9172,6 +9199,36 @@
                 }
               ],
               "title": "Pickup"
+            }
+          },
+          {
+            "in": "query",
+            "name": "location",
+            "required": false,
+            "schema": {
+              "default": "any",
+              "title": "Location",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "family_id",
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "asc",
+              "title": "Order",
+              "type": "string"
             }
           }
         ],
