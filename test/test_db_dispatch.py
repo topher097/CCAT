@@ -951,6 +951,76 @@ async def test_draft_edit_uses_if_match_and_rejects_stale_version(
     assert current.json()["subject"] == "Edited subject"
 
 
+async def test_overwrite_draft_regenerates_undispatched_sponsor(
+    app: FastAPI, client: Client
+) -> None:
+    """An overwrite re-renders a draft the sponsor has not dispatched.
+
+    Args:
+        app: The application under test.
+        client: The coordinator client.
+    """
+    await _seed_ready(app)
+    await _create_draft(client)
+    edited = await client.client.patch(
+        f"{BASE}/sponsors/1/draft",
+        json={"subject": "Manual edit"},
+        headers=client.headers() | {"If-Match": "1"},
+    )
+    assert edited.status_code == 200, edited.text
+
+    response = await client.client.post(
+        f"{BASE}/drafts",
+        json={"sponsor_ids": [1], "overwrite": True},
+        headers=client.headers(),
+    )
+
+    assert response.status_code == 200, response.text
+    draft = (await client.client.get(f"{BASE}/sponsors/1/draft")).json()
+    assert draft["version"] == 3
+    assert draft["subject"] == SUBJECT
+
+
+async def test_overwrite_draft_skips_manually_dispatched_sponsor(
+    app: FastAPI, client: Client
+) -> None:
+    """A manual dispatch blocks regenerating the sponsor's draft.
+
+    Args:
+        app: The application under test.
+        client: The coordinator client.
+    """
+    await _seed_ready(app)
+    await _create_draft(client)
+    edited = await client.client.patch(
+        f"{BASE}/sponsors/1/draft",
+        json={"subject": "Manual edit"},
+        headers=client.headers() | {"If-Match": "1"},
+    )
+    assert edited.status_code == 200, edited.text
+    version = (await _store(app, "sponsor", "sponsor_id", 1))["_row_version"]
+    dispatched = await client.client.post(
+        "/api/v1/seasons/2026/manual-match/dispatch",
+        json={
+            "sponsor_id": 1,
+            "expected_versions": {"sponsor:1": version},
+        },
+        headers=client.headers(),
+    )
+    assert dispatched.status_code == 200, dispatched.text
+
+    response = await client.client.post(
+        f"{BASE}/drafts",
+        json={"sponsor_ids": [1], "overwrite": True},
+        headers=client.headers(),
+    )
+
+    assert response.status_code == 200, response.text
+    draft = (await client.client.get(f"{BASE}/sponsors/1/draft")).json()
+    assert draft["version"] == 2
+    assert draft["subject"] == "Manual edit"
+
+
 # ---------------------------------------------------------------------------
 # Successful send and preflight refusals.
 # ---------------------------------------------------------------------------

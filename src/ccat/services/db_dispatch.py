@@ -748,6 +748,9 @@ async def draft_sponsors(
             continue
         if row["email_status"] in ("sent", "sending"):
             continue
+        if row["packets_dispatched"]:
+            # A manual dispatch stamps the packet without an email existing.
+            continue
         manifest = read_manifest(cfg, row["sponsor_id"])
         if manifest is None:
             continue
