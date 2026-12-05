@@ -10471,6 +10471,59 @@
         ]
       }
     },
+    "/api/v1/seasons/{season}/manual-match/undispatch": {
+      "post": {
+        "description": "Rescind a sponsor's packet dispatch (admin).\n\nArgs:\n    body: The undispatch request.\n    request: The current request.\n    repo: The season-bound repository.\n    user: The authenticated identity.\n\nReturns:\n    The sponsor's fresh row, or a 412 body with the fresh row.\n\nRaises:\n    ApiError: The mapped 404/409/412/422 refusal.",
+        "operationId": "post_undispatch_api_v1_seasons__season__manual_match_undispatch_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "title": "Season",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualDispatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualMatchSponsor"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Undispatch",
+        "tags": [
+          "manual-match"
+        ]
+      }
+    },
     "/api/v1/seasons/{season}/overview": {
       "get": {
         "description": "Return the rich server-computed season overview (\u00a77.1.2).\n\nEvery count is computed server-side; the client never aggregates\nhidden rows.  Includes per-entity status counts, diagnostics\ncounts, artifact counts by kind, the last job per type, and the\ndata revision (max ``last_updated_at``).\n\nArgs:\n    request: The current request.\n    user: The authenticated identity.\n    repo: The season-bound repository.\n\nReturns:\n    The overview payload.",

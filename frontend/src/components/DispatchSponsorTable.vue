@@ -23,10 +23,12 @@ const props = withDefaults(
     mailConfigured?: boolean
     focusSponsorId?: number | null
     canMarkDispatched?: boolean
+    /** Rescinding dispatch is admin-only (correction action). */
+    canUndispatch?: boolean
     /** Packet generation enqueues a generate job (coordinator/admin). */
     canGenerate?: boolean
   }>(),
-  { mailConfigured: true, focusSponsorId: null, canMarkDispatched: true, canGenerate: true },
+  { mailConfigured: true, focusSponsorId: null, canMarkDispatched: true, canUndispatch: false, canGenerate: true },
 )
 
 const emit = defineEmits<{
@@ -34,6 +36,7 @@ const emit = defineEmits<{
   generatePacket: [sponsorId: number, overwrite: boolean]
   viewPacket: [row: DispatchRow]
   markDispatched: [row: DispatchRow]
+  undispatch: [row: DispatchRow]
 }>()
 
 type AssignmentFilter = 'any' | 'filled' | 'unfilled'
@@ -462,6 +465,16 @@ function emailClass(row: DispatchRow): string {
                 @click="emit('markDispatched', row)"
               >
                 Mark dispatched
+              </button>
+              <button
+                v-if="props.canUndispatch && row.packets_dispatched"
+                type="button"
+                class="danger"
+                data-testid="undo-dispatch"
+                title="Undo the dispatched status so assignments can change again."
+                @click="emit('undispatch', row)"
+              >
+                Undo dispatch
               </button>
               <button
                 v-if="props.canGenerate && row.packet_status !== 'ready'"

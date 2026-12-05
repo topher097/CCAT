@@ -70,6 +70,7 @@ FEATURE_ROLES: dict[str, tuple[str, ...]] = {
     "Edit gift tracking": ("coordinator", "admin"),
     "Draft sponsor packet emails": ("coordinator", "admin"),
     "Send sponsor packet emails": ("admin",),
+    "Undo a sponsor packet dispatch": ("admin",),
     "Edit configuration": ("admin",),
     "Manage staff accounts": ("admin",),
     "Use the database console": ("admin",),

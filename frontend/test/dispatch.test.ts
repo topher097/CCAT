@@ -430,6 +430,123 @@ describe('dispatch work list and generation', () => {
   })
 })
 
+describe('undo dispatch', () => {
+  async function showAll(
+    wrapper: Awaited<ReturnType<typeof mountDispatch>>['wrapper'],
+  ): Promise<void> {
+    const all = wrapper
+      .findAll('button.chip')
+      .find((button) => button.text() === 'All sponsors')!
+    await all.trigger('click')
+    await flushPromises()
+  }
+
+  it('offers Undo dispatch only on dispatched rows', async () => {
+    const rows = [sponsor({ packets_dispatched: true }), sponsor({ sponsor_id: 8 })]
+    const { wrapper } = await mountDispatch(true, listView(rows))
+    await showAll(wrapper)
+
+    expect(
+      wrapper.get('[data-sponsor-id="7"]').find('[data-testid="undo-dispatch"]').exists(),
+    ).toBe(true)
+    expect(
+      wrapper.get('[data-sponsor-id="8"]').find('[data-testid="undo-dispatch"]').exists(),
+    ).toBe(false)
+  })
+
+  it('hides Undo dispatch from a coordinator', async () => {
+    const { wrapper } = await mountDispatch(
+      false,
+      listView([sponsor({ packets_dispatched: true })]),
+    )
+    await showAll(wrapper)
+
+    expect(wrapper.find('[data-testid="undo-dispatch"]').exists()).toBe(false)
+  })
+
+  it('confirms, resends the sponsor version, and refetches after undispatch', async () => {
+    let dispatched = true
+    let listRequests = 0
+    const handlers = [
+      (url: string, init: RequestInit) => {
+        if (
+          url.endsWith('/seasons/2026/dispatch') &&
+          (init.method ?? 'GET') === 'GET'
+        ) {
+          listRequests += 1
+          return jsonResponse(
+            200,
+            listView([sponsor({ packets_dispatched: dispatched })]),
+          )
+        }
+        if (
+          url.endsWith('/manual-match/undispatch') &&
+          init.method === 'POST'
+        ) {
+          dispatched = false
+          return jsonResponse(200, sponsor({ packets_dispatched: false }))
+        }
+        return undefined
+      },
+      ...baseRoutes(),
+    ]
+    const { wrapper, fetchMock } = await mountDispatch(true, listView(), handlers)
+    await showAll(wrapper)
+
+    await wrapper.get('[data-testid="undo-dispatch"]').trigger('click')
+    expect(wrapper.get('[data-testid="confirm"]').text()).toBe('Undo dispatch')
+    expect(wrapper.text()).toContain('already dispatched')
+    expect(wrapper.text()).toContain('email has gone out')
+
+    await wrapper.get('[data-testid="confirm"]').trigger('click')
+    await flushPromises()
+
+    const posts = fetchMock.mock.calls.filter(
+      (call) =>
+        String(call[0]).endsWith('/manual-match/undispatch') &&
+        (call[1] as RequestInit).method === 'POST',
+    )
+    expect(posts).toHaveLength(1)
+    expect(bodyOf(posts[0]!)).toEqual({
+      sponsor_id: 7,
+      expected_versions: { 'sponsor:7': 3 },
+    })
+    expect(listRequests).toBeGreaterThan(1)
+    expect(wrapper.get('[data-testid="send-notice"]').text()).toBe(
+      'Sponsor #7 dispatch rescinded. Re-send the packet after changes.',
+    )
+    expect(wrapper.find('[data-testid="undo-dispatch"]').exists()).toBe(false)
+  })
+
+  it.each([409, 412])('surfaces a %i refusal without changing the row', async (status) => {
+    const message =
+      status === 409
+        ? 'A packet email send is in progress; try again later.'
+        : 'Sponsor #7 changed; refresh and try again.'
+    const { wrapper } = await mountDispatch(
+      true,
+      listView([sponsor({ packets_dispatched: true })]),
+      [
+        (url, init) =>
+          url.endsWith('/manual-match/undispatch') && init.method === 'POST'
+            ? jsonResponse(status, {
+                detail: { code: 'refused', message },
+              })
+            : undefined,
+        ...baseRoutes(listView([sponsor({ packets_dispatched: true })])),
+      ],
+    )
+    await showAll(wrapper)
+
+    await wrapper.get('[data-testid="undo-dispatch"]').trigger('click')
+    await wrapper.get('[data-testid="confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="dispatch-action-error"]').text()).toBe(message)
+    expect(wrapper.find('[data-testid="undo-dispatch"]').exists()).toBe(true)
+  })
+})
+
 describe('dispatch downloads', () => {
   it('offers sponsor and page ZIPs, child sheets, and packet PDF downloads', async () => {
     const { wrapper } = await mountDispatch()
