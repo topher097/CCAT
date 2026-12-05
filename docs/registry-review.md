@@ -192,27 +192,27 @@ Track each finding as it is fixed on branch `registry-review-fixes`.
 
 | Finding | Status | Owner | Notes |
 |---|---|---|---|
-| 1 Stale results after clearing filters | pending | FE-1 | |
-| 2 Page past end shows false empty state | pending | FE-1 | |
-| 3 Cards zero on load / on overview failure | pending | FE-1 | |
-| 4 Out-of-order search responses | pending | FE-1 | |
-| 5 Backend full scan per search | pending | BE | |
-| 6 Missing search tests | pending | FE-1 | |
+| 1 Stale results after clearing filters | done | FE-1 | |
+| 2 Page past end shows false empty state | done | FE-1 | |
+| 3 Cards zero on load / on overview failure | done | FE-1 | |
+| 4 Out-of-order search responses | done | FE-1 | |
+| 5 Backend full scan per search | done | BE | |
+| 6 Missing search tests | done | FE-1 | |
 | 7 Card derivation near-copy | pending | FE-2 | |
-| 8 Deep-link search dropped on failed season load | pending | FE-1 | |
-| 9 Location filter hardcodes buckets | pending | FE-1 | |
-| 10 Search below fold / pipeline first | pending | FE-1 | |
-| 11 "Sponsored" meaning varies per row type | pending | FE-1 | |
+| 8 Deep-link search dropped on failed season load | done | FE-1 | |
+| 9 Location filter hardcodes buckets | done | FE-1 | |
+| 10 Search below fold / pipeline first | done | FE-1 | |
+| 11 "Sponsored" meaning varies per row type | done | FE-1 | |
 | 12 Card progress bar never 100% | pending | FE-2 | |
 | 13 Card labels not headings | pending | FE-2 | |
 | 14 Card accessible name hides progress | pending | FE-2 | |
-| 15 No "not searched yet" state | pending | FE-1 | |
-| 16 Paging happens off-screen | pending | FE-1 | |
-| 17 Count/page changes not announced | pending | FE-1 | |
-| 18 Table caption/scope/Key column | pending | FE-1 | |
-| 19 Internal vocabulary glossary + placeholder | pending | FE-1 | |
-| 20 Double-negative filter labels | pending | FE-1 | |
-| 21 Family-size validation/scoping | pending | FE-1 | |
+| 15 No "not searched yet" state | done | FE-1 | |
+| 16 Paging happens off-screen | done | FE-1 | |
+| 17 Count/page changes not announced | done | FE-1 | |
+| 18 Table caption/scope/Key column | done | FE-1 | |
+| 19 Internal vocabulary glossary + placeholder | done | FE-1 | |
+| 20 Double-negative filter labels | done | FE-1 | |
+| 21 Family-size validation/scoping | done | FE-1 | |
 | 22 Filter controls differ from lists (chips) | deferred | — | Bigger pattern change; revisit after 1-5 |
 
 ## Not checked
