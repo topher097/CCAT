@@ -433,6 +433,57 @@ def test_sponsor_daily_without_created_is_empty(tmp_path: Path) -> None:
     assert payload["sponsor_daily"] == {"days": [], "series": []}
 
 
+def test_utc_days_past_today_extend_horizon(tmp_path: Path) -> None:
+    """A UTC day past the report's today lands on the chart, not a KeyError.
+
+    Reproduces the prod 500 on GET /stats-data: a sponsor created late
+    in the evening local time carries the next day's UTC date, which
+    fell beyond the horizon built from ``today``.
+    """
+    cfg = _prepare(tmp_path)
+    children = [_stats_child("c1", "2026-02-05T05:00:00Z")]
+    families = [family_row(1)]
+    sponsors = [
+        sponsor_row(
+            1,
+            create="2026-02-05T05:00:00Z",
+            num_children=3,
+            dropoff_location="Hancock",
+        ),
+    ]
+    asyncio.run(
+        _seed(cfg, children=children, families=families, sponsors=sponsors)
+    )
+    finals = {
+        e: asyncio.run(_rows(cfg, e)) for e in ("child", "family", "sponsor")
+    }
+    enriched, family, sponsor, locations = db_stats._load_enriched(
+        cfg, finals, raw=False
+    )
+    payload = db_stats._stats_payload(
+        enriched,
+        family,
+        sponsor,
+        locations,
+        date(2026, 2, 4),
+        "final_child",
+        "final",
+    )
+    # Sponsor chart starts at the earliest sponsor created date (Feb 5),
+    # extended past today (Feb 4) because the UTC day is already tomorrow.
+    assert payload["sponsor_daily"]["days"] == ["2026-02-05"]
+    series = {
+        entry["label"]: entry["counts"]
+        for entry in payload["sponsor_daily"]["series"]
+    }
+    assert series["Hancock"] == [3]
+    days, per_location = db_stats._daily_admissions(
+        enriched, date(2026, 2, 4), "final_child"
+    )
+    assert days == [date(2026, 2, 5)]
+    assert per_location["Hancock"] == [1]
+
+
 def test_gender_and_age_breakdowns(tmp_path: Path) -> None:
     """Gender rows carry per-location counts; ages carry per-gender counts."""
     cfg = _prepare(tmp_path)

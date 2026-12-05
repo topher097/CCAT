@@ -448,7 +448,9 @@ def _daily_admissions(
         .len()
     )
     first = stamped.select(pl.col("created").dt.date().min()).item()
-    end = date.today() if (_today := date.today()) >= first else first
+    # See services.db_stats: UTC dates can land past today's local date.
+    max_day = max(row["day"].date() for row in counts.iter_rows(named=True))
+    end = max(date.today(), first, max_day)
     days = [
         first + timedelta(days=offset)
         for offset in range((end - first).days + 1)
