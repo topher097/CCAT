@@ -3,6 +3,9 @@
 # main, then fast-forward the releases branch (a deploy pointer: prod
 # deploys from it, never from main).  Non-fast-forward release pushes
 # fail by construction.
+# A changelog section is generated from the commits since the last tag
+# (scripts/changelog.sh) and committed before the bump: bump-my-version
+# refuses a dirty tree.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -21,6 +24,9 @@ test -z "$(git status --porcelain)" || { echo "tree is dirty" >&2; exit 1; }
     echo "local main is not origin/main; pull or push first" >&2
     exit 1
 }
+version=$(bash scripts/changelog.sh "$type")
+git add CHANGELOG.md
+git commit --no-verify -m "docs: changelog for v${version}"
 bump-my-version bump "$type"
 version=$(bump-my-version show current_version)
 git push origin main
