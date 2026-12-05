@@ -387,22 +387,28 @@ def assignment_state(children: list[dict[str, Any]]) -> str:
 
 
 def assignable_children(
-    family_rows: list[dict[str, Any]], child_rows: list[dict[str, Any]]
+    family_rows: list[dict[str, Any]],
+    child_rows: list[dict[str, Any]],
+    resolved_duplicates: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Return the children that may be assigned to a sponsor.
 
     A child is assignable when it belongs to a live family, is not
     ignored, has an angel letter (the packet builder needs it), and is
-    not in an unresolved duplicate group (its letter is not unique yet,
-    so the assignment would be ambiguous).
+    not in an open duplicate group (its letter is not unique yet, so the
+    assignment would be ambiguous).  A row that no group still holds
+    open no longer blocks.
 
     Args:
         family_rows: The final family rows.
         child_rows: The final child rows.
+        resolved_duplicates: Child record ids with no open duplicate
+            group, so their stale flag no longer blocks.
 
     Returns:
         The assignable children.
     """
+    resolved = resolved_duplicates or set()
     families = {row.get("family_id"): row for row in family_rows}
     assignable: list[dict[str, Any]] = []
     for child in child_rows:
@@ -414,7 +420,10 @@ def assignable_children(
         family = families.get(family_id)
         if family is None or as_bool(family.get("ignore")):
             continue
-        if as_bool(child.get("potential_duplicate")):
+        if (
+            as_bool(child.get("potential_duplicate"))
+            and str(child.get("zite_record_id") or "") not in resolved
+        ):
             continue
         if not child.get("angel_id"):
             continue

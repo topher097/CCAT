@@ -103,6 +103,13 @@ class UserView(StrictModel):
     dev_no_password: bool = False
 
 
+class RolePermissionsView(StrictModel):
+    """One role and the human-readable features it grants."""
+
+    role: str
+    features: list[str] = Field(default_factory=list)
+
+
 class UserCreate(StrictModel):
     """Create one staff account (admin only)."""
 

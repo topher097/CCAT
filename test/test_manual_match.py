@@ -236,6 +236,48 @@ async def _seed(
         await engine.dispose()
 
 
+async def _seed_duplicate_groups(
+    app: Any,
+    groups: list[tuple[str, str, list[str]]],
+    status: str | dict[tuple[str, str], str],
+) -> None:
+    """Seed duplicate-log groups and their recorded resolution status.
+
+    A string status applies to every group; a mapping gives per-group
+    statuses and leaves unlisted groups pending.
+    """
+    cfg = app.state.cfg
+    engine = create_async_engine(cfg.storage.database_url)
+    try:
+        async with UnitOfWork(engine).store(cfg, "migration") as repo:
+            await repo.replace_screen_diagnostics(
+                [
+                    {
+                        "sheet": sheet,
+                        "group_key": group_key,
+                        "zite_record_id": record_id,
+                    }
+                    for sheet, group_key, record_ids in groups
+                    for record_id in record_ids
+                ],
+                [],
+                "migration",
+            )
+            for sheet, group_key, _record_ids in groups:
+                group_status = (
+                    status
+                    if isinstance(status, str)
+                    else status.get((sheet, group_key))
+                )
+                if group_status is None:
+                    continue
+                await repo.record_duplication_state(
+                    sheet, group_key, "auditor", status=group_status
+                )
+    finally:
+        await engine.dispose()
+
+
 async def _read(app: Any, entity: str) -> list[dict[str, Any]]:
     """Read one complete final store."""
     cfg = app.state.cfg
@@ -756,6 +798,94 @@ async def test_assign_refuses_a_pending_duplicate_sponsor(
         headers=client.headers(),
     )
     assert response.status_code == 409
+    assert "duplicate" in response.text
+    stored = await _store(app, "child", "zite_record_id", "1A")
+    assert stored["assigned_sponsor_id"] is None
+
+
+@pytest.mark.parametrize("status", ["audited", "resolved"])
+async def test_assign_allows_a_resolved_duplicate_group(
+    app: Any, client: Client, status: str
+) -> None:
+    """Only an open duplicate group blocks; audited/resolved groups do not."""
+    await _seed(
+        app,
+        children=[child("1A", family_id=1, potential_duplicate=True)],
+        families=[family(1)],
+        sponsors=[
+            sponsor(
+                1,
+                zite_record_id="rec_s1",
+                potential_duplicate=True,
+            )
+        ],
+    )
+    await _seed_duplicate_groups(
+        app,
+        [
+            ("child_submissions", "dupe-child", ["1A"]),
+            ("sponsor_submissions", "dupe-sponsor", ["rec_s1"]),
+        ],
+        status,
+    )
+    versions = await _versions(app, ["1A"], 1)
+    response = await client.client.post(
+        f"{BASE}/assignments",
+        json={
+            "sponsor_id": 1,
+            "child_ids": ["1A"],
+            "expected_versions": versions,
+        },
+        headers=client.headers(),
+    )
+    assert response.status_code == 200, response.text
+    stored = await _store(app, "child", "zite_record_id", "1A")
+    assert stored["assigned_sponsor_id"] == 1
+
+
+async def test_assign_keeps_blocking_a_child_in_an_open_group(
+    app: Any, client: Client
+) -> None:
+    """A resolved group does not release a child an open group still blocks."""
+    await _seed(
+        app,
+        children=[
+            child("1A", family_id=1, potential_duplicate=True),
+            child("1B", family_id=1, potential_duplicate=True),
+            child("1C", family_id=1),
+        ],
+        families=[family(1)],
+        sponsors=[sponsor(1)],
+    )
+    await _seed_duplicate_groups(
+        app,
+        [
+            ("child_submissions", "email:fam@example.com", ["1A", "1C"]),
+            ("child_submissions", "assigned_angel_id:1A", ["1A", "1B"]),
+        ],
+        {("child_submissions", "email:fam@example.com"): "resolved"},
+    )
+    pool = await client.client.get(f"{BASE}/pool", params={"assignment": "any"})
+    assert pool.status_code == 200, pool.text
+    family_card = next(
+        item for item in pool.json()["items"] if item["family_id"] == 1
+    )
+    cards = {card["zite_record_id"]: card for card in family_card["children"]}
+    assert cards["1A"]["selectable"] is False
+    assert cards["1A"]["unselectable_reason"] == "pending duplicate group"
+    assert cards["1C"]["selectable"] is True
+
+    versions = await _versions(app, ["1A"], 1)
+    response = await client.client.post(
+        f"{BASE}/assignments",
+        json={
+            "sponsor_id": 1,
+            "child_ids": ["1A"],
+            "expected_versions": versions,
+        },
+        headers=client.headers(),
+    )
+    assert response.status_code == 409, response.text
     assert "duplicate" in response.text
     stored = await _store(app, "child", "zite_record_id", "1A")
     assert stored["assigned_sponsor_id"] is None

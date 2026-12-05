@@ -106,6 +106,8 @@ def sponsor_row(**overrides: Any) -> dict[str, Any]:
         "age_preference": "Any Age",
         "gender_preference": "Any Gender",
         "dropoff_location": "Hancock",
+        "elevated_budget": False,
+        "physical_packet": False,
         "source": "web",
     }
     base.update(overrides)
@@ -613,7 +615,7 @@ def _raw_dtype(key: str) -> Any:
         "age_at_xmas",
     }:
         return pl.Int64
-    if key == "accepts_disclaimer":
+    if key in {"accepts_disclaimer", "elevated_budget", "physical_packet"}:
         return pl.Boolean
     return pl.String
 

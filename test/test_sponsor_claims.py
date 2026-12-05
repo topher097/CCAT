@@ -414,6 +414,8 @@ ZITE_SPONSOR = {
     "Age Preference": None,
     "Gender Preference": "Any Gender",
     "Gift Drop-Off Location Preference": "Hancock",
+    "Elevated Angel Budget": False,
+    "Physical Sponsor Packet Request": False,
     "Source": "web",
     "Updated time": "2026-01-02T10:00:00Z",
 }

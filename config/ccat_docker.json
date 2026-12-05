@@ -70,6 +70,14 @@
           "values": "sponsor_dropoff_location",
           "default": "Any Location"
         },
+        "elevated_budget": {
+          "type": "bool",
+          "rename": "Elevated Angel Budget"
+        },
+        "physical_packet": {
+          "type": "bool",
+          "rename": "Physical Sponsor Packet Request"
+        },
         "source": {
           "type": "string"
         }

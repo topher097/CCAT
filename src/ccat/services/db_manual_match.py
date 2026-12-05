@@ -54,6 +54,7 @@ from ccat.services.db_assignments import (
     child_sponsor,
     group_children_by_family,
 )
+from ccat.services.db_duplications import resolved_duplicate_record_ids
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -266,17 +267,23 @@ def _sizes(child: dict[str, Any]) -> dict[str, str | None]:
     }
 
 
-def _child_card(child: dict[str, Any]) -> ManualMatchChildCard:
+def _child_card(
+    child: dict[str, Any], resolved_duplicates: set[str] | None = None
+) -> ManualMatchChildCard:
     """Build one child's card line.
 
     Args:
         child: One final child row.
+        resolved_duplicates: Child record ids with no open duplicate
+            group, so their stale flag no longer blocks.
 
     Returns:
         The card line.
     """
     angel_id = _text(child.get("angel_id"))
-    duplicate = as_bool(child.get("potential_duplicate"))
+    duplicate = as_bool(child.get("potential_duplicate")) and str(
+        child.get("zite_record_id") or ""
+    ) not in (resolved_duplicates or set())
     reason = None
     if duplicate:
         reason = "pending duplicate group"
@@ -441,6 +448,7 @@ def _family_card(
     children: list[dict[str, Any]],
     hold: dict[str, Any] | None,
     conflicts: set[Any],
+    resolved_duplicates: set[str] | None = None,
 ) -> ManualMatchFamilyCard:
     """Build one family card from rows already in memory.
 
@@ -449,11 +457,13 @@ def _family_card(
         children: The family's live children.
         hold: The active hold, or None.
         conflicts: Family ids carrying a sibling DOB conflict.
+        resolved_duplicates: Child record ids with no open duplicate
+            group.
 
     Returns:
         The card.
     """
-    cards = [_child_card(child) for child in children]
+    cards = [_child_card(child, resolved_duplicates) for child in children]
     assigned = [child for child in children if child_sponsor(child) is not None]
     warnings: list[str] = []
     if not any(card.selectable for card in cards):
@@ -591,6 +601,7 @@ async def pool(
         ManualMatchError: 404 when ``sponsor_id`` names no sponsor.
     """
     child_rows, family_rows, sponsor_rows = await _stores(repo)
+    resolved = await resolved_duplicate_record_ids(repo)
     grouped = group_children_by_family(child_rows)
     held_ids = await repo.active_hold_family_ids()
     job = await repo.active_match_job()
@@ -646,7 +657,9 @@ async def pool(
         if not children:
             continue
         if not any(
-            not as_bool(child.get("potential_duplicate")) for child in children
+            not as_bool(child.get("potential_duplicate"))
+            or str(child.get("zite_record_id") or "") in resolved["child"]
+            for child in children
         ):
             continue
         state = assignment_state(children)
@@ -684,6 +697,7 @@ async def pool(
             children,
             holds.get(int(family.get("family_id") or 0)),
             conflicts,
+            resolved["child"],
         )
         for _, family, children, _ in page_items
     ]
@@ -850,26 +864,32 @@ def _row_index(rows: Iterable[dict[str, Any]], key: str) -> dict[Any, dict]:
 
 
 def _resolve_sponsor(
-    sponsor_rows: list[dict[str, Any]], sponsor_id: int
+    sponsor_rows: list[dict[str, Any]],
+    sponsor_id: int,
+    resolved_duplicates: set[str] | None = None,
 ) -> dict[str, Any]:
     """Resolve a selected sponsor, refusing unknown and ignored rows.
 
     Args:
         sponsor_rows: The complete sponsor store.
         sponsor_id: The selected sponsor.
+        resolved_duplicates: Sponsor record ids with no open duplicate
+            group, so their stale flag no longer blocks.
 
     Returns:
         The sponsor row.
 
     Raises:
-        ManualMatchError: 404 unknown; 409 ignored.
+        ManualMatchError: 404 unknown; 409 ignored or open duplicate.
     """
     row = _row_index(sponsor_rows, "sponsor_id").get(sponsor_id)
     if row is None:
         raise ManualMatchError(NOT_FOUND, f"unknown sponsor {sponsor_id}")
     if as_bool(row.get("ignore")) or str(row.get("status") or "") == "ignored":
         raise ManualMatchError(CONFLICT, f"sponsor {sponsor_id} is ignored")
-    if as_bool(row.get("potential_duplicate")):
+    if as_bool(row.get("potential_duplicate")) and str(
+        row.get("zite_record_id") or ""
+    ) not in (resolved_duplicates or set()):
         raise ManualMatchError(
             CONFLICT,
             f"sponsor {sponsor_id} is in an unresolved duplicate group",
@@ -881,6 +901,7 @@ def _expand_selection(
     request: ManualAssignmentRequest,
     child_rows: list[dict[str, Any]],
     family_rows: list[dict[str, Any]],
+    resolved_duplicates: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Resolve the request's family and child ids to selected children.
 
@@ -891,6 +912,8 @@ def _expand_selection(
         request: The assign request.
         child_rows: The complete child store.
         family_rows: The complete family store.
+        resolved_duplicates: Child record ids with no open duplicate
+            group, so their stale flag no longer blocks.
 
     Returns:
         The deduplicated selected children.
@@ -904,12 +927,15 @@ def _expand_selection(
         raise ManualMatchError(
             INVALID_INPUT, "the request lists the same child twice"
         )
+    resolved = resolved_duplicates or set()
     by_id = _row_index(child_rows, "zite_record_id")
     families = _row_index(family_rows, "family_id")
     grouped = group_children_by_family(child_rows)
     eligible = {
         child.get("zite_record_id")
-        for child in assignable_children(family_rows, child_rows)
+        for child in assignable_children(
+            family_rows, child_rows, resolved_duplicates=resolved
+        )
         if str(child.get("status") or "") != "ignored"
     }
     selected: list[dict[str, Any]] = []
@@ -953,7 +979,10 @@ def _expand_selection(
             raise ManualMatchError(
                 CONFLICT, f"child {record_id!r} has no angel id"
             )
-        if as_bool(child.get("potential_duplicate")):
+        if (
+            as_bool(child.get("potential_duplicate"))
+            and record_id not in resolved
+        ):
             raise ManualMatchError(
                 CONFLICT,
                 f"child {record_id!r} is in an unresolved duplicate group",
@@ -1375,8 +1404,13 @@ async def assign(
     """
     await _guard_match_running(repo)
     child_rows, family_rows, sponsor_rows = await _stores(repo)
-    sponsor = _resolve_sponsor(sponsor_rows, request.sponsor_id)
-    selected = _expand_selection(request, child_rows, family_rows)
+    resolved = await resolved_duplicate_record_ids(repo)
+    sponsor = _resolve_sponsor(
+        sponsor_rows, request.sponsor_id, resolved["sponsor"]
+    )
+    selected = _expand_selection(
+        request, child_rows, family_rows, resolved["child"]
+    )
     _guard_not_dispatched(
         sponsor_rows,
         [request.sponsor_id, *(child_sponsor(child) for child in selected)],

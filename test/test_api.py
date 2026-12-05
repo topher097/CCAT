@@ -447,6 +447,29 @@ async def test_family_sponsor_detail_baseline_shows_raw(
     assert sponsor["baseline"]["dropoff_location"] == "Hancock"
 
 
+async def test_sponsor_detail_exposes_zite_flags(
+    app: Any, auditor: Client
+) -> None:
+    """The sponsor detail row carries the imported budget/packet flags."""
+    cfg = app.state.cfg
+    engine = create_async_engine(cfg.storage.database_url)
+    try:
+        async with UnitOfWork(engine).store(cfg, "migration") as repo:
+            await _seed(
+                repo,
+                sponsors=[
+                    sponsor_row(1, elevated_budget=True, physical_packet=False)
+                ],
+            )
+    finally:
+        await engine.dispose()
+    sponsor = (
+        await auditor.client.get("/api/v1/seasons/2026/sponsors/1")
+    ).json()
+    assert sponsor["row"]["elevated_budget"] is True
+    assert sponsor["row"]["physical_packet"] is False
+
+
 async def _seed_claim_pair(app: Any, holder: int | None) -> None:
     """Seed one 1A child optionally held by sponsor 1, plus claimant 2."""
     cfg = app.state.cfg

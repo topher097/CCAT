@@ -198,6 +198,61 @@ def filter_groups(
     ]
 
 
+async def _pending_and_resolved(
+    repo: SeasonStoreRepository,
+) -> tuple[dict[str, dict[str, dict[str, Any]]], dict[str, set[str]]]:
+    """Split every group's rows into the open map and the resolved sets.
+
+    A row can belong to more than one group, so both maps must come from
+    the same pass over the groups: a member of a still-open group stays
+    out of the resolved sets even when another of its groups is finalized.
+
+    Args:
+        repo: The season-bound repository.
+
+    Returns:
+        The ``pending_groups_by_row`` map and the
+        ``resolved_duplicate_record_ids`` map.
+    """
+    groups = await _groups(repo)
+    decisions = await _decisions(repo)
+    states = await _states(repo)
+    finals = await _final_rows(repo)
+    keys = {entity: ENTITY_SPECS[entity]["key"] for entity in _ENTITIES}
+    pending: dict[str, dict[str, dict[str, Any]]] = {
+        entity: {} for entity in _ENTITIES
+    }
+    resolved: dict[str, set[str]] = {entity: set() for entity in _ENTITIES}
+    for group in groups:
+        status = _group_status(group, decisions, states)
+        if status == "pending":
+            family_row = _group_family_row(group, finals["family"], decisions)
+            entry = {
+                "id": group.id,
+                "group_key": group.group_key,
+                "status": status,
+            }
+            key_column = keys[group.entity]
+            for member in group.members:
+                row = _member_row(group, member, finals, family_row, decisions)
+                if row is None:
+                    continue
+                pending[group.entity][str(row.get(key_column))] = entry
+        elif status in (STATUS_AUDITED, STATUS_RESOLVED):
+            resolved[group.entity].update(
+                str(member.get("zite_record_id") or "")
+                for member in group.members
+                if member.get("zite_record_id")
+            )
+    for entity in _ENTITIES:
+        # The open map keys families by family_id while the resolved set
+        # keys them by zite_record_id, so only the matching key spaces
+        # subtract; families do not gate current consumers.
+        if keys[entity] == "zite_record_id":
+            resolved[entity] -= set(pending[entity])
+    return pending, resolved
+
+
 async def pending_groups_by_row(
     repo: SeasonStoreRepository,
 ) -> dict[str, dict[str, dict[str, Any]]]:
@@ -208,42 +263,81 @@ async def pending_groups_by_row(
 
     Returns:
         ``{entity: {row_key: {"id": ..., "group_key": ..., "status": ...}}}``
-        for every group without an ``audited`` or ``resolved`` recorded
-        state.  The row key is the entity's own audit key
-        (``zite_record_id`` for children and sponsors, ``family_id`` for
-        families).  A member with no final row contributes nothing.
+        for every open (``pending``) group.  Audited and resolved groups
+        do not block their members, so they are absent.  The row key is
+        the entity's own audit key (``zite_record_id`` for children and
+        sponsors, ``family_id`` for families).  A member with no final
+        row contributes nothing.
     """
-    groups = await _groups(repo)
-    decisions = await _decisions(repo)
-    states = await _states(repo)
-    finals = await _final_rows(repo)
-    keys = {entity: ENTITY_SPECS[entity]["key"] for entity in _ENTITIES}
-    pending: dict[str, dict[str, dict[str, Any]]] = {
-        entity: {} for entity in _ENTITIES
-    }
-    for group in groups:
-        state = states.get((group.sheet, group.group_key))
-        if state is not None and state.get("status") in (
-            STATUS_AUDITED,
-            STATUS_RESOLVED,
-        ):
-            continue
-        status = _group_status(group, decisions, states)
-        if status == STATUS_AUDITED:
-            continue
-        family_row = _group_family_row(group, finals["family"], decisions)
-        entry = {
-            "id": group.id,
-            "group_key": group.group_key,
-            "status": status,
-        }
-        key_column = keys[group.entity]
-        for member in group.members:
-            row = _member_row(group, member, finals, family_row, decisions)
-            if row is None:
-                continue
-            pending[group.entity][str(row.get(key_column))] = entry
+    pending, _ = await _pending_and_resolved(repo)
     return pending
+
+
+async def resolved_duplicate_record_ids(
+    repo: SeasonStoreRepository,
+) -> dict[str, set[str]]:
+    """Map each entity to the record ids no open group still blocks.
+
+    Sponsorship gating keys off ``potential_duplicate``, but only an open
+    group may block.  A group finalized elsewhere (or re-detected by a
+    later screening run) can leave that flag on its rows, so gating also
+    consults this set and lets the finalized group's rows through.
+
+    A row can belong to more than one group: it is included only when
+    none of its groups is open.  A still-pending group keeps its members
+    out even when another of their groups is audited or resolved.
+    Families are keyed by ``zite_record_id`` here while the open map keys
+    them by ``family_id``, so family rows are not subtracted; no
+    consumer gates on them.
+
+    Args:
+        repo: The season-bound repository.
+
+    Returns:
+        ``{entity: {record id, ...}}`` for every member that only belongs
+        to audited or resolved groups.
+    """
+    _, resolved = await _pending_and_resolved(repo)
+    return resolved
+
+
+async def clear_resolved_flags(
+    repo: SeasonStoreRepository,
+    stores: dict[str, list[dict[str, Any]]],
+) -> int:
+    """Clear stale pending-duplicate flags on rows no open group blocks.
+
+    Sponsorship gating keys off ``potential_duplicate``.  A group that was
+    finalized elsewhere (or re-detected by a later screening run) can
+    leave that flag on its rows, which would keep blocking them.  Only an
+    open group blocks, so the flags of a row whose groups are all
+    ``audited`` or ``resolved`` are cleared in place.  A row that also
+    belongs to a still-open group keeps its flag.
+
+    The caller owns the write: this function mutates the given rows only,
+    never the database.
+
+    Args:
+        repo: The season-bound repository.
+        stores: Entity -> final rows to clear in place.
+
+    Returns:
+        The number of rows whose flag was cleared.
+    """
+    pending, resolved = await _pending_and_resolved(repo)
+    cleared = 0
+    for entity, record_ids in resolved.items():
+        key_column = ENTITY_SPECS[entity]["key"]
+        open_rows = pending[entity]
+        for row in stores.get(entity, []):
+            if (
+                str(row.get("zite_record_id") or "") in record_ids
+                and str(row.get(key_column) or "") not in open_rows
+                and as_bool(row.get("potential_duplicate"))
+            ):
+                row["potential_duplicate"] = False
+                cleared += 1
+    return cleared
 
 
 async def status_counts(repo: SeasonStoreRepository) -> dict[str, int]:
@@ -2815,6 +2909,7 @@ __all__ = [
     "DECISION_NOT_DUPLICATE",
     "apply_sponsor_angel_claims",
     "assign_group_children",
+    "clear_resolved_flags",
     "decide",
     "filter_groups",
     "group_detail",
@@ -2824,6 +2919,7 @@ __all__ = [
     "mark_audited",
     "mark_manual_duplicate",
     "pending_groups_by_row",
+    "resolved_duplicate_record_ids",
     "status_counts",
     "sync_pending_angel_letters",
 ]

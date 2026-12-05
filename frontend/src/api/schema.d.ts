@@ -632,6 +632,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/roles/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Role Permissions
+         * @description List each role's granted features (admin only).
+         *
+         *     Returns:
+         *         One entry per role, in the fixed role order.
+         */
+        get: operations["list_role_permissions_api_v1_roles_permissions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{command}/settings": {
         parameters: {
             query?: never;
@@ -5132,6 +5155,18 @@ export interface components {
             email: string;
         };
         /**
+         * RolePermissionsView
+         * @description One role and the human-readable features it grants.
+         */
+        RolePermissionsView: {
+            /** Features */
+            features?: string[];
+            /** Role */
+            role: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * RunSettingsView
          * @description One command's effective run settings.
          *
@@ -6009,6 +6044,26 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    list_role_permissions_api_v1_roles_permissions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RolePermissionsView"][];
                 };
             };
         };

@@ -109,6 +109,7 @@ include = [
     "test/test_services.py",
     "test/test_sponsor_claims.py",
     "test/test_stats_api.py",
+    "test/test_api_roles.py",
 ]
 rules = { import-not-found = "ignore" }
 

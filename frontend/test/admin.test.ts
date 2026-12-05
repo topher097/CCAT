@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import AdminView from '../src/views/AdminView.vue'
 import App from '../src/App.vue'
 import { useSessionStore } from '../src/stores/session'
+import { formDirty } from '../src/composables/useDirtyGuard'
 import { bodyOf, jsonResponse, mockRoutes, mountRouted } from './helpers'
 
 const USERS = [
@@ -60,6 +61,41 @@ describe('admin users', () => {
     await flushPromises()
     const links = wrapper.findAll('nav a')
     expect(links.some((link) => link.text().includes('Admin'))).toBe(false)
+  })
+
+  it('renders the role-permission overview from the API response', async () => {
+    const permissions = [
+      { role: 'read_only', features: ['View registry, seasons, and artifacts'] },
+      {
+        role: 'admin',
+        features: [
+          'View registry, seasons, and artifacts',
+          'Send sponsor packet emails',
+        ],
+      },
+    ]
+    const fetchMock = mockRoutes([
+      (url) =>
+        url.endsWith('/api/v1/roles/permissions')
+          ? jsonResponse(200, permissions)
+          : undefined,
+      (url) =>
+        url.endsWith('/api/v1/users') ? jsonResponse(200, USERS) : undefined,
+    ])
+    const { wrapper } = await mountRouted(AdminView, {
+      path: '/admin',
+      setup: () => asRole(['admin']),
+    })
+    await flushPromises()
+
+    const overview = wrapper.get('[data-testid="admin-permissions"]')
+    expect(overview.text()).toContain('read only')
+    expect(overview.text()).toContain('Send sponsor packet emails')
+    expect(
+      fetchMock.mock.calls.some((entry) =>
+        String(entry[0]).endsWith('/api/v1/roles/permissions'),
+      ),
+    ).toBe(true)
   })
 
   it('lists users and creates a new account', async () => {
@@ -245,5 +281,64 @@ describe('admin users', () => {
     )
     expect(call).toBeTruthy()
     expect(wrapper.text()).not.toContain('inactive@example.com')
+  })
+
+  it('marks a row unsaved while its draft differs and clears it after save', async () => {
+    const updated = { ...USERS[0], username: 'lmboswell2' }
+    const fetchMock = mockRoutes([
+      (url, init) =>
+        url.endsWith('/api/v1/users/2') && String(init.method) === 'PATCH'
+          ? jsonResponse(200, updated)
+          : undefined,
+      (url) =>
+        url.endsWith('/api/v1/users') ? jsonResponse(200, USERS) : undefined,
+    ])
+    const { wrapper } = await mountRouted(AdminView, {
+      path: '/admin',
+      setup: () => asRole(['admin']),
+    })
+    await flushPromises()
+
+    const row = wrapper.get('[data-testid="admin-users"] tbody tr')
+    expect(row.find('[data-testid="admin-dirty"]').exists()).toBe(false)
+
+    await row.get('[data-testid="admin-username"]').setValue('lmboswell2')
+    await flushPromises()
+    expect(row.find('[data-testid="admin-dirty"]').exists()).toBe(true)
+    expect(formDirty.value).toBe(true)
+
+    await row.get('button').trigger('click')
+    await flushPromises()
+    expect(row.find('[data-testid="admin-dirty"]').exists()).toBe(false)
+    expect(formDirty.value).toBe(false)
+
+    const call = fetchMock.mock.calls.find(
+      (entry) =>
+        String(entry[0]).endsWith('/api/v1/users/2') &&
+        String((entry[1] as RequestInit).method) === 'PATCH',
+    )
+    expect(bodyOf(call!).username).toBe('lmboswell2')
+  })
+
+  it('blocks a browser unload only while a row is dirty', async () => {
+    mockRoutes([
+      (url) =>
+        url.endsWith('/api/v1/users') ? jsonResponse(200, USERS) : undefined,
+    ])
+    const { wrapper } = await mountRouted(AdminView, {
+      path: '/admin',
+      setup: () => asRole(['admin']),
+    })
+    await flushPromises()
+
+    const clean = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(clean)
+    expect(clean.defaultPrevented).toBe(false)
+
+    await wrapper.get('[data-testid="admin-username"]').setValue('lmboswell2')
+    await flushPromises()
+    const dirty = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(dirty)
+    expect(dirty.defaultPrevented).toBe(true)
   })
 })

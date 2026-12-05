@@ -271,6 +271,49 @@ def test_round_trip_full_final_stores(tmp_path: Path) -> None:
     asyncio.run(main())
 
 
+def test_sponsor_zite_flags_round_trip(tmp_path: Path) -> None:
+    """Raw acquisition and final sponsor rows keep the imported flags."""
+
+    async def main() -> None:
+        cfg = _prepare(tmp_path)
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await repo.replace_raw_snapshot(
+                    "acquire",
+                    {
+                        "sponsor": [
+                            {
+                                "zite_record_id": "rec_s1",
+                                "elevated_budget": True,
+                                "physical_packet": False,
+                            }
+                        ]
+                    },
+                    "acquire",
+                )
+                raw = (await repo.raw_rows("sponsor"))[0]
+                assert raw["elevated_budget"] is True
+                assert raw["physical_packet"] is False
+                await repo.commit_finals(
+                    "migrate",
+                    "sponsor",
+                    [
+                        sponsor_row(
+                            1, elevated_budget=True, physical_packet=False
+                        )
+                    ],
+                    "migration",
+                )
+                final = (await repo.final_rows("sponsor"))[0]
+                assert final["elevated_budget"] is True
+                assert final["physical_packet"] is False
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
 def test_rename_adapters_at_the_boundary(tmp_path: Path) -> None:
     """Legacy potential_anomoly/create map to ai_screening_notes/created."""
 

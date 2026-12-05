@@ -58,6 +58,7 @@ from ccat.match import (
     special_needs_weight,
 )
 from ccat.preparation import (
+    detect_duplicates,
     detect_sponsor_claim_contests,
     dob_notes_by_child,
     duplicate_note,
@@ -74,6 +75,7 @@ from ccat.screening import (
     _require_opencode_v2,
     _screen_targets,
     dense_final_row,
+    detect_assigned_angel_duplicates,
     first_family_children,
 )
 from ccat.services.audit import entity_count_changes
@@ -86,7 +88,11 @@ from ccat.services.db_assignments import (
     assignment_state,
     group_children_by_family,
 )
-from ccat.services.db_duplications import sync_pending_angel_letters
+from ccat.services.db_duplications import (
+    clear_resolved_flags,
+    resolved_duplicate_record_ids,
+    sync_pending_angel_letters,
+)
 from ccat.services.results import (
     AcquireResult,
     MatchResult,
@@ -230,6 +236,88 @@ def _flag_angel_conflicts(
         if str(row.get("zite_record_id") or "") in flagged and not as_bool(
             row.get("potential_duplicate")
         ):
+            row["potential_duplicate"] = True
+
+
+def _duplicate_key(row: dict[str, Any]) -> tuple[str, str, str]:
+    """Return one duplicate-log row's identity key.
+
+    Args:
+        row: A duplicate-log row.
+
+    Returns:
+        ``(sheet, group_key, zite_record_id)``.
+    """
+    return (
+        str(row.get("sheet") or ""),
+        str(row.get("group_key") or ""),
+        str(row.get("zite_record_id") or ""),
+    )
+
+
+def _flag_final_duplicates(
+    reconciled: "dict[str, list[dict[str, Any]]]",
+    preparation: "Preparation",
+) -> None:
+    """Re-run the email/name duplicate checks over the reconciled finals.
+
+    The raw-only pass detects new submissions; this pass also catches
+    duplicate rows that exist only in the persistent finals (for example
+    a raw-missing row).  Groups already detected from the raw snapshot
+    keep their log rows, and a group's recorded state survives because
+    the state is keyed by sheet + group key.
+
+    Args:
+        reconciled: The reconciled final stores, updated in place.
+        preparation: The prepared rows carrying the duplicate log.
+    """
+    seen = {_duplicate_key(row) for row in preparation.duplicate_log}
+    appended: list[dict[str, Any]] = []
+    flagged: dict[str, set[str]] = {entity: set() for entity in _ENTITIES}
+    for entity in _ENTITIES:
+        rows, _ = detect_duplicates(reconciled[entity], entity, report=False)
+        for row in rows:
+            key = _duplicate_key(row)
+            if key in seen:
+                continue
+            seen.add(key)
+            appended.append(row)
+            flagged[entity].add(key[2])
+    if not appended:
+        return
+    preparation.duplicate_log.extend(appended)
+    for entity, record_ids in flagged.items():
+        for row in reconciled[entity]:
+            record_id = str(row.get("zite_record_id") or "")
+            if record_id in record_ids and not as_bool(
+                row.get("potential_duplicate")
+            ):
+                row["potential_duplicate"] = True
+
+
+def _flag_assigned_angel_duplicates(
+    reconciled: "dict[str, list[dict[str, Any]]]",
+    preparation: "Preparation",
+) -> None:
+    """Queue children that share one assigned angel id.
+
+    Args:
+        reconciled: The reconciled final stores, updated in place.
+        preparation: The prepared rows carrying the duplicate log.
+    """
+    known = {
+        str(row.get("zite_record_id") or "")
+        for row in preparation.duplicate_log
+        if str(row.get("sheet") or "") == "child_submissions"
+    }
+    fresh = detect_assigned_angel_duplicates(reconciled["child"], known)
+    if not fresh:
+        return
+    preparation.duplicate_log.extend(fresh)
+    flagged = {str(row.get("zite_record_id") or "") for row in fresh}
+    for row in reconciled["child"]:
+        record_id = str(row.get("zite_record_id") or "")
+        if record_id in flagged and not as_bool(row.get("potential_duplicate")):
             row["potential_duplicate"] = True
 
 
@@ -806,6 +894,12 @@ async def screen(
             )
         _apply_angel_claims(reconciled)
         _flag_angel_conflicts(reconciled, preparation)
+        # Re-run the duplicate checks over the reconciled finals too, so a
+        # duplicate that exists only in the persistent store (or a shared
+        # assigned angel id) joins the queue as a new group without
+        # touching a group's recorded resolution.
+        _flag_final_duplicates(reconciled, preparation)
+        _flag_assigned_angel_duplicates(reconciled, preparation)
         for entity in _ENTITIES:
             await repo.commit_finals(
                 "screen", entity, _unversioned(reconciled[entity]), actor
@@ -813,6 +907,14 @@ async def screen(
         await repo.replace_screen_diagnostics(
             preparation.duplicate_log, preparation.dob_log, actor
         )
+        # The fresh duplicate log can re-flag a group that was already
+        # audited or resolved; those groups do not block, so their flags
+        # are cleared again and the finalized state survives.
+        if await clear_resolved_flags(repo, reconciled):
+            for entity in _ENTITIES:
+                await repo.commit_finals(
+                    "screen", entity, _unversioned(reconciled[entity]), actor
+                )
         progress(
             "diagnostics",
             completed=len(preparation.duplicate_log) + len(preparation.dob_log),
@@ -1160,6 +1262,7 @@ def _match_compute(
     test: bool,
     skip_match: bool,
     holds: dict[int, str] | None = None,
+    resolved_duplicates: dict[str, set[str]] | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -1179,6 +1282,8 @@ def _match_compute(
         test: Match only the first sponsor in phase order.
         skip_match: Reconcile assignments without the search/report.
         holds: family_id -> "author: note" for the held families.
+        resolved_duplicates: Entity -> record ids whose duplicate group
+            is audited or resolved, so their stale flag no longer blocks.
 
     Returns:
         The updated family pool, sponsor pool and complete child store, plus
@@ -1198,11 +1303,13 @@ def _match_compute(
         key=lambda row: row["family_id"],
     )
     eligible_sponsors = eligible_output_rows(stored_sponsor, "sponsor")
+    resolved_sponsors = (resolved_duplicates or {}).get("sponsor", set())
     sponsor_pool = sorted(
         (
             dict(row)
             for row in eligible_sponsors
             if not as_bool(row.get("potential_duplicate"))
+            or str(row.get("zite_record_id") or "") in resolved_sponsors
         ),
         key=lambda row: row["sponsor_id"],
     )
@@ -1399,6 +1506,9 @@ async def match(
 
     async with _store(cfg, actor) as repo:
         stored = {entity: await repo.final_rows(entity) for entity in _ENTITIES}
+        # An audited or resolved duplicate group must not keep its rows
+        # out of the match pool on a stale flag.
+        resolved_duplicates = await resolved_duplicate_record_ids(repo)
         hold_rows = await repo.family_holds(
             int(row["family_id"])
             for row in stored["family"]
@@ -1416,6 +1526,7 @@ async def match(
         test=test,
         skip_match=skip_match,
         holds=holds,
+        resolved_duplicates=resolved_duplicates,
     )
     cancel()
     progress("commit", total=len(report or []))

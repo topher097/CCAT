@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** /admin: staff accounts and roles (admin only; §7.1.11, §8). */
 
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 
 import { ApiError } from '../api/client'
@@ -9,13 +9,16 @@ import {
   ROLES,
   createUser,
   deleteUser,
+  listRolePermissions,
   listUsers,
   patchUser,
+  type RolePermissions,
   type User,
   type UserCreate,
   type UserPatch,
 } from '../api/users'
 import { useSessionStore } from '../stores/session'
+import { useDirtyGuard } from '../composables/useDirtyGuard'
 
 type RowDraft = {
   roles: string[]
@@ -30,6 +33,8 @@ const isAdmin = computed(() => session.hasRole('admin'))
 const users = ref<User[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
+const permissions = ref<RolePermissions[]>([])
+const permissionsError = ref<string | null>(null)
 const showInactive = ref(false)
 const drafts = reactive<Record<number, RowDraft>>({})
 const rowError = ref<Record<number, string>>({})
@@ -63,17 +68,64 @@ function lastLogin(user: User): string {
     : '—'
 }
 
+/** Role order is irrelevant; compare the sets. */
+function sameRoles(a: string[], b: string[]): boolean {
+  return (
+    a.length === b.length &&
+    [...a].sort().join('\u0000') === [...b].sort().join('\u0000')
+  )
+}
+
+/** A row is dirty when its draft differs from the last-saved user. */
+function isDirtyRow(user: User): boolean {
+  const draft = drafts[user.id]
+  if (!draft) return false
+  return (
+    draft.username !== user.username ||
+    draft.active !== user.active ||
+    draft.devNo !== user.dev_no_password ||
+    !sameRoles(draft.roles, user.roles ?? [])
+  )
+}
+
+const dirtyIds = computed(
+  () => new Set(users.value.filter(isDirtyRow).map((user) => user.id)),
+)
+const isDirty = computed(() => dirtyIds.value.size > 0)
+
+useDirtyGuard(isDirty)
+
+/** Browser navigation cannot be guarded by the router; ask before the unload. */
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!isDirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
 /** Rows shown in the table: everything, or only active accounts. */
 const visibleUsers = computed(() =>
   showInactive.value ? users.value : users.value.filter((u) => u.active),
 )
+
+async function loadPermissions(): Promise<void> {
+  permissionsError.value = null
+  try {
+    permissions.value = await listRolePermissions()
+  } catch (failure) {
+    permissionsError.value =
+      failure instanceof ApiError
+        ? failure.message
+        : 'permission request failed'
+  }
+}
 
 async function load(): Promise<void> {
   if (!isAdmin.value) return
   loading.value = true
   error.value = null
   try {
-    users.value = await listUsers()
+    const [rows] = await Promise.all([listUsers(), loadPermissions()])
+    users.value = rows
     seedDrafts(users.value)
   } catch (failure) {
     error.value =
@@ -142,7 +194,12 @@ async function save(user: User): Promise<void> {
   }
 }
 
-onMounted(() => void load())
+onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+  void load()
+})
+
+onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
 
 async function remove(user: User): Promise<void> {
   if (!window.confirm(`Delete ${user.username}?`)) return
@@ -177,6 +234,27 @@ async function remove(user: User): Promise<void> {
         Staff accounts and the fixed role matrix. The API enforces the same
         admin gate.
       </p>
+
+      <section class="card" data-testid="admin-permissions">
+        <h2 style="margin-top: 0">Role permissions</h2>
+        <p class="muted">Rendered from the backend role matrix.</p>
+        <p
+          v-if="permissionsError"
+          class="error-text"
+          role="alert"
+          data-testid="admin-permissions-error"
+        >
+          {{ permissionsError }}
+        </p>
+        <div v-for="entry in permissions" :key="entry.role">
+          <h3>{{ entry.role.replaceAll('_', ' ') }}</h3>
+          <ul>
+            <li v-for="feature in entry.features" :key="feature">
+              {{ feature }}
+            </li>
+          </ul>
+        </div>
+      </section>
 
       <section class="card">
         <h2 style="margin-top: 0">Create user</h2>
@@ -271,6 +349,13 @@ async function remove(user: User): Promise<void> {
                 />
               </label>
               <span v-if="user.dev_no_password" class="badge check-warn">dev</span>
+              <span
+                v-if="dirtyIds.has(user.id)"
+                class="badge check-warn"
+                data-testid="admin-dirty"
+              >
+                unsaved
+              </span>
             </td>
             <td>
               <span data-testid="admin-email">{{ user.email ?? '—' }}</span>
