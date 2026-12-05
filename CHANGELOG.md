@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.4.1 - 2026-12-05
+
+### Major
+
+- feat: add regenerate-draft action to the dispatch email modal
+
+### Minor
+
+- fix: skip dispatch draft regeneration for dispatched sponsors
+- fix: raise instead of silently skipping undraftable requested sponsors
+
 ## v1.4.0 - 2026-12-05
 
 ### Major
