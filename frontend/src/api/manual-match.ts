@@ -164,6 +164,17 @@ export function dispatchPackets(
   )
 }
 
+/** Rescind a sponsor's dispatched status so matching can resume. */
+export function undispatchPackets(
+  season: string,
+  body: { sponsor_id: number; expected_versions: Record<string, number> },
+): Promise<ManualMatchSponsor> {
+  return api.post(
+    `/api/v1/seasons/${seasonPath(season)}/manual-match/undispatch`,
+    body,
+  )
+}
+
 /** GET the active holds, with their notes. */
 export function listHolds(
   season: string,

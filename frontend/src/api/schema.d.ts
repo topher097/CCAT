@@ -2369,6 +2369,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/seasons/{season}/manual-match/undispatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Undispatch
+         * @description Rescind a sponsor's packet dispatch (admin).
+         *
+         *     Args:
+         *         body: The undispatch request.
+         *         request: The current request.
+         *         repo: The season-bound repository.
+         *         user: The authenticated identity.
+         *
+         *     Returns:
+         *         The sponsor's fresh row, or a 412 body with the fresh row.
+         *
+         *     Raises:
+         *         ApiError: The mapped 404/409/412/422 refusal.
+         */
+        post: operations["post_undispatch_api_v1_seasons__season__manual_match_undispatch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/seasons/{season}/overview": {
         parameters: {
             query?: never;
@@ -8014,6 +8046,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ManualMatchSponsorPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_undispatch_api_v1_seasons__season__manual_match_undispatch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                season: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualDispatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualMatchSponsor"];
                 };
             };
             /** @description Validation Error */

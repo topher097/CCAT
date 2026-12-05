@@ -19,7 +19,7 @@ import {
 } from '../api/dispatch'
 import { artifactDownloadUrl } from '../api/commands'
 import { ApiError } from '../api/client'
-import { dispatchPackets } from '../api/manual-match'
+import { dispatchPackets, undispatchPackets } from '../api/manual-match'
 import {
   enqueueJob,
   isActive,
@@ -56,6 +56,17 @@ const loading = ref(false)
 const error = ref<string | null>(null)
 const notice = ref<string | null>(null)
 const dispatchActionError = ref<string | null>(null)
+const undispatchOpen = ref(false)
+const undispatchRow = ref<DispatchRow | null>(null)
+const undispatchMessage = computed(() => {
+  const row = undispatchRow.value
+  const name = row ? personName(row) : 'This sponsor'
+  return (
+    `${name} was already dispatched: the packet email has gone out.` +
+    ` Undo the dispatch only to change assignments or the packet; the packet` +
+    ` must be re-sent after any changes.`
+  )
+})
 const activeJob = ref<Job | null>(null)
 const generationBar = ref<InstanceType<typeof DispatchGenerationBar> | null>(null)
 const enqueueing = ref(false)
@@ -110,6 +121,9 @@ const canMarkDispatched = computed(() =>
 // Packet generation enqueues a generate job, which the API restricts to
 // coordinators and admins.
 const canGenerate = computed(() => session.hasRole('coordinator', 'admin'))
+// Rescinding dispatch is a correction action, admin-only like duplication
+// unaudit.
+const canUndispatch = computed(() => session.hasRole('admin'))
 const jobProgress = computed(() =>
   activeJob.value ? progressOf(activeJob.value) : null,
 )
@@ -235,6 +249,45 @@ async function markDispatched(row: DispatchRow): Promise<void> {
       'Could not mark sponsor dispatched.',
     )
   }
+}
+
+async function undispatch(row: DispatchRow): Promise<void> {
+  const season = seasonName.value
+  if (!season) return
+  dispatchActionError.value = null
+  notice.value = null
+  try {
+    await undispatchPackets(season, {
+      sponsor_id: row.sponsor_id,
+      expected_versions: {
+        [`sponsor:${row.sponsor_id}`]: row.sponsor_row_version,
+      },
+    })
+    await load()
+    notice.value = `Sponsor #${row.sponsor_id} dispatch rescinded. Re-send the packet after changes.`
+  } catch (failure) {
+    dispatchActionError.value = failureMessage(
+      failure,
+      'Could not undo the dispatch.',
+    )
+  }
+}
+
+function openUndispatch(row: DispatchRow): void {
+  undispatchRow.value = row
+  undispatchOpen.value = true
+}
+
+function confirmUndispatch(): void {
+  const row = undispatchRow.value
+  undispatchOpen.value = false
+  undispatchRow.value = null
+  if (row) void undispatch(row)
+}
+
+function cancelUndispatch(): void {
+  undispatchOpen.value = false
+  undispatchRow.value = null
 }
 
 function openPacket(row: DispatchRow): void {
@@ -490,6 +543,7 @@ onUnmounted(() => {
         :children="children"
         :can-send="canSend"
         :can-mark-dispatched="canMarkDispatched"
+        :can-undispatch="canUndispatch"
         :can-generate="canGenerate"
         :mail-configured="data.mail_configured"
         style="margin-top: 1rem"
@@ -497,6 +551,7 @@ onUnmounted(() => {
         @generate-packet="generatePacket"
         @view-packet="openPacket"
         @mark-dispatched="markDispatched"
+        @undispatch="openUndispatch"
       />
     </template>
 
@@ -521,6 +576,15 @@ onUnmounted(() => {
       :title="packetTitle"
       :src="packetSrc"
       @close="packetRow = null"
+    />
+    <ConfirmDialog
+      :open="undispatchOpen"
+      title="Undo dispatch"
+      :message="undispatchMessage"
+      confirm-label="Undo dispatch"
+      dangerous
+      @confirm="confirmUndispatch"
+      @cancel="cancelUndispatch"
     />
     <ConfirmDialog
       :open="physicalPacketOpen"

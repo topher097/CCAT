@@ -4,8 +4,8 @@ The manual matcher places children with sponsors by hand: a coordinator
 reads a pool of family cards, narrows it with filters, selects whole
 families or individual children, and assigns them to a sponsor.
 
-Every mutating route requires the coordinator or admin role and a CSRF
-header; any authenticated user may read.
+Every mutating route requires a role and a CSRF header; any
+authenticated user may read.
 """
 
 from typing import TYPE_CHECKING, Any, Literal
@@ -49,6 +49,7 @@ _STATUS: dict[str, int] = {
     db_manual_match.SPONSOR_FULL: 409,
     db_manual_match.MATCH_RUNNING: 409,
     db_manual_match.PACKETS_DISPATCHED: 409,
+    db_manual_match.SEND_IN_FLIGHT: 409,
     db_manual_match.STALE_VERSION: 412,
     db_manual_match.INVALID_INPUT: 422,
 }
@@ -388,6 +389,42 @@ async def post_dispatch(
     cfg: Config = request.app.state.cfg
     try:
         return await db_manual_match.dispatch_packets(
+            repo, cfg, user.username, user.id, body
+        )
+    except ManualMatchError as error:
+        raise _error(error) from error
+    except StaleRowVersionError as error:
+        return await _stale_response(repo, error)
+
+
+@router.post(
+    "/undispatch",
+    response_model=ManualMatchSponsor,
+    dependencies=[Depends(require_csrf)],
+)
+async def post_undispatch(
+    body: ManualDispatchRequest,
+    request: Request,
+    repo: SeasonStoreRepository = Depends(season_repo),
+    user: AuthUser = Depends(require_roles("admin")),
+) -> Any:
+    """Rescind a sponsor's packet dispatch (admin).
+
+    Args:
+        body: The undispatch request.
+        request: The current request.
+        repo: The season-bound repository.
+        user: The authenticated identity.
+
+    Returns:
+        The sponsor's fresh row, or a 412 body with the fresh row.
+
+    Raises:
+        ApiError: The mapped 404/409/412/422 refusal.
+    """
+    cfg: Config = request.app.state.cfg
+    try:
+        return await db_manual_match.undispatch(
             repo, cfg, user.username, user.id, body
         )
     except ManualMatchError as error:

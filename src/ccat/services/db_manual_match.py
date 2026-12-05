@@ -75,6 +75,7 @@ if TYPE_CHECKING:
 NOT_FOUND = "not_found"
 CONFLICT = "conflict"
 SPONSOR_FULL = "sponsor_full"
+SEND_IN_FLIGHT = "send_in_flight"
 MATCH_RUNNING = "match_running"
 STALE_VERSION = "stale_version"
 INVALID_INPUT = "invalid_input"
@@ -1744,6 +1745,88 @@ async def dispatch_packets(
     )
 
 
+async def undispatch(
+    repo: SeasonStoreRepository,
+    cfg: Config,
+    actor: str,
+    user_id: int | None,
+    request: ManualDispatchRequest,
+) -> ManualMatchSponsor:
+    """Rescind a sponsor's dispatched status so matching can resume.
+
+    The stamp is the only dispatched state; the send-attempt history is
+    left untouched.  A send that is still ``sending`` refuses, because
+    the send path re-stamps the sponsor when it confirms.
+
+    Args:
+        repo: The season-bound repository.
+        cfg: Pipeline configuration.
+        actor: The acting identity's username.
+        user_id: The acting user's id.
+        request: The undispatch request.
+
+    Returns:
+        The sponsor's fresh picker row.
+
+    Raises:
+        ManualMatchError: 404 unknown; 409 match running, not dispatched,
+            or send in flight; 412 stale version; 422 when the sponsor's
+            expected version is missing.
+    """
+    await _guard_match_running(repo)
+    child_rows, family_rows, sponsor_rows = await _stores(repo)
+    sponsor = _resolve_sponsor(sponsor_rows, request.sponsor_id)
+    key = f"sponsor:{request.sponsor_id}"
+    if key not in request.expected_versions:
+        raise ManualMatchError(
+            INVALID_INPUT, f"expected_versions is missing {key}; re-read"
+        )
+    _check_expected_versions(
+        request.expected_versions, child_rows, family_rows, sponsor_rows
+    )
+    previous = sponsor.get("packets_dispatched_at")
+    if not _text(previous):
+        raise ManualMatchError(
+            CONFLICT,
+            f"sponsor {request.sponsor_id} is not dispatched; nothing to undo",
+            sponsor_id=request.sponsor_id,
+        )
+    attempts = await repo.sponsor_send_attempts(request.sponsor_id, limit=1)
+    if attempts and attempts[0]["state"] == "sending":
+        raise ManualMatchError(
+            SEND_IN_FLIGHT,
+            f"sponsor {request.sponsor_id} has a send in flight; wait for it",
+            sponsor_id=request.sponsor_id,
+        )
+    sponsor["packets_dispatched_at"] = None
+    event = _audit_event(
+        "manual_undispatch",
+        str(request.sponsor_id),
+        user_id,
+        cfg.season,
+        {
+            "actor": "undispatch",
+            "sponsor_id": request.sponsor_id,
+            "previous_dispatched_at": previous,
+        },
+    )
+    event["object_type"] = "sponsor"
+    await repo.commit_assignments(
+        "manual_match",
+        child_rows,
+        family_rows,
+        sponsor_rows,
+        actor,
+        {key: request.expected_versions[key]},
+        [event],
+    )
+    child_rows, _families, sponsor_rows = await _stores(repo)
+    return _sponsor_dto(
+        _row_index(sponsor_rows, "sponsor_id")[request.sponsor_id],
+        _sponsor_assigned_counts(child_rows),
+    )
+
+
 async def _result(
     repo: SeasonStoreRepository,
     assigned: list[ManualAssignmentEntry],
@@ -2033,6 +2116,7 @@ __all__ = [
     "NOT_FOUND",
     "PACKETS_DISPATCHED",
     "PoolParams",
+    "SEND_IN_FLIGHT",
     "SPONSOR_FULL",
     "STALE_VERSION",
     "SponsorParams",
@@ -2045,4 +2129,5 @@ __all__ = [
     "release",
     "release_hold",
     "sponsors",
+    "undispatch",
 ]

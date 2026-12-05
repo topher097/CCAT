@@ -6,6 +6,7 @@ exercises the API exactly as the SPA does.
 """
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,13 @@ from ccat.db.engine import (
     create_async_engine,
     run_migrations,
 )
-from ccat.db.models import FamilyHold, Job, Season, SecurityAuditEvent
+from ccat.db.models import (
+    FamilyHold,
+    Job,
+    Season,
+    SecurityAuditEvent,
+    SponsorSendAttempt,
+)
 from ccat.db.uow import UnitOfWork
 
 pytestmark = pytest.mark.asyncio
@@ -106,6 +113,15 @@ async def client(app: Any) -> AsyncIterator[Client]:
     """Provide a coordinator (lmboswell) client."""
     wrapper = Client(app)
     await wrapper.login()
+    yield wrapper
+    await wrapper.close()
+
+
+@pytest.fixture
+async def admin_client(app: Any) -> AsyncIterator[Client]:
+    """Provide an admin (cmendres) client."""
+    wrapper = Client(app)
+    await wrapper.login("cmendres")
     yield wrapper
     await wrapper.close()
 
@@ -353,6 +369,33 @@ async def _active_match_job(app: Any) -> int:
             session.add(job)
             await session.commit()
             return int(job.id)
+    finally:
+        await engine.dispose()
+
+
+async def _insert_send_attempt(app: Any, sponsor_id: int, state: str) -> str:
+    """Insert one send-attempt fixture for the in-flight refusal."""
+    cfg = app.state.cfg
+    engine = create_async_engine(cfg.storage.database_url)
+    factory = async_session_factory(engine)
+    attempt_id = f"{state}-{sponsor_id}-attempt"
+    try:
+        async with factory() as session:
+            season = await session.scalar(
+                select(Season).where(Season.name == cfg.season)
+            )
+            assert season is not None
+            session.add(
+                SponsorSendAttempt(
+                    id=attempt_id,
+                    season_id=season.id,
+                    sponsor_id=sponsor_id,
+                    state=state,
+                    started_at=datetime.now(UTC),
+                )
+            )
+            await session.commit()
+        return attempt_id
     finally:
         await engine.dispose()
 
@@ -1445,6 +1488,23 @@ async def _dispatch(
     )
 
 
+async def _undispatch(
+    app: Any, client: Client, sponsor_id: int, versions: dict | None = None
+) -> Any:
+    """POST one undispatch with live (or the given) expected versions."""
+    if versions is None:
+        versions = {
+            f"sponsor:{sponsor_id}": (
+                await _store(app, "sponsor", "sponsor_id", sponsor_id)
+            )["_row_version"]
+        }
+    return await client.client.post(
+        f"{BASE}/undispatch",
+        json={"sponsor_id": sponsor_id, "expected_versions": versions},
+        headers=client.headers(),
+    )
+
+
 async def test_sponsors_expose_flags_and_dispatch_fields(
     app: Any, client: Client
 ) -> None:
@@ -1645,4 +1705,130 @@ async def test_dispatched_sponsor_freezes_assign_and_release(
     assert released.json()["detail"]["code"] == "packets_dispatched"
     stored = await _store(app, "child", "zite_record_id", "1A")
     assert stored["assigned_sponsor_id"] == 1
+    assert await _manual_events(app) == []
+
+
+async def test_undispatch_clears_the_stamp_and_audits(
+    app: Any, admin_client: Client
+) -> None:
+    """Undo dispatch clears the stamp, bumps the row and records the undo."""
+    await _seed(
+        app,
+        children=[child("1A", family_id=1, assigned_sponsor_id=1)],
+        families=[family(1)],
+        sponsors=[
+            sponsor(1, num_children=1, packets_dispatched_at=DISPATCHED_AT)
+        ],
+    )
+    before = await _store(app, "sponsor", "sponsor_id", 1)
+    response = await _undispatch(app, admin_client, 1)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["sponsor_id"] == 1
+    assert body["packets_dispatched"] is False
+    assert body["packets_dispatched_at"] is None
+    assert body["row_version"] == before["_row_version"] + 1
+    stored = await _store(app, "sponsor", "sponsor_id", 1)
+    assert stored["packets_dispatched_at"] is None
+    assert stored["_row_version"] == before["_row_version"] + 1
+    events = await _manual_events(app)
+    assert [event.action for event in events] == ["manual_undispatch"]
+    assert events[0].object_type == "sponsor"
+    assert events[0].object_id == "1"
+    details = events[0].details or {}
+    assert details["actor"] == "undispatch"
+    assert details["sponsor_id"] == 1
+    assert details["previous_dispatched_at"] == DISPATCHED_AT
+
+
+async def test_assign_succeeds_after_undispatch(
+    app: Any, admin_client: Client, client: Client
+) -> None:
+    """The dispatched guard releases once the stamp is cleared."""
+    await _seed(
+        app,
+        children=[
+            child("1A", family_id=1, assigned_sponsor_id=1),
+            child("2A", family_id=2),
+        ],
+        families=[family(1), family(2)],
+        sponsors=[
+            sponsor(1, num_children=2, packets_dispatched_at=DISPATCHED_AT)
+        ],
+    )
+    undo = await _undispatch(app, admin_client, 1)
+    assert undo.status_code == 200, undo.text
+
+    versions = await _versions(app, ["2A"], 1)
+    response = await client.client.post(
+        f"{BASE}/assignments",
+        json={
+            "sponsor_id": 1,
+            "child_ids": ["2A"],
+            "expected_versions": versions,
+        },
+        headers=client.headers(),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["assigned"][0]["zite_record_id"] == "2A"
+    stored = await _store(app, "child", "zite_record_id", "2A")
+    assert stored["assigned_sponsor_id"] == 1
+    assert (await _store(app, "sponsor", "sponsor_id", 1))[
+        "num_angels_assigned"
+    ] == 2
+
+
+async def test_undispatch_refusals(app: Any, admin_client: Client) -> None:
+    """Not dispatched, in flight, stale, unknown and missing key refuse."""
+    await _seed(
+        app,
+        children=[],
+        families=[],
+        sponsors=[
+            sponsor(1),
+            sponsor(2, packets_dispatched_at=DISPATCHED_AT),
+            sponsor(3, packets_dispatched_at=DISPATCHED_AT),
+        ],
+    )
+    await _insert_send_attempt(app, 3, "sending")
+
+    not_dispatched = await _undispatch(app, admin_client, 1)
+    assert not_dispatched.status_code == 409
+    assert not_dispatched.json()["detail"]["code"] == "conflict"
+
+    version = (await _store(app, "sponsor", "sponsor_id", 2))["_row_version"]
+    stale = await _undispatch(app, admin_client, 2, {"sponsor:2": version + 7})
+    assert stale.status_code == 412
+    assert stale.json()["detail"]["code"] == "stale_version"
+
+    in_flight = await _undispatch(app, admin_client, 3)
+    assert in_flight.status_code == 409
+    assert in_flight.json()["detail"]["code"] == "send_in_flight"
+    assert in_flight.json()["detail"]["sponsor_id"] == 3
+
+    unknown = await _undispatch(app, admin_client, 99, {"sponsor:99": 1})
+    assert unknown.status_code == 404
+    assert unknown.json()["detail"]["code"] == "not_found"
+
+    missing = await _undispatch(app, admin_client, 2, {})
+    assert missing.status_code == 422
+    assert missing.json()["detail"]["code"] == "invalid_input"
+
+    stored = await _store(app, "sponsor", "sponsor_id", 2)
+    assert stored["packets_dispatched_at"] == DISPATCHED_AT
+    assert await _manual_events(app) == []
+
+
+async def test_undispatch_is_admin_only(app: Any, client: Client) -> None:
+    """A coordinator cannot rescind a dispatch."""
+    await _seed(
+        app,
+        children=[],
+        families=[],
+        sponsors=[sponsor(1, packets_dispatched_at=DISPATCHED_AT)],
+    )
+    response = await _undispatch(app, client, 1)
+    assert response.status_code == 403
+    stored = await _store(app, "sponsor", "sponsor_id", 1)
+    assert stored["packets_dispatched_at"] == DISPATCHED_AT
     assert await _manual_events(app) == []
