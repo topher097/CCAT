@@ -62,9 +62,9 @@ const OVERVIEW = {
   data_revision: '2026-11-01T10:00:00Z',
 }
 
-async function mountLanding(roles?: string[]) {
+async function mountLanding(roles?: string[], path = '/registry') {
   return mountRouted(AuditLandingView, {
-    path: '/registry',
+    path,
     setup: () => {
       useSessionStore().season = { id: 1, name: '2026', xmas_date: '2026-12-25' }
       if (roles) {
@@ -130,7 +130,7 @@ describe('audit landing', () => {
     expect(duplication.props('valid')).toBe(4)
     expect(duplication.props('total')).toBe(4)
     expect(duplication.get('.audit-nav-card-total').text()).toBe('4')
-    expect(duplication.text()).toContain('4 total rows')
+    expect(duplication.text()).toContain('4 total groups')
     // Resolved and audited both count as done; only pending is outstanding.
     expect(duplication.props('done')).toBe(2)
     expect(duplication.props('doneLabel')).toBe('done')
@@ -264,7 +264,9 @@ describe('registry search', () => {
     await flushPromises()
 
     await wrapper.get('input[name="q"]').setValue('doe')
-    await wrapper.get('form.filters button[type="submit"]').trigger('submit')
+    await wrapper.get('[data-testid="registry-search-form"] button[type="submit"]').trigger(
+      'submit',
+    )
     await flushPromises()
 
     expect(urls).toHaveLength(1)
@@ -298,12 +300,93 @@ describe('registry search', () => {
     await selects[4]!.setValue('no')
     await flushPromises()
 
-    expect(urls).toHaveLength(1)
-    const params = new URL(String(urls[0]!), 'http://localhost').searchParams
+    expect(urls).toHaveLength(5)
+    const params = new URL(String(urls.at(-1)!), 'http://localhost').searchParams
     expect(params.get('entity')).toBe('child')
     expect(params.get('status')).toBe('audited')
     expect(params.get('location')).toBe('hancock')
+    expect(params.get('ignore')).toBe('true')
     expect(params.get('sponsored')).toBe('false')
+  })
+
+  it('pages with Next and announces the page', async () => {
+    const { urls } = mockSearch({ ...SEARCH_ROWS, total: 60 })
+    const { wrapper } = await mountLanding()
+    await flushPromises()
+
+    await wrapper.get('input[name="q"]').setValue('doe')
+    await wrapper
+      .get('[data-testid="registry-search-form"] button[type="submit"]')
+      .trigger('submit')
+    await flushPromises()
+
+    const next = wrapper
+      .findAll('.pagination button')
+      .find((button) => button.text() === 'Next')!
+    await next.trigger('click')
+    await flushPromises()
+
+    const params = new URL(String(urls.at(-1)!), 'http://localhost').searchParams
+    expect(params.get('page')).toBe('2')
+    expect(wrapper.get('[data-testid="registry-page"]').text()).toContain(
+      'Page 2 of 2',
+    )
+  })
+
+  it('clears the results when the query is cleared and submitted', async () => {
+    const { urls } = mockSearch()
+    const { wrapper } = await mountLanding()
+    await flushPromises()
+
+    await wrapper.get('input[name="q"]').setValue('doe')
+    await wrapper
+      .get('[data-testid="registry-search-form"] button[type="submit"]')
+      .trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="registry-results"]').exists()).toBe(true)
+
+    await wrapper.get('input[name="q"]').setValue('')
+    await wrapper
+      .get('[data-testid="registry-search-form"] button[type="submit"]')
+      .trigger('submit')
+    await flushPromises()
+
+    expect(urls).toHaveLength(1)
+    expect(wrapper.find('[data-testid="registry-results"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="registry-total"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="registry-hint"]').exists()).toBe(true)
+  })
+
+  it('re-requests the last page when the URL points past the end', async () => {
+    const urls: string[] = []
+    const row = SEARCH_ROWS.items[0]!
+    mockRoutes([
+      (url) => {
+        if (!url.includes('/search')) return undefined
+        urls.push(url)
+        const page = Number(
+          new URL(url, 'http://localhost').searchParams.get('page') ?? 1,
+        )
+        return jsonResponse(
+          200,
+          page === 5
+            ? { items: [], total: 7, page, page_size: 50 }
+            : { items: [row], total: 7, page, page_size: 50 },
+        )
+      },
+      (url) =>
+        url.includes('/overview') ? jsonResponse(200, OVERVIEW) : undefined,
+    ])
+
+    const { wrapper } = await mountLanding(undefined, '/registry?q=doe&page=5')
+    await flushPromises()
+    await flushPromises()
+
+    expect(urls).toHaveLength(2)
+    expect(
+      new URL(urls[1]!, 'http://localhost').searchParams.get('page'),
+    ).toBe('1')
+    expect(wrapper.find('[data-testid="registry-results"]').exists()).toBe(true)
   })
 
   it('renders an empty state and shows the pagination only when needed', async () => {
@@ -312,11 +395,14 @@ describe('registry search', () => {
     await flushPromises()
 
     await wrapper.get('input[name="q"]').setValue('nothing')
-    await wrapper.get('form.filters button[type="submit"]').trigger('submit')
+    await wrapper
+      .get('[data-testid="registry-search-form"] button[type="submit"]')
+      .trigger('submit')
     await flushPromises()
 
     expect(wrapper.get('[data-testid="registry-empty"]').text()).toContain(
       'Nothing',
     )
-    expect(wrapper.find('[data-testid="registry-page"]').exists()).toBe(false)  })
+    expect(wrapper.find('[data-testid="registry-page"]').exists()).toBe(false)
+  })
 })

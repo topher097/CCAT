@@ -5,39 +5,15 @@ import { useRoute, useRouter } from 'vue-router'
 import { useOverviewStore } from '../stores/overview'
 import { useSessionStore } from '../stores/session'
 import { STATUSES } from '../utils/status'
-import { statusLabel } from '../utils/format'
+import {
+  sectionCards,
+  type EntityCounts,
+} from '../utils/sectionCards'
 import { SEGMENT, searchRegistry, type Entity } from '../api/audit'
 import AuditBackLink from '../components/AuditBackLink.vue'
 import AuditNavCard from '../components/AuditNavCard.vue'
 import PipelineRunForm from '../components/PipelineRunForm.vue'
 import StatusBadge from '../components/StatusBadge.vue'
-
-/** The duplicate group's own status vocabulary. */
-const DUPLICATION_STATUSES = ['pending', 'resolved', 'audited']
-
-type EntityCounts = {
-  total?: number
-  by_status?: Record<string, number>
-  ignored?: number
-  orphans?: number
-  raw_missing?: number
-  pending_ai?: number
-  generated?: number
-  assigned?: number
-}
-
-/** One card per audit section, in the order the sections are audited. */
-const SECTIONS = [
-  { key: 'child', label: 'Children', to: '/registry/children', statuses: STATUSES },
-  { key: 'family', label: 'Families', to: '/registry/families', statuses: STATUSES },
-  { key: 'sponsor', label: 'Sponsors', to: '/registry/sponsors', statuses: STATUSES },
-  {
-    key: 'duplication',
-    label: 'Duplications',
-    to: '/registry/duplications',
-    statuses: DUPLICATION_STATUSES,
-  },
-]
 
 const session = useSessionStore()
 const overview = useOverviewStore()
@@ -50,63 +26,18 @@ const counts = computed(
     (overview.data?.entities ?? {}) as Record<string, EntityCounts | undefined>,
 )
 
-/** The footnote under a card: the same extras the overview page lists. */
-function noteFor(key: string, entry: EntityCounts | undefined): string {
-  if (!entry) return ''
-  const byStatus = entry.by_status ?? {}
-  if (key === 'duplication') {
-    return [
-      `pending ${byStatus.pending ?? 0}`,
-      `resolved ${byStatus.resolved ?? 0}`,
-      `audited ${byStatus.audited ?? 0}`,
-    ].join(' · ')
-  }
-  const parts = [
-    `ignored ${entry.ignored ?? 0}`,
-    `orphans ${entry.orphans ?? 0}`,
-    `raw missing ${entry.raw_missing ?? 0}`,
-  ]
-  if (key === 'child') {
-    parts.push(
-      `pending AI ${entry.pending_ai ?? 0}`,
-      `sheets generated ${entry.generated ?? 0}`,
-    )
-  } else {
-    parts.push(`assigned ${entry.assigned ?? 0}`)
-  }
-  return parts.join(' · ')
+const cards = computed(() => sectionCards(counts.value))
+
+function retryOverview(): void {
+  void overview.refresh(seasonName.value)
 }
 
-const cards = computed(() =>
-  SECTIONS.map((section) => {
-    const entry = counts.value[section.key]
-    const byStatus = entry?.by_status ?? {}
-    const total = entry?.total ?? 0
-    const duplication = section.key === 'duplication'
-    return {
-      label: section.label,
-      to: section.to,
-      total,
-      valid: total - (duplication ? 0 : (entry?.ignored ?? 0)),
-      validLabel: duplication ? 'rows' : 'valid rows',
-      // Duplication groups are done once resolved or audited; only pending
-      // remains to work through.
-      done: duplication
-        ? (byStatus.resolved ?? 0) + (byStatus.audited ?? 0)
-        : (byStatus.audited ?? 0),
-      doneLabel: duplication ? 'done' : 'audited',
-      statuses: section.statuses.map((key) => ({
-        key,
-        label: statusLabel(key),
-        count: byStatus[key] ?? 0,
-      })),
-      note: noteFor(section.key, entry),
-    }
-  }),
-)
-
 onMounted(async () => {
-  if (!session.season) await session.loadSeason()
+  if (!session.season) {
+    await session.loadSeason()
+    // The other mount hook may have raced this one; retry the deep link.
+    if (hasFilters()) void loadSearch()
+  }
   await overview.refresh(seasonName.value)
 })
 
@@ -134,12 +65,38 @@ const searchTotal = ref(0)
 const searchLoading = ref(false)
 const searchError = ref('')
 const searched = ref(false)
+const resultsTable = ref<HTMLTableElement | null>(null)
 const searchPages = computed(() =>
   Math.max(1, Math.ceil(searchTotal.value / SEARCH_PAGE_SIZE)),
 )
+/** Family size only narrows families and children. */
+const showFamilySize = computed(
+  () => entityScope.value === 'any' || entityScope.value === 'family',
+)
+const sizeRangeError = computed(() => {
+  if (!showFamilySize.value || sizeMin.value === '' || sizeMax.value === '')
+    return ''
+  const min = Number(sizeMin.value)
+  const max = Number(sizeMax.value)
+  return !Number.isNaN(min) && !Number.isNaN(max) && min > max
+    ? 'Family size min must not exceed max.'
+    : ''
+})
+
+/** Latest request wins; older responses are dropped. */
+let searchSeq = 0
+/** URL written by us, so the watcher only serves back/forward. */
+let ownPath: string | null = null
 
 function triState(value: string): boolean | undefined {
   return value === 'any' ? undefined : value === 'yes'
+}
+
+/** Sponsors report full coverage; children and families have a sponsor. */
+function sponsorMatched(row: SearchRow): boolean {
+  return row.fully_matched !== undefined
+    ? row.fully_matched === true
+    : row.sponsored === true
 }
 
 /** Read the search filters back out of the URL. */
@@ -170,6 +127,10 @@ function writeUrl(): void {
   if (searchIgnore.value !== 'any') next.ignore = searchIgnore.value
   if (searchSponsored.value !== 'any') next.sponsored = searchSponsored.value
   if (searchPage.value > 1) next.page = String(searchPage.value)
+  const target = router.resolve({ path: route.path, query: next }).fullPath
+  // An identical query produces no navigation; the handler already searched.
+  if (target === route.fullPath) return
+  ownPath = target
   void router.replace({ path: route.path, query: next })
 }
 
@@ -187,8 +148,16 @@ function hasFilters(): boolean {
   )
 }
 
+function resetSearch(): void {
+  searchRows.value = []
+  searchTotal.value = 0
+  searchError.value = ''
+  searched.value = false
+}
+
 async function loadSearch(): Promise<void> {
   if (!seasonName.value) return
+  const seq = ++searchSeq
   searchLoading.value = true
   searchError.value = ''
   try {
@@ -201,28 +170,60 @@ async function loadSearch(): Promise<void> {
       ignore: triState(searchIgnore.value),
       sponsored: triState(searchSponsored.value),
       location: searchLocation.value,
-      family_size_min: sizeMin.value === '' ? null : Number(sizeMin.value),
-      family_size_max: sizeMax.value === '' ? null : Number(sizeMax.value),
+      family_size_min:
+        showFamilySize.value && sizeMin.value !== ''
+          ? Number(sizeMin.value)
+          : null,
+      family_size_max:
+        showFamilySize.value && sizeMax.value !== ''
+          ? Number(sizeMax.value)
+          : null,
     })
-    searchRows.value = (result.items ?? []) as SearchRow[]
+    if (seq !== searchSeq) return
+    const items = (result.items ?? []) as SearchRow[]
+    searchRows.value = items
     searchTotal.value = result.total
     searched.value = true
+    // A stale page link lands past the end; show the last real page instead.
+    if (items.length === 0 && searchTotal.value > 0 && searchPage.value > 1) {
+      searchPage.value = searchPages.value
+      void loadSearch()
+    }
   } catch (failure) {
+    if (seq !== searchSeq) return
     searchError.value =
       failure instanceof Error ? failure.message : 'search request failed'
   } finally {
-    searchLoading.value = false
+    if (seq === searchSeq) searchLoading.value = false
   }
 }
 
 function applySearch(): void {
   searchPage.value = 1
+  if (!showFamilySize.value) {
+    sizeMin.value = ''
+    sizeMax.value = ''
+  }
+  if (sizeRangeError.value) return
+  if (!hasFilters()) {
+    resetSearch()
+    writeUrl()
+    return
+  }
   writeUrl()
+  void loadSearch()
 }
 
 function searchGo(next: number): void {
+  if (sizeRangeError.value) return
   searchPage.value = Math.min(Math.max(1, next), searchPages.value)
   writeUrl()
+  void loadSearch()
+  resultsTable.value?.scrollIntoView?.({ block: 'start' })
+}
+
+function clearFilters(): void {
+  void router.replace({ path: '/registry', query: {} })
 }
 
 function searchRowTo(row: SearchRow): string {
@@ -236,9 +237,14 @@ onMounted(() => {
 
 watch(
   () => route.fullPath,
-  () => {
+  (fullPath) => {
+    if (fullPath === ownPath) {
+      ownPath = null
+      return
+    }
     readUrl()
     if (hasFilters()) void loadSearch()
+    else resetSearch()
   },
 )
 </script>
@@ -250,12 +256,64 @@ watch(
       <h1>Registry</h1>
     </div>
 
-    <section
+    <form
+      class="filters"
+      data-testid="registry-search-form"
+      @submit.prevent="applySearch"
+    >
+      <input
+        v-model="query"
+        type="search"
+        name="q"
+        placeholder="Search names, emails and IDs"
+        aria-label="Search the registry"
+      />
+      <button type="submit">Search</button>
+    </form>
+
+    <p v-if="overview.loading && !overview.data" data-testid="overview-loading">
+      Loading overview…
+    </p>
+    <p
+      v-else-if="overview.error"
+      class="error-text"
+      role="alert"
+      data-testid="overview-error"
+    >
+      Overview failed: {{ overview.error }}.
+      <button type="button" @click="retryOverview">Retry</button>
+    </p>
+
+    <template v-if="overview.data">
+      <div class="grid" data-testid="audit-sections">
+        <AuditNavCard
+          v-for="card in cards"
+          :key="card.label"
+          :label="card.label"
+          :to="card.to"
+          :total="card.total"
+          :valid="card.valid"
+          :valid-label="card.validLabel"
+          :ignored="card.ignored"
+          :unit="card.unit"
+          :done="card.done"
+          :done-label="card.doneLabel"
+          :statuses="card.statuses"
+          :note="card.note"
+        />
+      </div>
+
+      <p class="muted" data-testid="registry-glossary">
+        orphans = no family · raw missing = source row absent
+      </p>
+    </template>
+
+    <details
       v-if="canRunPipeline"
       style="margin-bottom: 1rem"
       data-testid="registry-pipeline"
     >
-      <h2 style="margin-top: 0">Data pipeline</h2>
+      <summary>Run a data pipeline</summary>
       <p class="muted">
         Pull the Zite forms into the raw snapshot, then screen them into the
         final registry. Each run enqueues a durable job; open it for live
@@ -279,34 +337,10 @@ watch(
           collapsible
         />
       </div>
-    </section>
+    </details>
 
-    <div class="grid" data-testid="audit-sections">
-      <AuditNavCard
-        v-for="card in cards"
-        :key="card.label"
-        :label="card.label"
-        :to="card.to"
-        :total="card.total"
-        :valid="card.valid"
-        :valid-label="card.validLabel"
-        :done="card.done"
-        :done-label="card.doneLabel"
-        :statuses="card.statuses"
-        :note="card.note"
-      />
-    </div>
-
-    <h2 data-testid="registry-search">Search the registry</h2>
+    <h2 data-testid="registry-search">Filter results</h2>
     <form class="filters" @submit.prevent="applySearch">
-      <input
-        v-model="query"
-        type="search"
-        name="q"
-        placeholder="Search all fields (fuzzy)"
-        aria-label="Search the registry"
-      />
-      <button type="submit">Search</button>
       <label class="muted">
         Type
         <select v-model="entityScope" @change="applySearch">
@@ -326,57 +360,92 @@ watch(
         </select>
       </label>
       <label class="muted">
-        Location
+        Drop-off / pickup area
+        <!-- Must match the config's location_groups keys. -->
         <select v-model="searchLocation" @change="applySearch">
           <option value="any">any</option>
-          <option value="hancock">hancock</option>
-          <option value="calumet">calumet</option>
+          <option value="hancock">Hancock</option>
+          <option value="calumet">Calumet</option>
         </select>
       </label>
-      <label class="muted">
+      <label v-if="showFamilySize" class="muted">
         Family size min
         <input v-model="sizeMin" type="number" min="1" @change="applySearch" />
       </label>
-      <label class="muted">
+      <label v-if="showFamilySize" class="muted">
         Family size max
         <input v-model="sizeMax" type="number" min="1" @change="applySearch" />
       </label>
+      <p
+        v-if="sizeRangeError"
+        class="error-text"
+        role="alert"
+        data-testid="registry-size-error"
+      >
+        {{ sizeRangeError }}
+      </p>
       <label class="muted">
         Ignored
         <select v-model="searchIgnore" @change="applySearch">
-          <option value="any">any</option>
-          <option value="yes">yes</option>
-          <option value="no">no</option>
+          <option value="any">all</option>
+          <option value="yes">only ignored</option>
+          <option value="no">not ignored</option>
         </select>
       </label>
       <label class="muted">
-        Sponsored
+        {{ entityScope === 'sponsor' ? 'Fully matched' : 'Has sponsor' }}
         <select v-model="searchSponsored" @change="applySearch">
-          <option value="any">any</option>
+          <option value="any">all</option>
           <option value="yes">yes</option>
           <option value="no">no</option>
         </select>
       </label>
-      <span class="muted" data-testid="registry-total">{{ searchTotal }} rows</span>
+      <span
+        v-if="searched"
+        class="muted"
+        role="status"
+        data-testid="registry-total"
+        >{{ searchTotal }} rows</span
+      >
     </form>
 
+    <p
+      v-if="!searched && !searchLoading && !searchError"
+      class="muted"
+      data-testid="registry-hint"
+    >
+      Choose a filter or search to see registry rows.
+    </p>
     <p v-if="searchLoading" role="status">Searching…</p>
     <p v-else-if="searchError" class="error-text" role="alert" data-testid="registry-error">
       {{ searchError }} <button type="button" @click="loadSearch">Retry</button>
     </p>
-    <p v-else-if="searched && searchRows.length === 0" class="muted" data-testid="registry-empty">
+    <p
+      v-else-if="searched && searchRows.length === 0"
+      class="muted"
+      data-testid="registry-empty"
+    >
       Nothing in the registry matches.
+      <button type="button" @click="clearFilters">Clear filters</button>
     </p>
 
-    <table v-else-if="searched" class="data" data-testid="registry-results">
+    <table
+      v-if="searched && !searchError && searchRows.length > 0"
+      ref="resultsTable"
+      class="data"
+      data-testid="registry-results"
+    >
+      <caption class="muted">
+        Registry search results
+      </caption>
       <thead>
         <tr>
-          <th>Type</th>
-          <th>Key</th>
-          <th>Name</th>
-          <th>Status</th>
-          <th>Family size</th>
-          <th>Indicators</th>
+          <th scope="col">Type</th>
+          <th scope="col" title="zite_record_id">Record ID</th>
+          <th scope="col">Name</th>
+          <th scope="col">Status</th>
+          <th scope="col">Family size</th>
+          <th scope="col">Indicators</th>
         </tr>
       </thead>
       <tbody>
@@ -391,14 +460,25 @@ watch(
           <td>
             <span v-if="row.ignore === true" class="badge status-ignored">ignored</span>
             <span
-              v-if="row.sponsored === true"
+              v-if="
+                row.entity === 'sponsor' &&
+                (row.sponsored !== undefined || row.fully_matched !== undefined)
+              "
+              class="badge"
+              :class="sponsorMatched(row) ? 'check-ok' : 'check-warn'"
+              data-testid="registry-sponsored"
+            >
+              {{ sponsorMatched(row) ? 'matched' : 'unmatched' }}
+            </span>
+            <span
+              v-else-if="row.entity !== 'sponsor' && row.sponsored === true"
               class="badge check-ok"
               data-testid="registry-sponsored"
             >
               sponsored
             </span>
             <span
-              v-else-if="row.sponsored === false"
+              v-else-if="row.entity !== 'sponsor' && row.sponsored === false"
               class="badge check-unchecked"
               data-testid="registry-sponsored"
             >
@@ -409,11 +489,11 @@ watch(
       </tbody>
     </table>
 
-    <div v-if="searched && searchPages > 1" class="pagination">
+    <div v-if="searched && searchPages > 1 && !searchError" class="pagination">
       <button type="button" :disabled="searchPage <= 1" @click="searchGo(searchPage - 1)">
         Previous
       </button>
-      <span data-testid="registry-page">
+      <span role="status" data-testid="registry-page">
         Page {{ searchPage }} of {{ searchPages }} ({{ searchTotal }} total)
       </span>
       <button

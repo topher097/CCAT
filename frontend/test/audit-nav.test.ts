@@ -172,15 +172,16 @@ describe('audit nav card totals', () => {
     )
   })
 
-  it('names the card with valid and total rows', async () => {
+  it('names the card with valid, total and progress', async () => {
     const { wrapper } = await mountRouted(AuditNavCard, {
       path: '/registry',
       props: NAV_CARD,
     })
 
     expect(wrapper.get('.audit-nav-card').attributes('aria-label')).toBe(
-      'Children, 11 valid of 12 total rows',
+      'Children, 11 valid rows, 12 total rows, 3 of 12 audited, 25%',
     )
+    expect(wrapper.find('[role="progressbar"]').exists()).toBe(false)
   })
 
   it('shows every duplication row as valid', async () => {
@@ -200,7 +201,47 @@ describe('audit nav card totals', () => {
     expect(wrapper.get('.audit-nav-card-total').text()).toBe('4')
     expect(wrapper.text()).toContain('4 total rows')
     expect(wrapper.get('.audit-nav-card').attributes('aria-label')).toBe(
-      'Duplications, 4 valid of 4 total rows',
+      'Duplications, 4 rows, 4 total rows, 1 of 4 audited, 25%',
+    )
+  })
+
+  it('measures progress against valid rows and can reach 100%', async () => {
+    const { wrapper } = await mountRouted(AuditNavCard, {
+      path: '/registry',
+      props: {
+        ...NAV_CARD,
+        total: 100,
+        valid: 90,
+        ignored: 10,
+        done: 90,
+      },
+    })
+
+    expect(wrapper.get('.audit-nav-card-progress-text').text()).toContain(
+      '(100%)',
+    )
+    expect(wrapper.get('.audit-nav-card-progress-fill').attributes('style')).toContain(
+      'width: 100%',
+    )
+  })
+
+  it('calls duplications groups when told to', async () => {
+    const { wrapper } = await mountRouted(AuditNavCard, {
+      path: '/registry/duplications',
+      props: {
+        ...NAV_CARD,
+        label: 'Duplications',
+        to: '/registry/duplications',
+        total: 4,
+        valid: 4,
+        validLabel: 'valid groups',
+        unit: 'groups',
+      },
+    })
+
+    expect(wrapper.text()).toContain('4 total groups')
+    expect(wrapper.get('.audit-nav-card').attributes('aria-label')).toContain(
+      '4 total groups',
     )
   })
 })
