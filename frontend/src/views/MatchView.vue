@@ -19,6 +19,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '../api/client'
 import {
   assign,
+  getRunState,
   holdFamily,
   listPool,
   listSponsors,
@@ -26,15 +27,17 @@ import {
   release,
   releaseHold,
   type AssignmentState,
-  type ManualMatchChildCard,
   type ManualMatchFamilyCard,
   type ManualMatchSponsor,
   type ManualMatchAutomaticRun,
   type PoolParams,
+  type SponsorParams,
 } from '../api/manual-match'
 import { getMatchReport, type MatchReportRow } from '../api/commands'
 import { enqueueJob } from '../api/jobs'
+import { useAutoMatch } from '../composables/useAutoMatch'
 import { useJobPopup } from '../composables/useJobPopup'
+import { useSelection } from '../composables/useSelection'
 import { getRunSettings } from '../api/runs'
 import { useSessionStore } from '../stores/session'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
@@ -92,14 +95,8 @@ const hold = ref<'any' | 'held' | 'not_held'>('not_held')
 const page = ref(1)
 const pageSize = ref(PAGE_SIZE)
 
-/** Pool data. */
+/** Pool data; the server's order is authoritative (fit ranking when shopping). */
 const items = ref<ManualMatchFamilyCard[]>([])
-/** Display order: numeric family number, left to right, top to bottom. */
-const sortedItems = computed(() =>
-  [...items.value].sort(
-    (a, b) => (Number(a.family_id) || 0) - (Number(b.family_id) || 0),
-  ),
-)
 const total = ref(0)
 const sponsors = ref<ManualMatchSponsor[]>([])
 const automaticRun = ref<ManualMatchAutomaticRun>({
@@ -110,38 +107,29 @@ const automaticRun = ref<ManualMatchAutomaticRun>({
 })
 const loading = ref(false)
 
-/** How often the page re-reads the pool while an automatic run may run. */
+/** How often the page polls: run state while idle, the pool while matching. */
 const POLL_MS = 10_000
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let pollMode: 'state' | 'pool' = 'state'
 const error = ref<string | null>(null)
 
 /** Selection lives in the page, not the URL or a store (§11.4). */
-const selection = ref<Set<string>>(new Set())
-const wholeFamilies = ref<Set<number>>(new Set())
+const {
+  selection,
+  wholeFamilies,
+  childInfo,
+  familyInfo,
+  rememberCards,
+  toggleChild,
+  selectFamily,
+  clearSelection,
+  expectedVersions,
+} = useSelection()
 /** The sponsor being shopped for; the pool stays hidden until one is chosen. */
 const sponsorId = ref<number | null>(null)
-
-type ChildInfo = {
-  family_id: number | null
-  row_version: number
-  name: string
-  age: number | null
-  gender: string | null
-  status: string | null
-  generated_info_sheet: boolean
-  sponsor_id: number | null
-}
-
-type FamilyInfo = {
-  row_version: number
-  child_ids: string[]
-  selectable_ids: string[]
-  gift_pickup_location: string | null
-}
-
-/** Versions of everything the selection touches, so it survives paging. */
-const childInfo = ref<Map<string, ChildInfo>>(new Map())
-const familyInfo = ref<Map<number, FamilyInfo>>(new Map())
+/** Sponsor picker filters: available only by default, with an opt-in search. */
+const sponsorQ = ref('')
+const sponsorIncludeFull = ref(false)
 
 /** Write state. */
 const pending = ref(false)
@@ -182,14 +170,14 @@ const reportRows = ref<MatchReportRow[]>([])
 const reportCount = ref<number | null>(null)
 
 /** The automatic matcher, as one button next to the manual work. */
-const autoRunning = ref(false)
-const autoError = ref<string | null>(null)
-const autoJobId = ref<number | null>(null)
-/** The stored run flags; a button that hides them would lie about the run. */
-const autoFlags = ref<{ test: boolean; skip_match: boolean }>({
-  test: false,
-  skip_match: false,
-})
+const {
+  autoRunning,
+  autoError,
+  autoJobId,
+  autoFlags,
+  loadMatchSettings,
+  runAutomaticMatch,
+} = useAutoMatch(() => seasonName.value)
 
 const totalPages = computed(() =>
   Math.max(1, Math.ceil(total.value / pageSize.value)),
@@ -452,44 +440,6 @@ function poolParams(): PoolParams {
   return params
 }
 
-/** Remember versions and child facts so the selection survives paging. */
-function rememberCards(cards: ManualMatchFamilyCard[]): void {
-  const children = new Map(childInfo.value)
-  const families = new Map(familyInfo.value)
-  for (const card of cards) {
-    const cardChildren = card.children ?? []
-    families.set(card.family_id, {
-      row_version: card.row_version,
-      child_ids: cardChildren.map((child) => child.zite_record_id),
-      selectable_ids: cardChildren
-        .filter((child) => child.selectable)
-        .map((child) => child.zite_record_id),
-      gift_pickup_location: card.gift_pickup_location ?? null,
-    })
-    for (const child of cardChildren) {
-      children.set(child.zite_record_id, childInfoOf(child, card.family_id))
-    }
-  }
-  childInfo.value = children
-  familyInfo.value = families
-}
-
-function childInfoOf(
-  child: ManualMatchChildCard,
-  familyId: number | null,
-): ChildInfo {
-  return {
-    family_id: familyId,
-    row_version: child.row_version,
-    name: child.first_name ?? 'Unnamed child',
-    age: child.age_at_xmas ?? null,
-    gender: child.gender ?? null,
-    status: child.status ?? null,
-    generated_info_sheet: child.generated_info_sheet,
-    sponsor_id: child.assigned_sponsor_id ?? null,
-  }
-}
-
 async function fetchPool(): Promise<void> {
   const pool = await listPool(seasonName.value, poolParams())
   const wasActive = automaticRun.value.active
@@ -502,14 +452,19 @@ async function fetchPool(): Promise<void> {
     started_at: null,
   }
   rememberCards(items.value)
-  // The automatic run has just changed the pool: read it once more.
+  pollMode = automaticRun.value.active ? 'pool' : 'state'
+  // The automatic run has just changed the pool: read it and its report again.
   if (wasActive && !automaticRun.value.active) {
-    await fetchPool()
+    await load()
+    await loadReport()
   }
 }
 
 async function loadSponsors(): Promise<void> {
-  const result = await listSponsors(seasonName.value, { page_size: 200 })
+  const params: SponsorParams = { page_size: 200 }
+  if (sponsorQ.value) params.q = sponsorQ.value
+  if (!sponsorIncludeFull.value) params.has_capacity = true
+  const result = await listSponsors(seasonName.value, params)
   sponsors.value = result.items ?? []
 }
 
@@ -522,21 +477,6 @@ async function loadReport(): Promise<void> {
   } catch {
     reportRows.value = []
     reportCount.value = null
-  }
-}
-
-/** Read the matcher's stored run flags; they decide what the button runs. */
-async function loadMatchSettings(): Promise<void> {
-  if (!seasonName.value) return
-  try {
-    const settings = await getRunSettings('match')
-    const run: Record<string, unknown> = settings.run ?? {}
-    autoFlags.value = {
-      test: run.test === true,
-      skip_match: run.skip_match === true,
-    }
-  } catch {
-    autoFlags.value = { test: false, skip_match: false }
   }
 }
 
@@ -665,34 +605,6 @@ function go(next: number): void {
   writeUrl()
 }
 
-/** Selection handlers: the set is replaced so the children re-render. */
-function toggleChild(id: string): void {
-  const next = new Set(selection.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  const whole = new Set(wholeFamilies.value)
-  const familyId = childInfo.value.get(id)?.family_id
-  if (familyId !== null && familyId !== undefined) whole.delete(familyId)
-  wholeFamilies.value = whole
-  selection.value = next
-}
-
-function selectFamily(familyId: number): void {
-  const family = familyInfo.value.get(familyId)
-  if (!family || family.selectable_ids.length === 0) return
-  const next = new Set(selection.value)
-  for (const id of family.selectable_ids) next.add(id)
-  const whole = new Set(wholeFamilies.value)
-  whole.add(familyId)
-  wholeFamilies.value = whole
-  selection.value = next
-}
-
-function clearSelection(): void {
-  selection.value = new Set()
-  wholeFamilies.value = new Set()
-}
-
 function openHold(): void {
   holdTargetId.value = holdFamilyId.value
   if (holdTargetId.value === null) return
@@ -718,8 +630,8 @@ function handleWriteError(failure: unknown): void {
     }
     actionError.value = failure.message
     if (failure.status === 409) {
-      const match = failure.message.match(/#(\d+)/)
-      if (match) blockingJobId.value = Number(match[1])
+      const jobId = failure.context.job_id
+      if (typeof jobId === 'number') blockingJobId.value = jobId
     }
     return
   }
@@ -735,23 +647,6 @@ function onAssign(): void {
     return
   }
   void submitAssign(false)
-}
-
-function expectedVersions(): Record<string, number> {
-  const versions: Record<string, number> = {}
-  for (const id of selection.value) {
-    const info = childInfo.value.get(id)
-    if (info) versions[`child:${id}`] = info.row_version
-  }
-  for (const familyId of wholeFamilies.value) {
-    const family = familyInfo.value.get(familyId)
-    if (family) versions[`family:${familyId}`] = family.row_version
-  }
-  if (sponsorId.value !== null && selectedSponsor.value) {
-    versions[`sponsor:${sponsorId.value}`] =
-      selectedSponsor.value.row_version
-  }
-  return versions
 }
 
 async function submitAssign(confirm: boolean): Promise<void> {
@@ -771,7 +666,10 @@ async function submitAssign(confirm: boolean): Promise<void> {
       sponsor_id: sponsor.sponsor_id,
       family_ids: familyIds,
       child_ids: childIds,
-      expected_versions: expectedVersions(),
+      expected_versions: expectedVersions(
+        sponsorId.value,
+        sponsor.row_version,
+      ),
       confirm,
       note: null,
     })
@@ -875,42 +773,6 @@ async function regenerate(): Promise<void> {
   }
 }
 
-/**
- * Enqueue the automatic matcher as one job.
- *
- * The stored run flags drive the run, so the button never carries its
- * own settings; test mode and skip matching live in the configuration
- * file next to the other matchmaking settings.
- */
-async function runAutomaticMatch(): Promise<void> {
-  if (!seasonName.value) return
-  autoRunning.value = true
-  autoError.value = null
-  autoJobId.value = null
-  try {
-    const settings = await getRunSettings('match')
-    const run: Record<string, unknown> = settings.run ?? {}
-    const skipMatch = run.skip_match === true
-    autoFlags.value = { test: run.test === true, skip_match: skipMatch }
-    const job = await enqueueJob(
-      seasonName.value,
-      'match',
-      { test: run.test === true && !skipMatch, skip_match: skipMatch },
-      crypto.randomUUID(),
-    )
-    openJob(job.id)
-  } catch (failure) {
-    autoError.value =
-      failure instanceof Error ? failure.message : 'match run failed'
-    if (failure instanceof ApiError && failure.status === 409) {
-      const conflict = /#(\d+)/.exec(failure.message)
-      if (conflict) autoJobId.value = Number(conflict[1])
-    }
-  } finally {
-    autoRunning.value = false
-  }
-}
-
 async function reload(): Promise<void> {
   resetWriteState()
   await load()
@@ -925,17 +787,32 @@ watch(
 )
 
 /**
- * The automatic run changes the pool while it runs, and the page must
- * notice when it finishes.  A 10s poll reads the pool; hidden documents
- * skip the work, the house's polling pattern.
+ * While idle, poll the cheap run state; while a run is active, poll the
+ * pool (it genuinely changes) and let fetchPool switch back when it ends.
+ * Hidden documents skip the work, the house's polling pattern.
  */
+async function pollTick(): Promise<void> {
+  if (document.hidden || !seasonName.value) return
+  try {
+    if (pollMode === 'pool') {
+      await fetchPool()
+      return
+    }
+    const state = await getRunState(seasonName.value)
+    automaticRun.value = state
+    if (state.active) {
+      pollMode = 'pool'
+      await load()
+    }
+  } catch {
+    // A transient poll failure is not worth surfacing; the next tick retries.
+  }
+}
+
 function startPolling(): void {
   stopPolling()
   pollTimer = setInterval(() => {
-    if (document.hidden || !seasonName.value) {
-      return
-    }
-    void fetchPool().catch(() => undefined)
+    void pollTick()
   }, POLL_MS)
 }
 
@@ -1059,6 +936,26 @@ onBeforeUnmount(() => {
 
     <div class="sponsor-first" data-testid="sponsor-first">
       <h2>Shopping for sponsor</h2>
+      <form class="status-line" @submit.prevent="loadSponsors">
+        <input
+          v-model="sponsorQ"
+          type="search"
+          name="sponsor_q"
+          placeholder="Search sponsors"
+          aria-label="Search sponsors on the server"
+          data-testid="sponsor-picker-search"
+        />
+        <button type="submit">Search</button>
+        <label class="muted">
+          <input
+            v-model="sponsorIncludeFull"
+            type="checkbox"
+            data-testid="sponsor-include-full"
+            @change="loadSponsors"
+          />
+          Include full sponsors
+        </label>
+      </form>
       <SponsorCardList
         :sponsors="sponsors"
         :model-value="sponsorId"
@@ -1103,6 +1000,7 @@ onBeforeUnmount(() => {
           <option value="no">no</option>
         </select>
       </label>
+      <!-- shortcut: buckets hardcoded here, in the API route Literal and cfg.location_groups; drive them from config when a third location is needed. -->
       <label class="muted">
         Location
         <select v-model="location" @change="applyFilters">
@@ -1199,7 +1097,7 @@ onBeforeUnmount(() => {
 
     <div v-else class="grid grid--families" role="list">
       <FamilyCard
-        v-for="card in sortedItems"
+        v-for="card in items"
         :key="card.family_id"
         role="listitem"
         :card="card"

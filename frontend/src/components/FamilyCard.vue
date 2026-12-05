@@ -136,6 +136,14 @@ const hold = computed(() =>
           >
             {{ stateLabel }}
           </span>
+          <span
+            v-if="card.fit_score !== null && card.fit_score !== undefined"
+            class="badge"
+            data-testid="fit-score"
+            :title="`Fit score: ${card.fit_score}`"
+          >
+            fit {{ card.fit_score }}
+          </span>
         </span>
       </div>
       <p class="muted family-meta">

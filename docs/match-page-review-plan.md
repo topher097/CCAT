@@ -1,5 +1,31 @@
 # Match page review and implementation plan
 
+## Progress
+
+Branch: `match-page-review-fixes`. Lanes run as subagents with disjoint
+file scopes; the orchestrator commits.
+
+| Finding | Lane | Status |
+|---|---|---|
+| 1 sort destroys ranking | A (frontend) | done |
+| 2 run-state endpoint + poll rework | B (routes) + A (frontend) | done |
+| 3 stale page after run | A (frontend) | done |
+| 4 sponsor picker cap/filter | A (frontend) | done |
+| 5 non-binary warning drift | C (service) | done |
+| 6 regex-parsed job ids | A (frontend) | done |
+| 7 page-scoped conflict scan | C (service) | done |
+| 8 composable extraction | A (frontend) | done |
+| 9 location shortcut comments | A + B | done |
+| 10 fit score badge | C (service/DTO) + A (frontend) | done |
+| 11 vestigial code | C (service) + orchestrator (route call site) | done |
+
+Reconcile done: `get_sponsors` call site updated for the `sponsors(repo, params)`
+signature; OpenAPI exported and `frontend/src/api/schema.d.ts` regenerated.
+Lane evidence: B `pytest test/test_manual_match_run_state.py` 2 passed; C
+`pytest test/test_manual_match.py` 42 passed, ruff/ty clean; A vitest 405
+passed + `vue-tsc --noEmit` clean. Final full `pytest` and `just test-fe`
+running at commit time.
+
 Review of the `/match` page: the manual matcher end to end —
 `frontend/src/views/MatchView.vue`, `frontend/src/api/manual-match.ts`,
 `src/ccat/api/routes/manual_match.py`, `src/ccat/services/db_manual_match.py`,
