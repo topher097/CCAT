@@ -453,9 +453,10 @@ async function fetchPool(): Promise<void> {
   }
   rememberCards(items.value)
   pollMode = automaticRun.value.active ? 'pool' : 'state'
-  // The automatic run has just changed the pool: read it and its report again.
+  // The automatic run has just changed the pool: read its effects again.
+  // The pool above is already fresh; only sponsors and the report need it.
   if (wasActive && !automaticRun.value.active) {
-    await load()
+    await loadSponsors()
     await loadReport()
   }
 }
@@ -466,6 +467,21 @@ async function loadSponsors(): Promise<void> {
   if (!sponsorIncludeFull.value) params.has_capacity = true
   const result = await listSponsors(seasonName.value, params)
   sponsors.value = result.items ?? []
+  // A full-sponsor filter can hide the sponsor being shopped for.
+  if (
+    !sponsorIncludeFull.value &&
+    sponsorId.value !== null &&
+    !sponsors.value.some((s) => s.sponsor_id === sponsorId.value)
+  ) {
+    const result = await listSponsors(seasonName.value, {
+      page_size: 200,
+      q: sponsorQ.value,
+    })
+    const found = (result.items ?? []).find(
+      (s) => s.sponsor_id === sponsorId.value,
+    )
+    if (found) sponsors.value = [...sponsors.value, found]
+  }
 }
 
 async function loadReport(): Promise<void> {

@@ -239,7 +239,6 @@ async def get_run_state(
 
 @router.get("/sponsors", response_model=ManualMatchSponsorPage)
 async def get_sponsors(
-    request: Request,
     repo: SeasonStoreRepository = Depends(season_repo),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=200),
@@ -250,7 +249,6 @@ async def get_sponsors(
     """List the sponsor picker with capacity.
 
     Args:
-        request: The current request.
         repo: The season-bound repository.
         page: The 1-based page number.
         page_size: The page size (1-200).

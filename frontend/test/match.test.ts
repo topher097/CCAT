@@ -974,6 +974,54 @@ describe('match page', () => {
     expect(params.has('has_capacity')).toBe(false)
   })
 
+  it('merges a selected full sponsor back into the filtered picker', async () => {
+    const fetchMock = mockRoutes([
+      poolHandler(() => pool([family()])),
+      (url: string) => {
+        if (!url.includes('/manual-match/sponsors')) return undefined
+        // Capacity-filtered call hides the full sponsor 42; the unfiltered
+        // merge-back refetch still lists it.
+        const params = new URL(url, 'http://localhost').searchParams
+        const items = params.has('has_capacity')
+          ? [sponsor({ sponsor_id: 99, remaining: 0, display_name: 'Ada Two' })]
+          : [
+              sponsor({ sponsor_id: 99, remaining: 0, display_name: 'Ada Two' }),
+              sponsor(),
+            ]
+        return jsonResponse(200, {
+          items,
+          total: items.length,
+          page: 1,
+          page_size: 200,
+        })
+      },
+    ])
+    const { wrapper } = await mountRouted(MatchView, {
+      path: SHOPPING_PATH,
+      setup: withSeason,
+    })
+    await flushPromises()
+
+    const shown = () =>
+      wrapper
+        .get('[data-testid="sponsor-first"]')
+        .text()
+        .includes('Ada Lovelace')
+
+    // Deep link to full sponsor 42: the capacity-filtered list hides it, and
+    // the merge-back refetch (without the filter) brings it in.
+    expect(shown()).toBe(true)
+    const mergeCall = fetchMock.mock.calls.filter((call) =>
+      String(call[0]).includes('/manual-match/sponsors'),
+    )[1] as unknown[]
+    expect(
+      new URL(String(mergeCall[0]), 'http://localhost').searchParams.has(
+        'has_capacity',
+      ),
+    ).toBe(false)
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(2)
+  })
+
   it('polls run state while idle and switches to the pool when a run starts', async () => {
     vi.useFakeTimers()
     let active = false

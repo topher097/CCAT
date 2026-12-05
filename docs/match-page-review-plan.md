@@ -26,6 +26,12 @@ Lane evidence: B `pytest test/test_manual_match_run_state.py` 2 passed; C
 passed + `vue-tsc --noEmit` clean. Final full `pytest` and `just test-fe`
 running at commit time.
 
+Post-review polish (commit after `9c895be`): run-finish refresh no longer
+refetches the pool it just read (`load()` → `loadSponsors()`); a filtered
+sponsor picker merges the selected sponsor back in when a capacity filter
+hides it; unused `request` param dropped from `get_sponsors`. New test
+`merges a selected full sponsor back into the filtered picker`.
+
 Review of the `/match` page: the manual matcher end to end —
 `frontend/src/views/MatchView.vue`, `frontend/src/api/manual-match.ts`,
 `src/ccat/api/routes/manual_match.py`, `src/ccat/services/db_manual_match.py`,
