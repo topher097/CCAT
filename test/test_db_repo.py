@@ -271,6 +271,59 @@ def test_round_trip_full_final_stores(tmp_path: Path) -> None:
     asyncio.run(main())
 
 
+def test_final_rows_filters_status_and_ignore(tmp_path: Path) -> None:
+    """The list filters narrow the read; ignore=False keeps NULL/False."""
+
+    async def main() -> None:
+        cfg = _prepare(tmp_path)
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await repo.commit_finals(
+                    "migrate",
+                    "child",
+                    [
+                        child_row("c1", angel_id="1A"),
+                        child_row(
+                            "c2",
+                            angel_id="2A",
+                            status="audited",
+                            ignore=True,
+                        ),
+                        child_row("c3", angel_id="3A", ignore=True),
+                    ],
+                    "migration",
+                )
+            async with uow.store(cfg, "audit") as repo:
+
+                def keys(rows: list[dict[str, Any]]) -> list[str]:
+                    return [str(row["zite_record_id"]) for row in rows]
+
+                assert keys(await repo.final_rows("child")) == [
+                    "c1",
+                    "c2",
+                    "c3",
+                ]
+                assert keys(await repo.final_rows("child", status="new")) == [
+                    "c1",
+                    "c3",
+                ]
+                assert keys(await repo.final_rows("child", ignore=True)) == [
+                    "c2",
+                    "c3",
+                ]
+                assert keys(await repo.final_rows("child", ignore=False)) == [
+                    "c1"
+                ]
+                assert keys(
+                    await repo.final_rows("child", status="new", ignore=True)
+                ) == ["c3"]
+        finally:
+            await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
 def test_sponsor_zite_flags_round_trip(tmp_path: Path) -> None:
     """Raw acquisition and final sponsor rows keep the imported flags."""
 

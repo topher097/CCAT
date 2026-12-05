@@ -701,15 +701,24 @@ class SeasonStoreRepository:
     # Final stores.
     # ------------------------------------------------------------------
 
-    async def final_rows(self, entity: str) -> list[dict[str, Any]]:
-        """Read the complete final store under legacy dict names.
+    async def final_rows(
+        self,
+        entity: str,
+        *,
+        status: str | None = None,
+        ignore: bool | None = None,
+    ) -> list[dict[str, Any]]:
+        """Read the final store under legacy dict names.
 
         Args:
             entity: "child", "family", or "sponsor".
+            status: Keep only rows with this stored status.
+            ignore: Keep only rows whose ignore flag matches (``False``
+                includes NULL, matching ``as_bool``).
 
         Returns:
-            Every row — including ignored, orphaned, duplicate, and
-            raw-missing entities — normalized like
+            Every matching row — including ignored, orphaned,
+            duplicate, and raw-missing entities — normalized like
             ``ccat.audit.store.read_final`` output, ordered by key, and
             carrying ``_row_version``, ``_last_updated_by``, and
             ``_last_updated_at``.
@@ -718,11 +727,18 @@ class SeasonStoreRepository:
             DbStoreError: For an unknown entity.
         """
         spec = self._spec(entity)
-        result = await self._session.scalars(
-            select(spec.model)
-            .where(spec.model.season_id == self._season_id)
-            .order_by(spec.orm_key)
+        query = select(spec.model).where(
+            spec.model.season_id == self._season_id
         )
+        if status is not None:
+            query = query.where(spec.model.status == status)
+        if ignore is not None:
+            query = query.where(
+                spec.model.ignore.is_(True)
+                if ignore
+                else spec.model.ignore.is_not(True)
+            )
+        result = await self._session.scalars(query.order_by(spec.orm_key))
         rows: list[dict[str, Any]] = []
         for obj in result:
             legacy = {

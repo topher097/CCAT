@@ -642,3 +642,34 @@ class TestMatchesQuery:
 
         assert not matches_query(self.ROW, "zebra")
         assert matches_query(self.ROW, "")
+
+
+class TestOrderedRows:
+    """Cheap-first search: substring hits suppress the fuzzy pass."""
+
+    ROWS = [
+        {"zite_record_id": "a", "first_name": "Kido", "status": "new"},
+        {"zite_record_id": "b", "first_name": "Kiddo", "status": "new"},
+        {"zite_record_id": "c", "first_name": "Zebra", "status": "audited"},
+    ]
+
+    def test_substring_hit_wins_over_fuzzy(self) -> None:
+        """A row matching by substring leaves the typo rows out."""
+        from ccat.services.db_audit import ordered_rows
+
+        # "kido" is literal in row a, a typo of row b's "Kiddo".
+        rows = ordered_rows("child", self.ROWS, "kido")
+        assert [row["zite_record_id"] for row in rows] == ["a"]
+
+    def test_fuzzy_runs_when_no_substring_hit(self) -> None:
+        """No substring match anywhere: the fuzzy pass still finds typos."""
+        from ccat.services.db_audit import ordered_rows
+
+        rows = ordered_rows("child", self.ROWS[1:], "kido")
+        assert [row["zite_record_id"] for row in rows] == ["b"]
+
+    def test_both_passes_miss(self) -> None:
+        """Neither pass matches: no rows."""
+        from ccat.services.db_audit import ordered_rows
+
+        assert ordered_rows("child", self.ROWS, "qqqq") == []

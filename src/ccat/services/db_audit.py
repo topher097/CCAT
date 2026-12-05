@@ -204,6 +204,41 @@ def audit_sort_key(entity: str, row: dict[str, Any]) -> tuple[Any, ...]:
     return (_as_int(row.get(ENTITY_SPECS[entity]["key"])) or 0,)
 
 
+def _contains_query(row: dict[str, Any], needle: str) -> bool:
+    """Return True when any searchable text value contains ``needle``.
+
+    Args:
+        row: The final row.
+        needle: The lower-cased, stripped query.
+
+    Returns:
+        True on a substring hit.
+    """
+    return any(
+        needle in str(value).lower()
+        for key, value in row.items()
+        if not key.startswith("_") and value is not None
+    )
+
+
+def _near_query(row: dict[str, Any], needle: str) -> bool:
+    """Return True when a searchable token is similar to ``needle`` (§5.2).
+
+    Args:
+        row: The final row.
+        needle: The lower-cased, stripped query.
+
+    Returns:
+        True when any whitespace-separated token scores at least 0.75.
+    """
+    return any(
+        SequenceMatcher(None, needle, token).ratio() >= 0.75
+        for key, value in row.items()
+        if not key.startswith("_") and value is not None
+        for token in str(value).lower().split()
+    )
+
+
 def matches_query(row: dict[str, Any], q: str) -> bool:
     """Case-insensitive all-text match with a fuzzy fallback (§5.2).
 
@@ -221,19 +256,7 @@ def matches_query(row: dict[str, Any], q: str) -> bool:
     needle = q.strip().lower()
     if not needle:
         return True
-    values = [
-        str(value).lower()
-        for key, value in row.items()
-        if not key.startswith("_") and value is not None
-    ]
-    for value in values:
-        if needle in value:
-            return True
-    return any(
-        SequenceMatcher(None, needle, token).ratio() >= 0.75
-        for value in values
-        for token in value.split()
-    )
+    return _contains_query(row, needle) or _near_query(row, needle)
 
 
 def ordered_rows(
@@ -246,7 +269,8 @@ def ordered_rows(
 
     The list and the neighbour lookup share this order, so "next" and
     "previous" always mean the adjacent row of the table the user is
-    looking at.
+    looking at.  Substring hits win: the fuzzy fallback only runs when
+    no row matches by substring.
 
     Args:
         entity: "child", "family", or "sponsor".
@@ -258,12 +282,18 @@ def ordered_rows(
         The filtered rows in the list's order.
     """
     ordered = sorted(rows, key=lambda row: audit_sort_key(entity, row))
-    return [
-        row
-        for row in ordered
-        if (status is None or row.get("status") == status)
-        and matches_query(row, q)
+    filtered = [
+        row for row in ordered if status is None or row.get("status") == status
     ]
+    needle = q.strip().lower()
+    if not needle:
+        return filtered
+    # Cheap-first (review finding 5): one substring pass over the set,
+    # the fuzzy pass only when it found nothing.
+    substring_hits = [row for row in filtered if _contains_query(row, needle)]
+    if substring_hits:
+        return substring_hits
+    return [row for row in filtered if _near_query(row, needle)]
 
 
 def row_label(entity: str, row: dict[str, Any]) -> str:
@@ -313,9 +343,11 @@ async def search_all(
 
     The filters mirror the per-entity lists — fuzzy all-text query,
     stored status, ignore flag, sponsorship state — plus the match
-    page's drop-off location bucket and live family size.  Hits come
-    back as a family block, then a child block, then a sponsor block,
-    each in that store's audit order.
+    page's drop-off location bucket and live family size.  Substring
+    hits take precedence; the fuzzy fallback only runs for a store
+    where no row matched by substring.  Hits come back as a family
+    block, then a child block, then a sponsor block, each in that
+    store's audit order.
 
     Args:
         repo: The season-bound repository.
@@ -358,9 +390,14 @@ async def search_all(
             family_children.setdefault(child.get("family_id"), []).append(child)
     hits: list[dict[str, Any]] = []
     for kind in kinds:
-        rows = ordered_rows(kind, await repo.final_rows(kind), q, status)
-        if ignore is not None:
-            rows = [row for row in rows if as_bool(row.get("ignore")) == ignore]
+        # shortcut: q still matches in Python over the fetched rows, so a
+        # text query reads the whole store; push it into SQL (LIKE over
+        # the text columns) when a season outgrows interactive search.
+        rows = ordered_rows(
+            kind,
+            await repo.final_rows(kind, status=status, ignore=ignore),
+            q,
+        )
         for row in rows:
             if location != "any":
                 if kind == "family":
