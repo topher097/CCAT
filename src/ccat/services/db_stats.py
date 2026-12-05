@@ -287,7 +287,11 @@ def _daily_admissions(
         .len()
     )
     first = stamped.select(pl.col("created").dt.date().min()).item()
-    end = today if today >= first else first
+    # `created` dates are UTC; a submission made late in the evening in a
+    # report timezone behind UTC already carries the next UTC date, so the
+    # horizon must extend past `today` or those rows have no column.
+    max_day = max(row["day"].date() for row in counts.iter_rows(named=True))
+    end = max(today, first, max_day)
     days = [
         first + timedelta(days=offset)
         for offset in range((end - first).days + 1)
@@ -382,7 +386,9 @@ def _sponsor_daily(sponsor: pl.DataFrame, today: date) -> "dict[str, Any]":
         .agg(pl.col("angels").sum())
     )
     first = stamped.select(pl.col("created").dt.date().min()).item()
-    end = today if today >= first else first
+    # See _daily_admissions: UTC dates can land past `today`.
+    max_day = max(row["day"] for row in totals.iter_rows(named=True))
+    end = max(today, first, max_day)
     days = [
         first + timedelta(days=offset)
         for offset in range((end - first).days + 1)
