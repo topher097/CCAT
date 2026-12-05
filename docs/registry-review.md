@@ -198,14 +198,14 @@ Track each finding as it is fixed on branch `registry-review-fixes`.
 | 4 Out-of-order search responses | done | FE-1 | |
 | 5 Backend full scan per search | done | BE | |
 | 6 Missing search tests | done | FE-1 | |
-| 7 Card derivation near-copy | pending | FE-2 | |
+| 7 Card derivation near-copy | done | FE-2 | |
 | 8 Deep-link search dropped on failed season load | done | FE-1 | |
 | 9 Location filter hardcodes buckets | done | FE-1 | |
 | 10 Search below fold / pipeline first | done | FE-1 | |
 | 11 "Sponsored" meaning varies per row type | done | FE-1 | |
-| 12 Card progress bar never 100% | pending | FE-2 | |
-| 13 Card labels not headings | pending | FE-2 | |
-| 14 Card accessible name hides progress | pending | FE-2 | |
+| 12 Card progress bar never 100% | done | FE-2 | |
+| 13 Card labels not headings | done | FE-2 | |
+| 14 Card accessible name hides progress | done | FE-2 | |
 | 15 No "not searched yet" state | done | FE-1 | |
 | 16 Paging happens off-screen | done | FE-1 | |
 | 17 Count/page changes not announced | done | FE-1 | |

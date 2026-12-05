@@ -130,7 +130,7 @@ describe('audit landing', () => {
     expect(duplication.props('valid')).toBe(4)
     expect(duplication.props('total')).toBe(4)
     expect(duplication.get('.audit-nav-card-total').text()).toBe('4')
-    expect(duplication.text()).toContain('4 total rows')
+    expect(duplication.text()).toContain('4 total groups')
     // Resolved and audited both count as done; only pending is outstanding.
     expect(duplication.props('done')).toBe(2)
     expect(duplication.props('doneLabel')).toBe('done')
