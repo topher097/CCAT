@@ -2397,6 +2397,90 @@ def test_mark_audited_clears_the_survivor_duplicate_flag(
     _run(main())
 
 
+def test_resolved_groups_do_not_release_a_pending_member(
+    tmp_path: Path,
+) -> None:
+    """A child in an open group stays blocked despite a resolved group."""
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                children = [
+                    child_row(record_id, angel_id="1A")
+                    for record_id in ("c1", "c2", "c3", "c4", "c5")
+                ]
+                await repo.commit_finals(
+                    "migrate", "child", children, "migration"
+                )
+                await repo.commit_finals(
+                    "migrate", "family", [family_row(1)], "migration"
+                )
+                await repo.commit_finals(
+                    "migrate", "sponsor", [sponsor_row(1)], "migration"
+                )
+                await repo.replace_screen_diagnostics(
+                    [
+                        _log_row(
+                            "child_submissions",
+                            "email:fam@example.com",
+                            record_id,
+                            f"2026-02-0{position}T09:00:00+00:00",
+                            False,
+                            _raw_child(record_id, "2026-02-01T09:00:00+00:00"),
+                        )
+                        for position, record_id in enumerate(
+                            ("c1", "c3", "c5"), start=1
+                        )
+                    ]
+                    + [
+                        _log_row(
+                            "child_submissions",
+                            "assigned_angel_id:1A",
+                            record_id,
+                            f"2026-02-0{position}T10:00:00+00:00",
+                            False,
+                            _raw_child(record_id, "2026-02-01T09:00:00+00:00"),
+                        )
+                        for position, record_id in enumerate(
+                            ("c2", "c4", "c5"), start=1
+                        )
+                    ],
+                    [],
+                    "screen",
+                )
+                # The email group is finalized; the angel group stays open.
+                await repo.record_duplication_state(
+                    "child_submissions",
+                    "email:fam@example.com",
+                    "auditor",
+                    status="resolved",
+                )
+                pending = await db_duplications.pending_groups_by_row(repo)
+                resolved = await db_duplications.resolved_duplicate_record_ids(
+                    repo
+                )
+                stored = await repo.final_rows("child")
+                cleared = await db_duplications.clear_resolved_flags(
+                    repo, {"child": stored}
+                )
+            by_id = {row["zite_record_id"]: row for row in stored}
+            assert set(pending["child"]) == {"c2", "c4", "c5"}
+            assert resolved["child"] == {"c1", "c3"}
+            assert cleared == 2
+            assert by_id["c1"]["potential_duplicate"] is False
+            assert by_id["c3"]["potential_duplicate"] is False
+            assert by_id["c2"]["potential_duplicate"] is True
+            assert by_id["c4"]["potential_duplicate"] is True
+            assert by_id["c5"]["potential_duplicate"] is True
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
 def test_clear_decision_undoes_a_release(tmp_path: Path) -> None:
     """Clearing a released member restores it to the undecided queue."""
     cfg = _cfg(tmp_path)

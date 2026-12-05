@@ -9,8 +9,10 @@ import {
   ROLES,
   createUser,
   deleteUser,
+  listRolePermissions,
   listUsers,
   patchUser,
+  type RolePermissions,
   type User,
   type UserCreate,
   type UserPatch,
@@ -31,6 +33,8 @@ const isAdmin = computed(() => session.hasRole('admin'))
 const users = ref<User[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
+const permissions = ref<RolePermissions[]>([])
+const permissionsError = ref<string | null>(null)
 const showInactive = ref(false)
 const drafts = reactive<Record<number, RowDraft>>({})
 const rowError = ref<Record<number, string>>({})
@@ -103,12 +107,25 @@ const visibleUsers = computed(() =>
   showInactive.value ? users.value : users.value.filter((u) => u.active),
 )
 
+async function loadPermissions(): Promise<void> {
+  permissionsError.value = null
+  try {
+    permissions.value = await listRolePermissions()
+  } catch (failure) {
+    permissionsError.value =
+      failure instanceof ApiError
+        ? failure.message
+        : 'permission request failed'
+  }
+}
+
 async function load(): Promise<void> {
   if (!isAdmin.value) return
   loading.value = true
   error.value = null
   try {
-    users.value = await listUsers()
+    const [rows] = await Promise.all([listUsers(), loadPermissions()])
+    users.value = rows
     seedDrafts(users.value)
   } catch (failure) {
     error.value =
@@ -217,6 +234,27 @@ async function remove(user: User): Promise<void> {
         Staff accounts and the fixed role matrix. The API enforces the same
         admin gate.
       </p>
+
+      <section class="card" data-testid="admin-permissions">
+        <h2 style="margin-top: 0">Role permissions</h2>
+        <p class="muted">Rendered from the backend role matrix.</p>
+        <p
+          v-if="permissionsError"
+          class="error-text"
+          role="alert"
+          data-testid="admin-permissions-error"
+        >
+          {{ permissionsError }}
+        </p>
+        <div v-for="entry in permissions" :key="entry.role">
+          <h3>{{ entry.role.replaceAll('_', ' ') }}</h3>
+          <ul>
+            <li v-for="feature in entry.features" :key="feature">
+              {{ feature }}
+            </li>
+          </ul>
+        </div>
+      </section>
 
       <section class="card">
         <h2 style="margin-top: 0">Create user</h2>

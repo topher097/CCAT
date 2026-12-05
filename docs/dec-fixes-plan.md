@@ -53,7 +53,32 @@ complete append-and-merge store.
 - [x] Leaving the page with unsaved changes warns the user (beforeunload + in-app navigation guard).
 - [x] Test: dirty-row indicator toggles; navigation guard blocks/permits accordingly.
 
+## Review-fix round 1 (findings from ponytail-review of 8fd41b0)
+
+| # | Finding | Fix | Status |
+|---|---------|-----|--------|
+| R1 | Row in a resolved group + still-open group loses its blocking flag: `clear_resolved_flags` and `resolved_duplicate_record_ids` clear/allow by record id without checking the row's other groups → pending assigned-angel-id group can stop blocking; two children matched to one letter. Self-heals next screen, but a match in between is wrong. | Subtract `pending_groups_by_row` record ids from the resolved sets in `resolved_duplicate_record_ids`; in `clear_resolved_flags` skip rows still in a pending group. Extend tests: resolved email group + pending angel-id group → row stays blocked. | Done (Lane R1): shared `_pending_and_resolved()` pass; open-group members subtracted from resolved sets; flag clear skips rows in open groups. Regression verified failing pre-fix. test_duplications+test_manual_match 91 passed; ruff/format/ty pass. |
+| R2 | `refreshDuplicationResolutions` in MatchView is dead code: GET result discarded, endpoint has no side effects, pool already computes selectability fresh server-side. Comment claims it "must precede the pool call" — misleading. | Delete function + import + call (~19 lines). Ticket 1 satisfied by the pool response. | Done (direct): deleted; match vitest 31 passed; `npm run build` ok. |
+| R3 | Dispatch confirmation can fail again on concurrent sponsor edit: read carries row versions; an edit between `final_rows()` read and commit raises `StaleRowVersionError` → transaction rolls back → mail sent, confirmation failed (original symptom). Low odds at office scale but it is the exact failure removed. | One retry in the send path: on `StaleRowVersionError`, re-read the sponsor store and commit once more. Test: stale version during first commit attempt, success on retry. | Done (Lane R3): one retry after re-read + re-stamp; mail untouched; regression test verified failing pre-fix (412). test_db_dispatch+test_mail 46 passed; ruff/format/ty pass. |
+
+## Ticket 6 — Admin page: role-permissions overview
+
+Admins must see what each role can do, derived from the single source of truth
+for permissions so the list updates automatically when features are added or a
+feature's role scope changes.
+
+- [x] Authoritative role→permission map identified in the backend RBAC (or introduced if none exists).
+- [x] API exposes the role/permission overview (or reuses an existing endpoint).
+- [x] Admin page renders the overview from that source — no hand-maintained copy in the frontend.
+- [x] Test: overview reflects a feature's role scope change (fixture/contract-level).
+
 ## Progress log
+
+| Date | Note |
+|------|------|
+| 2026-12-04 | Ticket 6 added (Lane R4: role-permissions overview on admin page, derived from backend RBAC source of truth). |
+| 2026-12-04 | Ticket 6 done (Lane R4 + follow-up): authoritative `FEATURE_ROLES` map in `src/ccat/api/auth.py` + `role_permissions()`; admin-only `GET /api/v1/roles/permissions` (`{role, features}` per role, fixed order); `AdminView.vue` renders the API response verbatim (no frontend copy), independent error slot. Drift guard: `require_roles()` tags dependencies with `_required_roles` and `test_feature_map_matches_route_guards` asserts exact bidirectional equality between live route scopes and the map — a re-scoped route or stale map entry fails CI (mismatch proven by temporarily re-scoping a map entry). "View sensitive contact details" label dropped (handler-enforced, no route scope). Focused pytest 4 passed; ruff/format/ty pass; admin vitest 10 passed; build ok; contract regenerated. |
+| 2026-12-04 | Review-fix round 1 reconciled and committed. Final checks: pytest 1155 passed; frontend vitest 387 passed + build ok; ruff/ruff-format/ty all-files pass. |
 
 | Date | Note |
 |------|------|

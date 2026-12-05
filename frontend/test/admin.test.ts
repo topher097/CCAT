@@ -63,6 +63,41 @@ describe('admin users', () => {
     expect(links.some((link) => link.text().includes('Admin'))).toBe(false)
   })
 
+  it('renders the role-permission overview from the API response', async () => {
+    const permissions = [
+      { role: 'read_only', features: ['View registry, seasons, and artifacts'] },
+      {
+        role: 'admin',
+        features: [
+          'View registry, seasons, and artifacts',
+          'Send sponsor packet emails',
+        ],
+      },
+    ]
+    const fetchMock = mockRoutes([
+      (url) =>
+        url.endsWith('/api/v1/roles/permissions')
+          ? jsonResponse(200, permissions)
+          : undefined,
+      (url) =>
+        url.endsWith('/api/v1/users') ? jsonResponse(200, USERS) : undefined,
+    ])
+    const { wrapper } = await mountRouted(AdminView, {
+      path: '/admin',
+      setup: () => asRole(['admin']),
+    })
+    await flushPromises()
+
+    const overview = wrapper.get('[data-testid="admin-permissions"]')
+    expect(overview.text()).toContain('read only')
+    expect(overview.text()).toContain('Send sponsor packet emails')
+    expect(
+      fetchMock.mock.calls.some((entry) =>
+        String(entry[0]).endsWith('/api/v1/roles/permissions'),
+      ),
+    ).toBe(true)
+  })
+
   it('lists users and creates a new account', async () => {
     const fresh = {
       id: 3,

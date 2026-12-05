@@ -1148,41 +1148,65 @@ async def send_draft(
             f"the mail transport failed ({type(error).__name__})",
         )
     state = _STATE_BY_OUTCOME.get(outcome.state, "unknown")
-    sponsor_store: list[dict[str, Any]] | None = None
-    if state == "sent":
-        # The commit contract is the complete store: the work list above
-        # filters to eligible sponsors, so stamping that projection would
-        # drop every persisted sponsor it skipped (EntityRemovalError).
-        # Read the full store here and change only the dispatch stamp.
-        stamped_at = datetime.now(UTC).isoformat()
-        sponsor_store = []
+    stamped_at = datetime.now(UTC).isoformat()
+
+    async def stamped_store() -> list[dict[str, Any]] | None:
+        """Read the complete sponsor store with only the sender stamped.
+
+        The commit contract is the complete store: the work list above
+        filters to eligible sponsors, so stamping that projection would
+        drop every persisted sponsor it skipped (EntityRemovalError).
+
+        Returns:
+            Every sponsor row, or None when the send failed.
+        """
+        if state != "sent":
+            return None
+        rows: list[dict[str, Any]] = []
         for row in await repo.final_rows("sponsor"):
             copy = dict(row)
             if int(copy.get("sponsor_id") or 0) == sponsor_id:
                 copy["packets_dispatched_at"] = stamped_at
-            sponsor_store.append(copy)
-    await repo.commit_dispatch_result(
-        attempt_id,
-        state=state,
-        provider_message_id=outcome.provider_message_id or None,
-        error=outcome.error or None,
-        sponsor_rows=sponsor_store,
-        actor=actor,
-        audit_events=[
-            _audit_event(
-                actor,
-                user_id,
-                cfg.season,
-                sponsor_id,
-                message_id,
-                final_subject,
-                str(draft.get("to_email") or ""),
-                list(draft.get("bcc_emails") or []),
-                snapshot,
-                state,
-            )
-        ],
-    )
+            rows.append(copy)
+        return rows
+
+    async def close_attempt(sponsor_rows: list[dict[str, Any]] | None) -> None:
+        """Close the attempt and stamp the sponsor in one transaction.
+
+        Args:
+            sponsor_rows: The complete stamped sponsor store, or None.
+        """
+        await repo.commit_dispatch_result(
+            attempt_id,
+            state=state,
+            provider_message_id=outcome.provider_message_id or None,
+            error=outcome.error or None,
+            sponsor_rows=sponsor_rows,
+            actor=actor,
+            audit_events=[
+                _audit_event(
+                    actor,
+                    user_id,
+                    cfg.season,
+                    sponsor_id,
+                    message_id,
+                    final_subject,
+                    str(draft.get("to_email") or ""),
+                    list(draft.get("bcc_emails") or []),
+                    snapshot,
+                    state,
+                )
+            ],
+        )
+
+    try:
+        await close_attempt(await stamped_store())
+    except StaleRowVersionError:
+        # A concurrent edit landed between the read and the commit; the
+        # complete-store write rejected the stale version and rolled back,
+        # leaving the attempt "sending". Re-read and retry the commit once
+        # so the retry closes the attempt; a second failure propagates.
+        await close_attempt(await stamped_store())
     return {
         "sponsor_id": sponsor_id,
         "state": state,

@@ -52,6 +52,30 @@ DEV_AUTO_LOGIN_USERNAME = "cmendres"
 #: The four staff roles (decision D1).
 ROLES = ("read_only", "auditor", "coordinator", "admin")
 
+#: Human-readable capability labels → the roles that grant them.
+#: This is the single source the admin overview renders; keep each entry
+#: in step with the ``require_roles(...)`` guard on the routes it names.
+FEATURE_ROLES: dict[str, tuple[str, ...]] = {
+    "View registry, seasons, and artifacts": ROLES,
+    "Edit registry rows and baselines": ("auditor",),
+    "Ignore and restore entities": ("auditor",),
+    "Undo an audited row": ("admin",),
+    "Resolve duplicate groups": ("auditor",),
+    "Undo a duplicate audit decision": ("admin",),
+    "Edit clarification drafts and replies": ("auditor",),
+    "Export clarification emails": ("coordinator",),
+    "Run screening and matching jobs": ("coordinator", "admin"),
+    "Edit run settings": ("coordinator", "admin"),
+    "Match sponsors manually": ("coordinator", "admin"),
+    "Edit gift tracking": ("coordinator", "admin"),
+    "Draft sponsor packet emails": ("coordinator", "admin"),
+    "Send sponsor packet emails": ("admin",),
+    "Edit configuration": ("admin",),
+    "Manage staff accounts": ("admin",),
+    "Use the database console": ("admin",),
+    "Use AI helpers": ("admin",),
+}
+
 
 class AuthAdapter(Protocol):
     """Pluggable identity verification (D2).
@@ -491,6 +515,18 @@ async def _dev_identity(request: Request) -> AuthUser:
     )
 
 
+def role_permissions() -> dict[str, list[str]]:
+    """Return every role's granted feature labels, in role order.
+
+    Returns:
+        Role name → feature labels, keyed in :data:`ROLES` order.
+    """
+    return {
+        role: [label for label, roles in FEATURE_ROLES.items() if role in roles]
+        for role in ROLES
+    }
+
+
 def require_roles(*roles: str) -> Any:
     """Build a dependency requiring one of ``roles`` (§8, D1).
 
@@ -517,6 +553,9 @@ def require_roles(*roles: str) -> Any:
             raise ApiError(403, "forbidden", "one of these roles is required")
         return user
 
+    # The role matrix consistency test walks the app's route dependencies;
+    # this attribute makes each guard's scope discoverable there.
+    setattr(_check, "_required_roles", roles)  # noqa: B010
     return _check
 
 
@@ -548,6 +587,7 @@ async def require_csrf(
 
 __all__ = [
     "CSRF_HEADER",
+    "FEATURE_ROLES",
     "SESSION_COOKIE",
     "AuthAdapter",
     "AuthUser",
@@ -565,5 +605,6 @@ __all__ = [
     "record_event",
     "require_csrf",
     "require_roles",
+    "role_permissions",
     "verify_otp_code",
 ]

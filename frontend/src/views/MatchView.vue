@@ -33,7 +33,6 @@ import {
   type PoolParams,
 } from '../api/manual-match'
 import { getMatchReport, type MatchReportRow } from '../api/commands'
-import { listDuplications } from '../api/duplications'
 import { enqueueJob } from '../api/jobs'
 import { useJobPopup } from '../composables/useJobPopup'
 import { getRunSettings } from '../api/runs'
@@ -541,22 +540,6 @@ async function loadMatchSettings(): Promise<void> {
   }
 }
 
-/**
- * Re-read duplicate resolutions before the pool.
- *
- * A group resolved on the Duplications page can leave a stale
- * pending-duplicate flag; the server derives each card's selectability
- * from the fresh group status, so this read must precede the pool call.
- */
-async function refreshDuplicationResolutions(): Promise<void> {
-  if (!seasonName.value) return
-  try {
-    await listDuplications(seasonName.value, { page_size: 1 })
-  } catch {
-    // The pool still renders when the duplication read fails.
-  }
-}
-
 async function load(): Promise<void> {
   if (!seasonName.value) {
     error.value = 'No active season loaded.'
@@ -565,7 +548,6 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    await refreshDuplicationResolutions()
     await fetchPool()
     await loadSponsors()
   } catch (failure) {

@@ -28,6 +28,17 @@ export type UserPatch = Omit<Schemas['UserPatch'], 'display_name'> & {
 /** The fixed backend role matrix (D1). */
 export const ROLES = ['read_only', 'auditor', 'coordinator', 'admin'] as const
 
+/** One role and the human-readable features it grants (admin only). */
+export type RolePermissions = {
+  role: string
+  features: string[]
+}
+
+/** GET the backend's role→feature overview (admin only). */
+export function listRolePermissions(): Promise<RolePermissions[]> {
+  return api.get<RolePermissions[]>('/api/v1/roles/permissions')
+}
+
 /** GET every staff account (admin only). */
 export function listUsers(): Promise<User[]> {
   return api.get<User[]>('/api/v1/users')

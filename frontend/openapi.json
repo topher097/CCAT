@@ -5017,6 +5017,28 @@
         "title": "RequestCodeRequest",
         "type": "object"
       },
+      "RolePermissionsView": {
+        "additionalProperties": true,
+        "description": "One role and the human-readable features it grants.",
+        "properties": {
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Features",
+            "type": "array"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "RolePermissionsView",
+        "type": "object"
+      },
       "RunSettingsView": {
         "additionalProperties": true,
         "description": "One command's effective run settings.\n\nAttributes:\n    command: The command name.\n    run: The command's run flags.\n    weights: The matcher's tier weights; only for \"match\".\n    config_path: The configuration file the flags were seeded\n        from; null in database mode.\n    editable: Whether the caller may change them.\n    saved: True when the response follows a successful write.",
@@ -6305,6 +6327,32 @@
         "summary": "Readyz",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/v1/roles/permissions": {
+      "get": {
+        "description": "List each role's granted features (admin only).\n\nReturns:\n    One entry per role, in the fixed role order.",
+        "operationId": "list_role_permissions_api_v1_roles_permissions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RolePermissionsView"
+                  },
+                  "title": "Response List Role Permissions Api V1 Roles Permissions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Role Permissions",
+        "tags": [
+          "roles"
         ]
       }
     },

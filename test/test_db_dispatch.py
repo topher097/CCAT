@@ -32,13 +32,14 @@ from ccat.db.engine import (
     run_migrations,
 )
 from ccat.db.models import Season, SecurityAuditEvent, SponsorSendAttempt
+from ccat.db.repositories import SeasonStoreRepository
 from ccat.db.seed import seed_bootstrap
 from ccat.db.uow import UnitOfWork
 from ccat.services import db_dispatch
 from ccat.services.ports import SendOutcome
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Mapping
 
     from fastapi import FastAPI
     from httpx import Response
@@ -1091,6 +1092,119 @@ async def test_send_succeeds_with_untouched_persisted_sponsors(
     for key in (35, 39, 107):
         assert stored[key]["packets_dispatched_at"] is None
         assert stored[key]["ignore"] is True
+
+
+async def test_send_retries_confirmation_after_concurrent_sponsor_edit(
+    app: FastAPI,
+    client: Client,
+    admin_client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A concurrent sponsor edit between read and commit is retried once.
+
+    The confirmation commits the complete sponsor store, so an edit to
+    any sponsor that lands after the read but before the commit makes the
+    submission stale. The mail is already out: the send must re-read the
+    store, stamp only its own sponsor, and close the attempt on retry.
+
+    Args:
+        app: The application under test.
+        client: The coordinator who drafts.
+        admin_client: The admin who sends.
+        monkeypatch: Pytest's patch fixture.
+    """
+    child_row = child(
+        "child-1",
+        angel_id="1A",
+        family_id=1,
+        assigned_sponsor_id=1,
+        generated_info_sheet=True,
+    )
+    await _seed(
+        app,
+        children=[child_row],
+        families=[family(1)],
+        sponsors=[sponsor(1, num_children=1), sponsor(2)],
+    )
+    _write_packet(app, 1, [child_row])
+    await _create_draft(client)
+    transport = FakeTransport([SendOutcome("sent", "gmail-id-1", "")])
+    _install_transport(monkeypatch, transport)
+
+    original_commit = SeasonStoreRepository.commit_dispatch_result
+    commit_calls: list[str] = []
+
+    async def commit_after_concurrent_edit(
+        repo: SeasonStoreRepository,
+        attempt_id: str,
+        *,
+        state: str,
+        provider_message_id: str | None = None,
+        error: str | None = None,
+        sponsor_rows: list[dict[str, Any]] | None = None,
+        actor: str = "system",
+        expected_versions: Mapping[str, int] | None = None,
+        audit_events: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Edit a second sponsor before the first confirmation commit.
+
+        Args:
+            repo: The season-bound repository.
+            attempt_id: The attempt being closed.
+            state: Its terminal state.
+            provider_message_id: The provider's id, when known.
+            error: A short error description.
+            sponsor_rows: The complete stamped sponsor store.
+            actor: Attribution identity.
+            expected_versions: Prefixed key -> expected row version.
+            audit_events: Security audit rows to insert.
+        """
+        if not commit_calls:
+            # The edit commits through the same session so the stored
+            # version the next write compares against is the edited one.
+            rows = await repo.final_rows("sponsor")
+            for row in rows:
+                if row["sponsor_id"] == 2:
+                    row["first_name"] = "Concurrent"
+            await repo.commit_finals("migrate", "sponsor", rows, "admin")
+        commit_calls.append(attempt_id)
+        await original_commit(
+            repo,
+            attempt_id,
+            state=state,
+            provider_message_id=provider_message_id,
+            error=error,
+            sponsor_rows=sponsor_rows,
+            actor=actor,
+            expected_versions=expected_versions,
+            audit_events=audit_events,
+        )
+
+    monkeypatch.setattr(
+        SeasonStoreRepository,
+        "commit_dispatch_result",
+        commit_after_concurrent_edit,
+    )
+
+    response = await _send(admin_client)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["state"] == "sent"
+    assert len(commit_calls) == 2
+    assert len(transport.requests) == 1
+    stored = {row["sponsor_id"]: row for row in await _read(app, "sponsor")}
+    assert stored[1]["packets_dispatched_at"] is not None
+    assert stored[2]["first_name"] == "Concurrent"
+    assert stored[2]["packets_dispatched_at"] is None
+    attempts = await _attempt_rows(app)
+    assert len(attempts) == 1
+    assert attempts[0].state == "sent"
+    events = [
+        event
+        for event in await _audit_rows(app)
+        if event.action == "sponsor_packet_send"
+    ]
+    assert len(events) == 1
 
 
 async def test_send_rejects_stale_draft_before_calling_transport(

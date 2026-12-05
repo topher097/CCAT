@@ -274,8 +274,8 @@ def _child_card(
 
     Args:
         child: One final child row.
-        resolved_duplicates: Child record ids whose duplicate group is
-            audited or resolved, so their flag no longer blocks.
+        resolved_duplicates: Child record ids with no open duplicate
+            group, so their stale flag no longer blocks.
 
     Returns:
         The card line.
@@ -457,8 +457,8 @@ def _family_card(
         children: The family's live children.
         hold: The active hold, or None.
         conflicts: Family ids carrying a sibling DOB conflict.
-        resolved_duplicates: Child record ids whose duplicate group is
-            audited or resolved.
+        resolved_duplicates: Child record ids with no open duplicate
+            group.
 
     Returns:
         The card.
@@ -873,8 +873,8 @@ def _resolve_sponsor(
     Args:
         sponsor_rows: The complete sponsor store.
         sponsor_id: The selected sponsor.
-        resolved_duplicates: Sponsor record ids whose duplicate group is
-            audited or resolved, so their flag no longer blocks.
+        resolved_duplicates: Sponsor record ids with no open duplicate
+            group, so their stale flag no longer blocks.
 
     Returns:
         The sponsor row.
@@ -912,8 +912,8 @@ def _expand_selection(
         request: The assign request.
         child_rows: The complete child store.
         family_rows: The complete family store.
-        resolved_duplicates: Child record ids whose duplicate group is
-            audited or resolved, so their stale flag no longer blocks.
+        resolved_duplicates: Child record ids with no open duplicate
+            group, so their stale flag no longer blocks.
 
     Returns:
         The deduplicated selected children.

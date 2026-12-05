@@ -396,14 +396,14 @@ def assignable_children(
     A child is assignable when it belongs to a live family, is not
     ignored, has an angel letter (the packet builder needs it), and is
     not in an open duplicate group (its letter is not unique yet, so the
-    assignment would be ambiguous).  A row whose group is audited or
-    resolved no longer blocks.
+    assignment would be ambiguous).  A row that no group still holds
+    open no longer blocks.
 
     Args:
         family_rows: The final family rows.
         child_rows: The final child rows.
-        resolved_duplicates: Child record ids whose duplicate group is
-            audited or resolved, so their stale flag no longer blocks.
+        resolved_duplicates: Child record ids with no open duplicate
+            group, so their stale flag no longer blocks.
 
     Returns:
         The assignable children.

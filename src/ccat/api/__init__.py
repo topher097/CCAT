@@ -67,6 +67,9 @@ from ccat.api.routes import (
     manual_match as manual_match_routes,
 )
 from ccat.api.routes import (
+    roles as roles_routes,
+)
+from ccat.api.routes import (
     runs as runs_routes,
 )
 from ccat.api.routes import (
@@ -191,6 +194,7 @@ def create_app(cfg: "Config", config_path: str | Path | None = None) -> FastAPI:
         (diagnostics_routes.router, current_user),
         (duplications_routes.router, current_user),
         (jobs_routes.router, current_user),
+        (roles_routes.router, current_user),
         (runs_routes.router, current_user),
         (manual_match_routes.router, current_user),
         (dispatch_routes.router, current_user),
