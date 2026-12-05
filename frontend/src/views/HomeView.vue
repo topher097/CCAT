@@ -4,62 +4,21 @@ import { RouterLink } from 'vue-router'
 
 import { useOverviewStore } from '../stores/overview'
 import { useSessionStore } from '../stores/session'
-import { STATUSES } from '../utils/status'
-import { formatTime, isStale, statusLabel } from '../utils/format'
+import { sectionCards, type EntityCounts } from '../utils/sectionCards'
+import { formatTime, isStale } from '../utils/format'
 import StatsCharts from '../components/StatsCharts.vue'
 
 const session = useSessionStore()
 const overview = useOverviewStore()
-
-type EntityCounts = {
-  total?: number
-  by_status?: Record<string, number>
-  ignored?: number
-  orphans?: number
-  raw_missing?: number
-  pending_ai?: number
-  generated?: number
-  assigned?: number
-}
-
-/** The duplicate group's own status vocabulary. */
-const DUPLICATION_STATUSES = ['pending', 'resolved', 'audited']
-
-const ENTITY_CARDS = [
-  {
-    entity: 'child',
-    label: 'Children',
-    to: '/registry/children',
-    statuses: STATUSES,
-  },
-  {
-    entity: 'family',
-    label: 'Families',
-    to: '/registry/families',
-    statuses: STATUSES,
-  },
-  {
-    entity: 'sponsor',
-    label: 'Sponsors',
-    to: '/registry/sponsors',
-    statuses: STATUSES,
-  },
-  {
-    entity: 'duplication',
-    label: 'Duplications',
-    to: '/registry/duplications',
-    statuses: DUPLICATION_STATUSES,
-  },
-] as const
 
 const counts = computed(
   () =>
     (overview.data?.entities ?? {}) as Record<string, EntityCounts | undefined>,
 )
 
-const allEmpty = computed(() =>
-  ENTITY_CARDS.every((card) => (counts.value[card.entity]?.total ?? 0) === 0),
-)
+const cards = computed(() => sectionCards(counts.value))
+
+const allEmpty = computed(() => cards.value.every((card) => card.total === 0))
 
 const revision = computed(() => overview.data?.data_revision ?? null)
 const stale = computed(() => isStale(revision.value))
@@ -71,13 +30,6 @@ const artifacts = computed(
 )
 /** Gift workflow counts; absent until the backend ships the block. */
 const gift = computed(() => overview.data?.gift_tracking ?? null)
-/** Rows not flagged ignore; duplications have no ignore concept. */
-function validCount(entity: string): number {
-  const entry = counts.value[entity]
-  if (!entry) return 0
-  if (entity === 'duplication') return entry.total ?? 0
-  return (entry.total ?? 0) - (entry.ignored ?? 0)
-}
 
 const seasonName = computed(() => session.season?.name ?? overview.season ?? '')
 
@@ -143,7 +95,7 @@ onUnmounted(() => overview.stopPolling())
 
       <div class="grid" data-testid="overview-cards" style="margin-top: 1rem">
         <RouterLink
-          v-for="card in ENTITY_CARDS"
+          v-for="card in cards"
           :key="card.entity"
           :to="card.to"
           class="card"
@@ -151,49 +103,35 @@ onUnmounted(() => overview.stopPolling())
         >
           <h2 style="margin-top: 0">{{ card.label }}</h2>
           <p style="font-size: 1.6rem; margin: 0">
-            {{ validCount(card.entity) }}
-            <span class="muted" style="font-size: 0.9rem">valid rows</span>
+            {{ card.valid }}
+            <span class="muted" style="font-size: 0.9rem">
+              valid {{ card.unit }}
+            </span>
           </p>
-          <p v-if="card.entity !== 'duplication'" class="muted" style="margin: 0">
-            {{ counts[card.entity]?.total ?? 0 }} total rows
+          <p
+            v-if="card.entity !== 'duplication'"
+            class="muted"
+            style="margin: 0"
+          >
+            {{ card.total }} total {{ card.unit }}
           </p>
           <ul style="list-style: none; padding: 0; margin: 0.5rem 0 0">
             <li
               v-for="status in card.statuses"
-              :key="status"
+              :key="status.key"
               style="display: flex; justify-content: space-between"
             >
               <span>
                 <span
                   class="badge"
-                  :class="`status-${status.replaceAll('_', '-')}`"
-                  >{{ statusLabel(status) }}</span
+                  :class="`status-${status.key.replaceAll('_', '-')}`"
+                  >{{ status.label }}</span
                 >
               </span>
-              <span>{{
-                counts[card.entity]?.by_status?.[status] ?? 0
-              }}</span>
+              <span>{{ status.count }}</span>
             </li>
           </ul>
-          <p class="muted" style="margin: 0.5rem 0 0">
-            <template v-if="card.entity === 'duplication'">
-              pending {{ counts.duplication?.by_status?.pending ?? 0 }} ·
-              resolved {{ counts.duplication?.by_status?.resolved ?? 0 }} ·
-              audited {{ counts.duplication?.by_status?.audited ?? 0 }}
-            </template>
-            <template v-else>
-              ignored {{ counts[card.entity]?.ignored ?? 0 }} ·
-              orphans {{ counts[card.entity]?.orphans ?? 0 }} ·
-              raw missing {{ counts[card.entity]?.raw_missing ?? 0 }}
-              <template v-if="card.entity === 'child'">
-                · pending AI {{ counts[card.entity]?.pending_ai ?? 0 }} · sheets
-                generated {{ counts[card.entity]?.generated ?? 0 }}
-              </template>
-              <template v-else>
-                · assigned {{ counts[card.entity]?.assigned ?? 0 }}
-              </template>
-            </template>
-          </p>
+          <p class="muted" style="margin: 0.5rem 0 0">{{ card.note }}</p>
         </RouterLink>
 
         <RouterLink
