@@ -91,6 +91,7 @@ const draftLoading = ref(false)
 const draftError = ref<string | null>(null)
 const saving = ref(false)
 const sending = ref(false)
+const regenerating = ref(false)
 const sendState = ref<'failed' | 'unknown' | null>(null)
 const sendError = ref<string | null>(null)
 // A physical-packet sponsor normally gets no email, so the send is
@@ -380,6 +381,46 @@ async function reloadDraft(): Promise<void> {
   if (selectedRow.value) await openEmail(selectedRow.value)
 }
 
+async function regenerateDraft(): Promise<void> {
+  const season = seasonName.value
+  const row = selectedRow.value
+  if (!season || !row || sending.value || regenerating.value) return
+  if (row.packets_dispatched || row.email_status === 'sent') return
+  const request = ++draftRequest
+  regenerating.value = true
+  draftError.value = null
+  try {
+    const refreshed = await draftDispatchEmails(season, {
+      sponsor_ids: [row.sponsor_id],
+      all: false,
+      overwrite: true,
+    })
+    if (request !== draftRequest) return
+    data.value = refreshed
+    const updated = await getDispatchDraft(season, row.sponsor_id)
+    if (request !== draftRequest) return
+    draft.value = updated
+    const refreshedRow = refreshed.rows.find(
+      (item) => item.sponsor_id === row.sponsor_id,
+    )
+    patchRow(row.sponsor_id, {
+      draft_version: updated.version,
+      draft_subject: updated.subject,
+      email_status: refreshedRow?.email_status ?? 'draft_edited',
+      email_error: null,
+    })
+  } catch (failure) {
+    if (request === draftRequest) {
+      draftError.value = failureMessage(
+        failure,
+        'Could not regenerate the draft.',
+      )
+    }
+  } finally {
+    regenerating.value = false
+  }
+}
+
 async function saveDraft(edit: DispatchDraftRequest): Promise<void> {
   const season = seasonName.value
   const current = draft.value
@@ -563,6 +604,7 @@ onUnmounted(() => {
       :error="draftError"
       :saving="saving"
       :sending="sending"
+      :regenerating="regenerating"
       :send-state="sendState"
       :send-error="sendError"
       :can-send="canSend"
@@ -570,6 +612,7 @@ onUnmounted(() => {
       @reload="reloadDraft"
       @save="saveDraft"
       @send="sendEmail"
+      @regenerate="regenerateDraft"
     />
     <PopupFrame
       :open="packetRow !== null"

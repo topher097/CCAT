@@ -717,6 +717,32 @@ async def build_sheets_zip(
     return output.getvalue(), f"{filename}.zip"
 
 
+def _packet_draft_conflict(row: dict[str, Any]) -> DispatchError:
+    """Build the conflict for a requested sponsor without a usable packet.
+
+    Args:
+        row: The sponsor's work-list row.
+
+    Returns:
+        The actionable conflict.
+    """
+    sponsor_id = int(row["sponsor_id"])
+    blockers = [str(value) for value in row.get("blockers") or []]
+    if "packet_changed" in blockers:
+        reason = "packet is out of date (packet_changed)"
+    elif "manifest_missing" in blockers:
+        reason = "packet manifest is missing (manifest_missing)"
+    else:
+        reason = "packet is missing or out of date"
+    return DispatchError(
+        CONFLICT,
+        f"sponsor {sponsor_id}'s {reason}; regenerate the sponsor packet,"
+        " then regenerate the draft",
+        sponsor_id=sponsor_id,
+        blockers=blockers,
+    )
+
+
 async def draft_sponsors(
     repo: SeasonStoreRepository,
     cfg: Config,
@@ -726,7 +752,11 @@ async def draft_sponsors(
 ) -> dict[str, Any]:
     """Render and store the email draft of one or more sponsors.
 
-    Drafting never sends and never stamps a sponsor.
+    Drafting never sends and never stamps a sponsor.  An explicitly
+    requested sponsor that cannot be drafted raises instead of returning
+    a work list that silently omits its draft.  A requested sponsor that
+    already has a draft is an acceptable skip when ``overwrite`` is
+    false; batch requests still skip unavailable sponsors silently.
 
     Args:
         repo: The season-bound repository.
@@ -738,23 +768,69 @@ async def draft_sponsors(
 
     Returns:
         The refreshed work list.
+
+    Raises:
+        DispatchError: ``NOT_FOUND`` when a requested sponsor has no
+            assigned children; ``CONFLICT`` when its packet is not
+            ready, its email was already sent or is being sent, or its
+            packet was already dispatched.
     """
     view = await list_rows(repo, cfg)
-    wanted = set(sponsor_ids) if sponsor_ids else None
+    requested = list(dict.fromkeys(sponsor_ids)) if sponsor_ids else []
+    wanted = set(requested) if requested else None
+    seen: set[int] = set()
+    skipped: dict[int, DispatchError] = {}
     for row in view["rows"]:
-        if wanted is not None and row["sponsor_id"] not in wanted:
+        sponsor_id = int(row["sponsor_id"])
+        if wanted is not None and sponsor_id not in wanted:
             continue
+        if wanted is not None:
+            seen.add(sponsor_id)
+            if not overwrite and row["draft_version"] is not None:
+                # Already drafted: not a failure.
+                continue
         if row["packet_status"] != "ready":
+            if wanted is not None:
+                skipped[sponsor_id] = _packet_draft_conflict(row)
             continue
         if row["email_status"] in ("sent", "sending"):
+            if wanted is not None:
+                if row["email_status"] == "sent":
+                    message = (
+                        f"sponsor {sponsor_id}'s email has already been sent;"
+                        " it cannot be redrafted"
+                    )
+                else:
+                    message = (
+                        f"sponsor {sponsor_id}'s email is currently being"
+                        " sent; wait for it to finish before redrafting"
+                    )
+                skipped[sponsor_id] = DispatchError(
+                    CONFLICT,
+                    message,
+                    sponsor_id=sponsor_id,
+                    email_status=row["email_status"],
+                )
             continue
-        manifest = read_manifest(cfg, row["sponsor_id"])
+        if row["packets_dispatched"]:
+            # A manual dispatch stamps the packet without an email existing.
+            if wanted is not None:
+                skipped[sponsor_id] = DispatchError(
+                    CONFLICT,
+                    f"sponsor {sponsor_id}'s packet was already dispatched;"
+                    " it cannot be redrafted",
+                    sponsor_id=sponsor_id,
+                )
+            continue
+        manifest = read_manifest(cfg, sponsor_id)
         if manifest is None:
+            if wanted is not None:
+                skipped[sponsor_id] = _packet_draft_conflict(row)
             continue
         if not overwrite and row["draft_version"] is not None:
             continue
         await repo.upsert_sponsor_draft(
-            row["sponsor_id"],
+            sponsor_id,
             subject=str(manifest.get("subject") or ""),
             body_html=_render_body(cfg, manifest, None),
             note=None,
@@ -764,6 +840,17 @@ async def draft_sponsors(
             build_id=str(manifest.get("build_id") or ""),
             actor=actor,
         )
+    if wanted is not None:
+        for sponsor_id in requested:
+            if sponsor_id not in seen:
+                raise DispatchError(
+                    NOT_FOUND,
+                    f"sponsor {sponsor_id} has no assigned children to draft",
+                    sponsor_id=sponsor_id,
+                )
+            error = skipped.get(sponsor_id)
+            if error is not None:
+                raise error
     return await list_rows(repo, cfg)
 
 

@@ -951,6 +951,281 @@ async def test_draft_edit_uses_if_match_and_rejects_stale_version(
     assert current.json()["subject"] == "Edited subject"
 
 
+async def test_overwrite_draft_regenerates_undispatched_sponsor(
+    app: FastAPI, client: Client
+) -> None:
+    """An overwrite re-renders a draft the sponsor has not dispatched.
+
+    Args:
+        app: The application under test.
+        client: The coordinator client.
+    """
+    await _seed_ready(app)
+    await _create_draft(client)
+    edited = await client.client.patch(
+        f"{BASE}/sponsors/1/draft",
+        json={"subject": "Manual edit"},
+        headers=client.headers() | {"If-Match": "1"},
+    )
+    assert edited.status_code == 200, edited.text
+
+    response = await client.client.post(
+        f"{BASE}/drafts",
+        json={"sponsor_ids": [1], "overwrite": True},
+        headers=client.headers(),
+    )
+
+    assert response.status_code == 200, response.text
+    draft = (await client.client.get(f"{BASE}/sponsors/1/draft")).json()
+    assert draft["version"] == 3
+    assert draft["subject"] == SUBJECT
+
+
+async def test_overwrite_draft_rejects_manually_dispatched_sponsor(
+    app: FastAPI, client: Client
+) -> None:
+    """A manual dispatch blocks regenerating the sponsor's draft.
+
+    Args:
+        app: The application under test.
+        client: The coordinator client.
+    """
+    await _seed_ready(app)
+    await _create_draft(client)
+    edited = await client.client.patch(
+        f"{BASE}/sponsors/1/draft",
+        json={"subject": "Manual edit"},
+        headers=client.headers() | {"If-Match": "1"},
+    )
+    assert edited.status_code == 200, edited.text
+    version = (await _store(app, "sponsor", "sponsor_id", 1))["_row_version"]
+    dispatched = await client.client.post(
+        "/api/v1/seasons/2026/manual-match/dispatch",
+        json={
+            "sponsor_id": 1,
+            "expected_versions": {"sponsor:1": version},
+        },
+        headers=client.headers(),
+    )
+    assert dispatched.status_code == 200, dispatched.text
+
+    response = await client.client.post(
+        f"{BASE}/drafts",
+        json={"sponsor_ids": [1], "overwrite": True},
+        headers=client.headers(),
+    )
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "conflict"
+    assert "already dispatched" in detail["message"]
+    draft = (await client.client.get(f"{BASE}/sponsors/1/draft")).json()
+    assert draft["version"] == 2
+    assert draft["subject"] == "Manual edit"
+
+
+@pytest.mark.parametrize("case", ["manifest_missing", "packet_changed"])
+async def test_requested_draft_with_unusable_packet_is_conflict(
+    app: FastAPI, client: Client, case: str
+) -> None:
+    """A requested sponsor with a missing/stale packet raises a conflict.
+
+    Args:
+        app: The application under test.
+        client: The coordinator client.
+        case: Whether the manifest is absent or predates the assignment.
+    """
+    await _seed_ready(app)
+    await _create_draft(client)
+    cfg = app.state.cfg
+    packet_dir = Path(cfg.storage.artifact_root) / "sponsor_packets" / "1"
+    if case == "manifest_missing":
+        (packet_dir / "manifest.json").unlink()
+    else:
+        assigned = child(
+            "child-1",
+            angel_id="1A",
+            family_id=1,
+            assigned_sponsor_id=1,
+            generated_info_sheet=True,
+        )
+        extra = child(
+            "child-2",
+            angel_id="1B",
+            family_id=1,
+            assigned_sponsor_id=1,
+            generated_info_sheet=True,
+        )
+        await _seed(
+            app,
+            children=[assigned, extra],
+            families=[family(1)],
+            sponsors=[sponsor(1, num_children=2)],
+        )
+
+    response = await client.client.post(
+        f"{BASE}/drafts",
+        json={"sponsor_ids": [1], "overwrite": True},
+        headers=client.headers(),
+    )
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "conflict"
+    assert detail["sponsor_id"] == 1
+    assert case in detail["message"]
+    draft = (await client.client.get(f"{BASE}/sponsors/1/draft")).json()
+    assert draft["version"] == 1
+
+
+async def test_requested_draft_without_assigned_children_is_not_found(
+    app: FastAPI, client: Client
+) -> None:
+    """A requested sponsor absent from the work list raises not-found.
+
+    Args:
+        app: The application under test.
+        client: The coordinator client.
+    """
+    await _seed_ready(app)
+    assigned = child(
+        "child-1",
+        angel_id="1A",
+        family_id=1,
+        assigned_sponsor_id=1,
+        generated_info_sheet=True,
+    )
+    await _seed(
+        app,
+        children=[assigned],
+        families=[family(1)],
+        sponsors=[sponsor(1, num_children=1), sponsor(2, num_children=1)],
+    )
+
+    response = await client.client.post(
+        f"{BASE}/drafts",
+        json={"sponsor_ids": [2]},
+        headers=client.headers(),
+    )
+
+    assert response.status_code == 404, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "not_found"
+    assert detail["sponsor_id"] == 2
+    assert detail["message"] == "sponsor 2 has no assigned children to draft"
+
+
+async def test_batch_draft_skips_missing_packet_without_raising(
+    app: FastAPI, client: Client
+) -> None:
+    """A batch draft still skips unavailable sponsors silently.
+
+    Args:
+        app: The application under test.
+        client: The coordinator client.
+    """
+    await _seed_ready(app)
+    ready = child(
+        "child-1",
+        angel_id="1A",
+        family_id=1,
+        assigned_sponsor_id=1,
+        generated_info_sheet=True,
+    )
+    unavailable = child(
+        "child-2",
+        angel_id="2A",
+        family_id=2,
+        assigned_sponsor_id=2,
+        generated_info_sheet=True,
+    )
+    await _seed(
+        app,
+        children=[ready, unavailable],
+        families=[family(1), family(2)],
+        sponsors=[sponsor(1, num_children=1), sponsor(2, num_children=1)],
+    )
+
+    response = await client.client.post(
+        f"{BASE}/drafts",
+        json={"all": True},
+        headers=client.headers(),
+    )
+
+    assert response.status_code == 200, response.text
+    rows = {row["sponsor_id"]: row for row in response.json()["rows"]}
+    assert rows[1]["draft_version"] == 1
+    assert rows[1]["email_status"] == "draft_ready"
+    assert rows[2]["packet_status"] == "missing"
+    assert rows[2]["draft_version"] is None
+
+
+async def test_requested_draft_succeeds_after_packet_restored(
+    app: FastAPI, client: Client
+) -> None:
+    """A requested sponsor drafts once its packet is usable again.
+
+    Args:
+        app: The application under test.
+        client: The coordinator client.
+    """
+    await _seed_ready(app)
+    await _create_draft(client)
+    cfg = app.state.cfg
+    packet_dir = Path(cfg.storage.artifact_root) / "sponsor_packets" / "1"
+    (packet_dir / "manifest.json").unlink()
+
+    blocked = await client.client.post(
+        f"{BASE}/drafts",
+        json={"sponsor_ids": [1], "overwrite": True},
+        headers=client.headers(),
+    )
+    assert blocked.status_code == 409, blocked.text
+
+    assigned = child(
+        "child-1",
+        angel_id="1A",
+        family_id=1,
+        assigned_sponsor_id=1,
+        generated_info_sheet=True,
+    )
+    _write_packet(app, 1, [assigned])
+
+    response = await client.client.post(
+        f"{BASE}/drafts",
+        json={"sponsor_ids": [1], "overwrite": True},
+        headers=client.headers(),
+    )
+
+    assert response.status_code == 200, response.text
+    draft = (await client.client.get(f"{BASE}/sponsors/1/draft")).json()
+    assert draft["version"] == 2
+    assert draft["subject"] == SUBJECT
+
+
+async def test_requested_existing_draft_without_overwrite_is_not_an_error(
+    app: FastAPI, client: Client
+) -> None:
+    """An already-drafted requested sponsor is an acceptable skip.
+
+    Args:
+        app: The application under test.
+        client: The coordinator client.
+    """
+    await _seed_ready(app)
+    await _create_draft(client)
+
+    response = await client.client.post(
+        f"{BASE}/drafts",
+        json={"sponsor_ids": [1]},
+        headers=client.headers(),
+    )
+
+    assert response.status_code == 200, response.text
+    row = response.json()["rows"][0]
+    assert row["draft_version"] == 1
+
+
 # ---------------------------------------------------------------------------
 # Successful send and preflight refusals.
 # ---------------------------------------------------------------------------

@@ -21,6 +21,7 @@ const props = defineProps<{
   error?: string | null
   saving?: boolean
   sending?: boolean
+  regenerating?: boolean
   sendState?: 'failed' | 'unknown' | null
   sendError?: string | null
   canSend: boolean
@@ -31,6 +32,7 @@ const emit = defineEmits<{
   reload: []
   save: [edit: DispatchDraftRequest]
   send: [edit: DispatchDraftRequest]
+  regenerate: []
 }>()
 
 const dialog = ref<HTMLDivElement | null>(null)
@@ -121,6 +123,16 @@ function onKeydown(event: KeyboardEvent): void {
 
 function save(): void {
   emit('save', { subject: subject.value, note: note.value })
+}
+
+function regenerate(): void {
+  if (
+    window.confirm(
+      'Regenerating discards manual edits to this draft. Continue?',
+    )
+  ) {
+    emit('regenerate')
+  }
 }
 
 function requestSend(): void {
@@ -259,6 +271,20 @@ function sizeLabel(bytes: number): string {
             @click="save"
           >
             {{ props.saving ? 'Saving…' : 'Save draft' }}
+          </button>
+          <button
+            v-if="
+              !readOnly &&
+              props.row &&
+              !props.row.packets_dispatched &&
+              props.row.email_status !== 'sent'
+            "
+            type="button"
+            data-testid="regenerate-draft"
+            :disabled="props.regenerating || props.sending || props.saving"
+            @click="regenerate"
+          >
+            {{ props.regenerating ? 'Regenerating…' : 'Regenerate draft' }}
           </button>
           <button type="button" :disabled="props.sending" @click="requestClose">
             {{ readOnly ? 'Close' : 'Cancel' }}
