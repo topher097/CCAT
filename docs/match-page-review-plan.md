@@ -32,6 +32,11 @@ sponsor picker merges the selected sponsor back in when a capacity filter
 hides it; unused `request` param dropped from `get_sponsors`. New test
 `merges a selected full sponsor back into the filtered picker`.
 
+Follow-ups (user-directed): hold filter chips refetch the pool — `writeUrl`
+never wrote `hold`, so the route watcher never fired (commit `e764a45`);
+sponsor picker simplified to one client-side search, availability defaults
+to has-capacity, include-full checkbox removed (commit `7d4e90c`).
+
 Review of the `/match` page: the manual matcher end to end —
 `frontend/src/views/MatchView.vue`, `frontend/src/api/manual-match.ts`,
 `src/ccat/api/routes/manual_match.py`, `src/ccat/services/db_manual_match.py`,
