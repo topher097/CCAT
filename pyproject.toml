@@ -38,6 +38,7 @@ dependencies = [
     "uvicorn>=0.54.0",
     "twilio>=9.13.0",
     "pyotp>=2.12.2",
+    "cloudpathlib[s3]>=0.21.0",
 ]
 
 [project.scripts]
@@ -120,6 +121,10 @@ rules = { import-not-found = "ignore" }
 # plain `pytest`, `just test`, pre-commit and agents all get it for free.
 # Override the worker count on the command line, e.g. `pytest -n 4`.
 addopts = "-n auto"
+# Live-service tests: skipped unless their service env vars are set.
+markers = [
+    "integration: needs a live external service (rustfs S3); skipped without env",
+]
 # API tests are async (pytest-asyncio auto-detects tests + async
 # fixtures).  Every other suite is synchronous (asyncio.run inside the
 # test body) and unaffected.
