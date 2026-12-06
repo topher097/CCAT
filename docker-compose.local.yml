@@ -45,17 +45,24 @@ services:
       # the relative `output/...` path in the container is this dir.
       - ./output:/app/output
       - ./data:/app/data:ro
+      # Base dropped ccat-artifacts (deployed lanes use S3); local mode
+      # still writes /artifacts — keep it persistent here.
+      - ccat-local-artifacts:/artifacts
     logging: *logging
 
   worker:
     environment:
       CCAT_DATABASE_URL: postgresql+asyncpg://ccat:${POSTGRES_PASSWORD:-ccat-dev}@postgres:5432/ccat
+    volumes:
+      - ccat-local-artifacts:/artifacts
 
   # Second API lane: same local DSN as `api` (the base file leaves the
   # DSN to the deployed Dokploy environment).
   api-b:
     environment:
       CCAT_DATABASE_URL: postgresql+asyncpg://ccat:${POSTGRES_PASSWORD:-ccat-dev}@postgres:5432/ccat
+    volumes:
+      - ccat-local-artifacts:/artifacts
 
   db-upgrade:
     depends_on:
@@ -123,5 +130,6 @@ services:
 
 volumes:
   ccat-pg-data:
+  ccat-local-artifacts:
   caddy-data:
   caddy-config:
