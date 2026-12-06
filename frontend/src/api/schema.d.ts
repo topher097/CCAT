@@ -2378,7 +2378,6 @@ export interface paths {
          * @description List the sponsor picker with capacity.
          *
          *     Args:
-         *         request: The current request.
          *         repo: The season-bound repository.
          *         page: The 1-based page number.
          *         page_size: The page size (1-200).

@@ -10419,7 +10419,7 @@
     },
     "/api/v1/seasons/{season}/manual-match/sponsors": {
       "get": {
-        "description": "List the sponsor picker with capacity.\n\nArgs:\n    request: The current request.\n    repo: The season-bound repository.\n    page: The 1-based page number.\n    page_size: The page size (1-200).\n    q: Free text over name, organization, and email.\n    affiliation: The exact sponsor type filter.\n    has_capacity: True for sponsors with room, False for full ones.\n\nReturns:\n    The sponsor page.",
+        "description": "List the sponsor picker with capacity.\n\nArgs:\n    repo: The season-bound repository.\n    page: The 1-based page number.\n    page_size: The page size (1-200).\n    q: Free text over name, organization, and email.\n    affiliation: The exact sponsor type filter.\n    has_capacity: True for sponsors with room, False for full ones.\n\nReturns:\n    The sponsor page.",
         "operationId": "get_sponsors_api_v1_seasons__season__manual_match_sponsors_get",
         "parameters": [
           {
