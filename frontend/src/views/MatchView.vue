@@ -359,6 +359,7 @@ function readUrl(): void {
   assignment.value = String(
     route.query.assignment ?? 'unassigned',
   ) as AssignmentState | 'any'
+  hold.value = String(route.query.hold ?? 'not_held') as 'any' | 'held' | 'not_held'
   childGender.value = String(route.query.child_gender ?? 'any')
   ageMin.value = String(route.query.age_min ?? '')
   ageMax.value = String(route.query.age_max ?? '')
@@ -392,6 +393,7 @@ function writeUrl(): void {
   const next: Record<string, string> = {}
   if (q.value) next.q = q.value
   if (assignment.value !== 'unassigned') next.assignment = assignment.value
+  if (hold.value !== 'not_held') next.hold = hold.value
   if (childGender.value !== 'any') next.child_gender = childGender.value
   if (ageMin.value !== '') next.age_min = ageMin.value
   if (ageMax.value !== '') next.age_max = ageMax.value

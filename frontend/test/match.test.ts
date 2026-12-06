@@ -294,6 +294,68 @@ describe('match page', () => {
     expect(router.currentRoute.value.query.sponsor_id).toBe('42')
   })
 
+  it('refetches the pool when the hold filter changes', async () => {
+    const { wrapper, router, fetchMock } = await mountPage([
+      poolHandler(() => pool([family()])),
+      sponsorsHandler([sponsor()]),
+    ])
+
+    const holdParam = () => {
+      const last = poolCalls(fetchMock).at(-1)!
+      return new URL(String(last[0]), 'http://localhost').searchParams.get(
+        'hold',
+      )
+    }
+    expect(holdParam()).toBe('not_held')
+
+    const holdChip = (text: string) =>
+      wrapper
+        .get('[aria-label="Hold filter"]')
+        .findAll('button.chip')
+        .find((button) => button.text() === text)!
+
+    await holdChip('held').trigger('click')
+    await flushPromises()
+    expect(holdParam()).toBe('held')
+    expect(router.currentRoute.value.query.hold).toBe('held')
+
+    await holdChip('any').trigger('click')
+    await flushPromises()
+    expect(holdParam()).toBe('any')
+
+    // Back to the default: the param leaves the URL and the pool refetches.
+    await holdChip('not held').trigger('click')
+    await flushPromises()
+    expect(holdParam()).toBe('not_held')
+    expect(router.currentRoute.value.query.hold).toBeUndefined()
+  })
+
+  it('shows the empty state when the hold filter matches nothing', async () => {
+    // No families are held anywhere: 'held' returns an empty page.
+    const { wrapper, fetchMock } = await mountPage([
+      poolHandler((url) =>
+        pool(
+          new URL(url, 'http://localhost').searchParams.get('hold') === 'held'
+            ? []
+            : [family()],
+        ),
+      ),
+      sponsorsHandler([sponsor()]),
+    ])
+
+    await findChip(wrapper, 'held').trigger('click')
+    await flushPromises()
+
+    const last = poolCalls(fetchMock).at(-1)!
+    expect(
+      new URL(String(last[0]), 'http://localhost').searchParams.get('hold'),
+    ).toBe('held')
+    expect(wrapper.text()).toContain('No families match these filters.')
+    expect(wrapper.get('[data-testid="pool-total"]').text()).toBe(
+      '0 families',
+    )
+  })
+
   it('selects every selectable child from the card select-all control', async () => {
     const third = child({
       zite_record_id: '7C',
