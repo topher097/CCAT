@@ -51,7 +51,6 @@ x-app-env: &app-env
 
 # State lives on named volumes; the repo/seed config files are read-only.
 x-app-volumes: &app-volumes
-  - ccat-artifacts:/artifacts
   - ccat-logs:/logs
   # The live config is a regular file on a writable volume: the admin
   # Settings tab rewrites it (a rename onto a bind mount fails with EBUSY),
@@ -196,7 +195,6 @@ services:
     logging: *logging
 
 volumes:
-  ccat-artifacts:
   ccat-logs:
   ccat-config:
   opencode-data:

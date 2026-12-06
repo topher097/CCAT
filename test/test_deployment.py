@@ -132,7 +132,6 @@ def test_compose_deployed_services_are_blue_green_ready() -> None:
 def test_compose_volumes_and_ingress_split() -> None:
     """Base volumes are app state; ports and local services stay local."""
     for volume in (
-        "ccat-artifacts:",
         "ccat-logs:",
         "ccat-config:",
         "opencode-data:",
