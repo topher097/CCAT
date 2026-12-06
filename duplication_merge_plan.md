@@ -3,14 +3,17 @@
 Status: implemented. Branch `feature/duplication-merge-current`, off `main`
 (`9e14478`), in the main worktree (no separate worktree).
 
-Update (`feature/duplication-resolve-single-survivor`): when every
-member but one is decided (*Ignore* / *Not duplicate*), the merged
-column no longer carries values — the page hides the column and reads
-**Mark resolved**, the surviving entry is finalized as its stored row
-stands, and a first audit that still carries values or a sponsor pick
-is refused with `409`. See `duplication_resolve_plan.md`. The merge
-below remains in force for groups with two or more undecided
-submissions and for single-member groups.
+Update (branch `feature/duplication-merge-or-resolve`, planned in
+`docs/duplication-merge-or-resolve-plan.md`): the column stays available
+while a multi-member group is pending — no recorded state row — even
+when every member but one is decided (*Ignore* / *Not duplicate*). The
+auditor chooses per audit: *Save and mark audited* carries the merged
+values and records `audited`; *Mark resolved* finalizes the surviving
+entry as its stored row stands, carries no values and records
+`resolved`, after which the resolve-only view persists and a re-audit
+refuses carried values. A still-pending group refuses values onto an
+audited target row. See `duplication_resolve_plan.md`. The merge below
+remains in force.
 
 ## 1. The problem
 

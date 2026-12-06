@@ -52,16 +52,16 @@ yet recorded audited (`db_duplications.py:873–887`). Relax it to allow
 values while the group is pending, provided the target row itself is not
 audited; keep every audited-row refusal.
 
-- [ ] Replace the pending-group value refusal with a target-row-status
+- [x] Replace the pending-group value refusal with a target-row-status
       check: values allowed iff target row `status != "audited"`.
-- [ ] Keep refusal for recorded-`resolved` groups (Round 2 guard).
-- [ ] Keep refusal for audited targets, incl. dispatched+audited
+- [x] Keep refusal for recorded-`resolved` groups (Round 2 guard).
+- [x] Keep refusal for audited targets, incl. dispatched+audited
       (`:981–990`) and the dispatched child lock (`:965–980`).
-- [ ] `record_duplication_state` records `audited` when the audit
+- [x] `record_duplication_state` records `audited` when the audit
       carried values, `resolved` when it did not (keeps Round 2's
       resolve-view persistence for resolve-only groups; merged groups
       read as fully adjudicated, consistent with single-member audits).
-- [ ] Tests: values + decided members + non-audited target → written;
+- [x] Tests: values + decided members + non-audited target → written;
       audited target → 409; recorded-resolved re-audit with values →
       409; resolve-only body → no values written, state `resolved`.
 
@@ -71,12 +71,12 @@ audited; keep every audited-row refusal.
 (`DuplicationDetailView.vue:111–117`), hiding the column the moment one
 member is decided — even before the group is finalized.
 
-- [ ] Gate on the **recorded** group status instead: column/Save
+- [x] Gate on the **recorded** group status instead: column/Save
       available while `detail.status` is pending; removed when the group
       is recorded `resolved` or `audited` (Round 2 view persists).
-- [ ] `columnWritable` / `writesColumn` / `performAudit` follow the same
+- [x] `columnWritable` / `writesColumn` / `performAudit` follow the same
       recorded-status trigger (`:171–177`, `:736–737`, `:676–679`).
-- [ ] Keep the two-button choice visible while pending: Save (merge
+- [x] Keep the two-button choice visible while pending: Save (merge
       here) and Mark resolved (resolve only) — labels unchanged unless
       review says otherwise.
 - [ ] Tests: column renders and Save body carries values when one member
@@ -89,29 +89,29 @@ Manual groups have no survivor, so the column is blank and `save()`
 no-ops until the auditor picks a sponsor number — and picking does not
 seed the draft until reload.
 
-- [ ] `pickSponsor` calls `seedDraft()` after rebinding
+- [x] `pickSponsor` calls `seedDraft()` after rebinding
       (`:421–428`), so cells fill immediately.
-- [ ] Fallback bind for unbound pending groups: `preferredMember`
+- [x] Fallback bind for unbound pending groups: `preferredMember`
       falls back to the first member (`:119–121`), guarded to pending
       groups so resolved groups are unaffected.
-- [ ] Test fixture: manual-group payload with `survivor: false` on all
+- [x] Test fixture: manual-group payload with `survivor: false` on all
       members (existing fixtures hardcode `survivor: true`,
       `frontend/test/duplications.test.ts:41–55`) covering blank-column
       and bound-column states.
 
 ## Ticket 4 — Reconcile and docs
 
-- [ ] `npm run gen:api` if any route DTO changed (expected: none).
-- [ ] `audit_architecture.md` §10.5.2/§10.5.6: document the two-mode
+- [x] `npm run gen:api` if any route DTO changed (expected: none).
+- [x] `audit_architecture.md` §10.5.2/§10.5.6: document the two-mode
       choice and the values-carried ⇒ `audited` recording rule.
-- [ ] `duplication_resolve_plan.md` §7 open item: mark addressed, link
+- [x] `duplication_resolve_plan.md` §7 open item: mark addressed, link
       this plan.
-- [ ] `pre-commit run ruff-format --all-files`, `ruff`, `ty`.
+- [x] `pre-commit run ruff-format --all-files`, `ruff`, `ty`.
 
 ## Ticket 5 — Verify
 
-- [ ] `pytest` (full suite, xdist) green.
-- [ ] `cd frontend && npx vitest run` green; `npm run build` clean.
+- [x] `pytest` (full suite, xdist) green.
+- [x] `cd frontend && npx vitest run` green; `npm run build` clean.
 - [ ] Live smoke on the running stack: group `edb966b5ebbb548e` —
       un-audit sponsor 34 (admin PATCH `status=new`), pick 34 in the
       group, decide 99 = Ignore, edit Current cells, Save; verify
@@ -133,3 +133,16 @@ seed the draft until reload.
   view). Intentional: a values-carried merge is a full adjudication.
 - Legacy groups recorded `audited` by Round 2 keep today's read-only
   column view — no migration needed.
+
+## Implementation notes (as built)
+
+- Recorded-state marker in the frontend is `detail.audited_at != null`:
+  the API's `status` is *derived* (one undecided survivor reads
+  `resolved` before any audit), so it cannot distinguish a pending
+  group from a recorded-resolved one.
+- Recorded-`audited` groups keep the read-only column view
+  (duplication_resolve_plan.md §8 legacy behavior) instead of hiding it.
+- The pending one-survivor dialog carries the two-mode choice:
+  **Save and mark audited** (values + pick → `audited`) vs **Mark
+  resolved without saving** (value-free → `resolved`); a clean draft
+  Mark resolved stays resolve-only.

@@ -129,6 +129,12 @@ there is now a pure preview. Tightening it (read-only as soon as any
 member is decided) would exceed the requested trigger and is left
 untouched.
 
+**Status:** addressed by `docs/duplication-merge-or-resolve-plan.md`
+(branch `feature/duplication-merge-or-resolve`). The column now stays
+available on a pending group until a recorded state row exists — even
+with one survivor left — and a value-carrying audit records `audited`;
+a value-free audit records `resolved` as before.
+
 ## 8. Round 2 — the resolved view must persist after "Mark resolved"
 
 Owner report: after clicking **Mark resolved** the view reverts — the
