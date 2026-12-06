@@ -39,6 +39,7 @@ from ccat.audit.store import (
     merge_owned_fields,
     normalize_row,
 )
+from ccat import storage
 from ccat.db.artifacts import artifact_root, register_file
 from ccat.db.uow import UnitOfWork
 from ccat.match import (
@@ -1563,26 +1564,32 @@ async def match(
         csv_path = ""
         if report is not None:
             try:
-                root = artifact_root(cfg)
-                target = root / "match" / f"match_report_{commit.run_id}.csv"
-                target.parent.mkdir(parents=True, exist_ok=True)
-                pl.DataFrame(
-                    report,
-                    schema={
-                        "kind": pl.String,
-                        "ref": pl.String,
-                        "reason": pl.String,
-                    },
-                ).write_csv(target)
-                await register_file(
-                    repo,
-                    "csv_export",
-                    target,
-                    actor,
-                    meta={"match_run_id": commit.run_id},
-                    root=root,
+                rel = f"match/match_report_{commit.run_id}.csv"
+                with storage.scratch(prefix="ccat-match-") as scratch:
+                    root = scratch if storage.s3_mode() else artifact_root(cfg)
+                    target = root / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    pl.DataFrame(
+                        report,
+                        schema={
+                            "kind": pl.String,
+                            "ref": pl.String,
+                            "reason": pl.String,
+                        },
+                    ).write_csv(target)
+                    await register_file(
+                        repo,
+                        "csv_export",
+                        target,
+                        actor,
+                        meta={"match_run_id": commit.run_id},
+                        root=root,
+                    )
+                csv_path = (
+                    str(storage.resolve(rel))
+                    if storage.s3_mode()
+                    else str(target)
                 )
-                csv_path = str(target)
             except Exception as error:  # noqa: BLE001 - explicit partial
                 logger.error("match CSV artifact failed: %s", error)
                 csv_export_ok = False

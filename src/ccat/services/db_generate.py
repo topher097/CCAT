@@ -41,7 +41,6 @@ import json
 import logging
 import os
 import shutil
-import tempfile
 import threading
 import time
 import uuid
@@ -53,6 +52,7 @@ import polars as pl
 from jinja2 import Environment
 from pypdf import PdfReader, PdfWriter
 
+from ccat import storage
 from ccat.audit.store import (
     STATUS_AUDITED,
     build_final_frame,
@@ -376,13 +376,28 @@ def _pdf_valid(path: Path) -> bool:
         return False
 
 
+def _sheet_rel(cfg: "Config", angel_id: str, location: str) -> str:
+    """Root-relative key of one angel's generated sheet (§9.5).
+
+    Args:
+        cfg: Pipeline configuration (season).
+        angel_id: The child's angel id.
+        location: The canonical pickup-location bucket.
+
+    Returns:
+        ``child_sheets/<location>/AT<season>_<angel_id>.pdf``.
+    """
+    return f"child_sheets/{location}/AT{cfg.season}_{angel_id}.pdf"
+
+
 def _sheet_path(
     root: Path, cfg: "Config", angel_id: str, location: str
 ) -> Path:
-    """Artifact-root path of one angel's generated sheet (§9.5).
+    """Local path of one angel's sheet under the publish root (§9.5).
 
     Args:
-        root: The artifact root.
+        root: The local publish root (the artifact root in local mode, a
+            scratch directory in S3 mode).
         cfg: Pipeline configuration (season).
         angel_id: The child's angel id.
         location: The canonical pickup-location bucket.
@@ -390,7 +405,57 @@ def _sheet_path(
     Returns:
         ``<root>/child_sheets/<location>/AT<season>_<angel_id>.pdf``.
     """
-    return root / "child_sheets" / location / f"AT{cfg.season}_{angel_id}.pdf"
+    return root / _sheet_rel(cfg, angel_id, location)
+
+
+def _publish_root(cfg: "Config", scratch: Path) -> Path:
+    """Local directory whose layout mirrors root-relative artifact keys.
+
+    Args:
+        cfg: Pipeline configuration.
+        scratch: A local scratch directory.
+
+    Returns:
+        The scratch directory in S3 mode (files are uploaded when
+        registered) or the configured artifact root in local mode.
+    """
+    if storage.s3_mode():
+        return scratch
+    return artifact_root(cfg)
+
+
+def _artifact_exists(cfg: "Config", root: Path, rel: str) -> bool:
+    """Whether one root-relative artifact key already exists.
+
+    Args:
+        cfg: Pipeline configuration.
+        root: The local publish root.
+        rel: The root-relative key.
+
+    Returns:
+        True when the file/object exists.
+    """
+    if storage.s3_mode():
+        target = storage.resolve(rel, local_root=cfg.storage.artifact_root)
+        return target.is_file()
+    return (root / rel).is_file()
+
+
+def _read_artifact(cfg: "Config", root: Path, rel: str) -> bytes:
+    """Read one root-relative artifact's bytes.
+
+    Args:
+        cfg: Pipeline configuration.
+        root: The local publish root.
+        rel: The root-relative key.
+
+    Returns:
+        The file's bytes.
+    """
+    if storage.s3_mode():
+        target = storage.resolve(rel, local_root=cfg.storage.artifact_root)
+        return target.read_bytes()
+    return (root / rel).read_bytes()
 
 
 def _outcome(
@@ -413,7 +478,7 @@ def _outcome(
         template_file: The py3o ``.ott`` template.
         cfg: Pipeline configuration.
         spec: The ``info_sheet`` config section.
-        root: The artifact root.
+        root: The local publish root.
         workspace: This worker's scratch directory (with its
             ``lo_profile``).
         stop: The cooperative stop event.
@@ -460,8 +525,7 @@ def _outcome(
                 " reopened output must contain at least one page)"
             )
         final_path = _sheet_path(root, cfg, angel_id, location)
-        final_path.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(pdf_path, final_path)
+        storage.upload_atomic(pdf_path, final_path)
         return "ok", row, stem, final_path, None
     except InfoSheetCancelledError as error:
         return "cancelled", row, stem, None, error
@@ -483,7 +547,7 @@ def _sponsors_missing_sheets(
     have no sheet and do not block their sponsor.
 
     Args:
-        root: The artifact root.
+        root: The local publish root.
         cfg: Pipeline configuration.
         child_frame: Eligible child frame.
         family_frame: Eligible family frame.
@@ -514,8 +578,7 @@ def _sponsors_missing_sheets(
                 row.get("status"),
             )
             continue
-        sheet = _sheet_path(
-            root,
+        rel = _sheet_rel(
             cfg,
             str(row["angel_id"]),
             canonical_location(
@@ -524,7 +587,7 @@ def _sponsors_missing_sheets(
             )
             or "unknown",
         )
-        if not sheet.is_file():
+        if not _artifact_exists(cfg, root, rel):
             missing_by_sponsor.setdefault(int(owner), []).append(
                 str(row["angel_id"])
             )
@@ -651,7 +714,7 @@ def _merge_sheets_pdf(
     """Combine the angel sheets into one packet PDF (§13b).
 
     Args:
-        root: The artifact root (sheet lookup).
+        root: The local publish root (sheet lookup).
         cfg: Pipeline configuration.
         packet_dir: Destination directory (created by the caller).
         sponsor_id: The sponsor's ID (names the PDF).
@@ -661,22 +724,33 @@ def _merge_sheets_pdf(
         A tuple of (the written PDF path, angel ids whose sheet was
         missing and therefore contributed no pages).
     """
-    writer = PdfWriter()
+    present: list[tuple[dict[str, Any], str]] = []
     missing: list[str] = []
     for angel in angels:
-        sheet = _sheet_path(
-            root, cfg, str(angel["angel_id"]), str(angel["location"])
-        )
-        if sheet.is_file():
-            writer.append(str(sheet), outline_item=f"Angel {angel['angel_id']}")
+        rel = _sheet_rel(cfg, str(angel["angel_id"]), str(angel["location"]))
+        if _artifact_exists(cfg, root, rel):
+            present.append((angel, rel))
         else:
             missing.append(str(angel["angel_id"]))
             logger.warning(
                 "child information sheet not found for angel %s (%s);"
                 " the combined PDF skips its pages",
                 angel["angel_id"],
-                sheet,
+                storage.resolve(rel, local_root=cfg.storage.artifact_root),
             )
+    if storage.s3_mode():
+        local_sheets = storage.download_many(
+            [
+                storage.resolve(rel, local_root=cfg.storage.artifact_root)
+                for _, rel in present
+            ],
+            packet_dir / "_sheets",
+        )
+    else:
+        local_sheets = [root / rel for _, rel in present]
+    writer = PdfWriter()
+    for (angel, _rel), sheet in zip(present, local_sheets, strict=True):
+        writer.append(str(sheet), outline_item=f"Angel {angel['angel_id']}")
     pdf_path = packet_dir / (
         f"Sponsor {sponsor_id} - Child Information {cfg.season}.pdf"
     )
@@ -836,7 +910,7 @@ def _build_packet_batch(
     registering it as a ``sponsor_packet_manual`` artifact.
 
     Args:
-        root: The artifact root.
+        root: The local publish root.
         cfg: Pipeline configuration.
         packets: Packet payloads from :func:`_sponsors_with_angels`.
         overwrite: Regenerate packet files that already exist.
@@ -865,7 +939,8 @@ def _build_packet_batch(
     files: list[tuple[Path, str, dict[str, Any]]] = []
     skipped = 0
     for packet in packets:
-        packet_dir = root / "sponsor_packets" / str(packet["sponsor_id"])
+        packet_key = f"sponsor_packets/{packet['sponsor_id']}"
+        packet_dir = root / packet_key
         html_path = packet_dir / (
             f"{spec.filename_prefix}_{packet['sponsor_id']}.html"
         )
@@ -873,12 +948,12 @@ def _build_packet_batch(
             f"Sponsor {packet['sponsor_id']} - Child Information"
             f" {cfg.season}.pdf"
         )
-        sheets_pdf_path = packet_dir / sheets_pdf_name
         manifest_path = packet_dir / "manifest.json"
+        html_key = f"{packet_key}/{html_path.name}"
         complete = (
-            html_path.exists()
-            and sheets_pdf_path.exists()
-            and manifest_path.exists()
+            _artifact_exists(cfg, root, html_key)
+            and _artifact_exists(cfg, root, f"{packet_key}/{sheets_pdf_name}")
+            and _artifact_exists(cfg, root, f"{packet_key}/manifest.json")
         )
         if not overwrite and complete:
             logger.info(
@@ -888,9 +963,9 @@ def _build_packet_batch(
             skipped += 1
             continue
         _require_writable_packet_dir(packet_dir)
-        if html_path.exists():
+        if _artifact_exists(cfg, root, html_key):
             manual = packet_dir / f"{html_path.stem}.manual.html"
-            _write_atomic(manual, html_path.read_bytes())
+            _write_atomic(manual, _read_artifact(cfg, root, html_key))
             files.append(
                 (
                     manual,
@@ -1235,97 +1310,94 @@ async def generate(
                 logger.info("test mode: generating one info sheet only")
             total = len(rows)
             progress("sheets", total=total)
-            root = artifact_root(cfg)
-            sheets_dir = root / "child_sheets"
-            sheets_dir.mkdir(parents=True, exist_ok=True)
-            # Scratch lives under the artifact root so the final atomic
-            # rename never crosses a filesystem (plan §6.3).
-            scratch = Path(tempfile.mkdtemp(prefix="scratch_", dir=sheets_dir))
             stop = threading.Event()
             workspaces: dict[int, Path] = {}
             workspace_lock = threading.Lock()
+            with storage.scratch(prefix="ccat-sheets-") as scratch:
+                root = _publish_root(cfg, scratch)
 
-            def _workspace() -> Path:
-                """One ODT scratch dir + LO profile per worker thread."""
-                ident = threading.get_ident()
-                with workspace_lock:
-                    path = workspaces.get(ident)
-                    if path is None:
-                        path = scratch / f"worker{len(workspaces)}"
-                        (path / "lo_profile").mkdir(parents=True)
-                        workspaces[ident] = path
-                    return path
+                def _workspace() -> Path:
+                    """One ODT scratch dir + LO profile per worker thread."""
+                    ident = threading.get_ident()
+                    with workspace_lock:
+                        path = workspaces.get(ident)
+                        if path is None:
+                            path = scratch / f"worker{len(workspaces)}"
+                            (path / "lo_profile").mkdir(parents=True)
+                            workspaces[ident] = path
+                        return path
 
-            def run_one(row: dict[str, Any]) -> Any:
-                """Bind one row to its per-thread workspace."""
-                workspace = _workspace()
-                return _outcome(
-                    row, template_file, cfg, spec, root, workspace, stop
-                )
+                def run_one(row: dict[str, Any]) -> Any:
+                    """Bind one row to its per-thread workspace."""
+                    workspace = _workspace()
+                    return _outcome(
+                        row, template_file, cfg, spec, root, workspace, stop
+                    )
 
-            loop = asyncio.get_running_loop()
-            pool = ThreadPoolExecutor(max_workers=min(workers, len(rows)))
-            by_id = {str(row.get("zite_record_id")): row for row in child_rows}
-            completed = 0
-            cancel_error: JobCancelRequested | None = None
-            try:
-                futures = [
-                    loop.run_in_executor(pool, run_one, row) for row in rows
-                ]
-                for coro in asyncio.as_completed(futures):
-                    outcome, row, stem, placed, error = await coro
-                    if outcome == "cancelled":
-                        continue
-                    if outcome == "failed":
-                        failed.append(stem)
-                        logger.error(
-                            "info sheet generation failed for %s: %s",
-                            stem,
-                            error,
+                loop = asyncio.get_running_loop()
+                pool = ThreadPoolExecutor(max_workers=min(workers, len(rows)))
+                by_id = {
+                    str(row.get("zite_record_id")): row for row in child_rows
+                }
+                completed = 0
+                cancel_error: JobCancelRequested | None = None
+                try:
+                    futures = [
+                        loop.run_in_executor(pool, run_one, row) for row in rows
+                    ]
+                    for coro in asyncio.as_completed(futures):
+                        outcome, row, stem, placed, error = await coro
+                        if outcome == "cancelled":
+                            continue
+                        if outcome == "failed":
+                            failed.append(stem)
+                            logger.error(
+                                "info sheet generation failed for %s: %s",
+                                stem,
+                                error,
+                            )
+                            continue
+                        record_id = str(row["zite_record_id"])
+                        await register_file(
+                            repo,
+                            "child_sheet",
+                            placed,
+                            actor,
+                            meta={
+                                "zite_record_id": record_id,
+                                "angel_id": row["angel_id"],
+                                "sponsor_id": row.get("assigned_sponsor_id"),
+                            },
+                            root=root,
                         )
-                        continue
-                    record_id = str(row["zite_record_id"])
-                    await register_file(
-                        repo,
-                        "child_sheet",
-                        placed,
-                        actor,
-                        meta={
-                            "zite_record_id": record_id,
-                            "angel_id": row["angel_id"],
-                            "sponsor_id": row.get("assigned_sponsor_id"),
-                        },
-                        root=root,
-                    )
-                    # Per-item marker commit (D20): the marker persists
-                    # only after the validated file is in place.
-                    target = by_id[record_id]
-                    target["generated_info_sheet"] = True
-                    await repo.commit_finals(
-                        "generate", "child", child_rows, actor
-                    )
-                    child_rows = await repo.final_rows("child")
-                    by_id = {
-                        str(row.get("zite_record_id")): row
-                        for row in child_rows
-                    }
-                    generated.append(stem)
-                    completed += 1
-                    progress("sheets", completed=completed, total=total)
-                    try:
-                        cancel()
-                    except JobCancelRequested as requested:
-                        # Stop the workers (LibreOffice process groups
-                        # are terminated within the poll interval) and
-                        # keep draining; completed items stay committed
-                        # (§6.2).
-                        cancel_error = requested
-                        stop.set()
-            finally:
-                pool.shutdown(wait=True)
-                shutil.rmtree(scratch, ignore_errors=True)
-            if cancel_error is not None:
-                raise cancel_error
+                        # Per-item marker commit (D20): the marker persists
+                        # only after the validated file is in place.
+                        target = by_id[record_id]
+                        target["generated_info_sheet"] = True
+                        await repo.commit_finals(
+                            "generate", "child", child_rows, actor
+                        )
+                        child_rows = await repo.final_rows("child")
+                        by_id = {
+                            str(row.get("zite_record_id")): row
+                            for row in child_rows
+                        }
+                        generated.append(stem)
+                        completed += 1
+                        progress("sheets", completed=completed, total=total)
+                        try:
+                            cancel()
+                        except JobCancelRequested as requested:
+                            # Stop the workers (LibreOffice process groups
+                            # are terminated within the poll interval) and
+                            # keep draining; completed items stay committed
+                            # (§6.2).
+                            cancel_error = requested
+                            stop.set()
+                finally:
+                    pool.shutdown(wait=True)
+                if cancel_error is not None:
+                    raise cancel_error
 
         packets_built = 0
         packets_skipped = 0
@@ -1337,52 +1409,60 @@ async def generate(
             logger.info("sheets-only run: skipping sponsor packet generation")
         else:
             progress("packets")
-            root = artifact_root(cfg)
-            child_frame = _eligible_frame("child", child_rows)
-            family_frame = _eligible_frame("family", family_rows)
-            sponsor_frame = _eligible_frame("sponsor", sponsor_rows)
-            # Missing audited-child sheets block only that sponsor. An
-            # unaudited assigned child is expected to have no sheet.
-            packets_blocked = _sponsors_missing_sheets(
-                root, cfg, child_frame, family_frame, sponsor
-            )
-            packets = _sponsors_with_angels(
-                cfg,
-                sponsor_frame,
-                child_frame,
-                family_frame,
-                sponsor_id=sponsor,
-            )
-            if packets_blocked:
-                blocked_ids = {
-                    int(item["sponsor_id"]) for item in packets_blocked
-                }
-                packets = [
-                    packet
-                    for packet in packets
-                    if int(packet["sponsor_id"]) not in blocked_ids
-                ]
-                for item in packets_blocked:
-                    logger.warning(
-                        "skipping sponsor %s: no info sheet for angel(s) %s",
-                        item["sponsor_id"],
-                        item["angel_ids"],
-                    )
-            files, packets_skipped, packets_failed = await asyncio.to_thread(
-                _build_packets, root, cfg, packets, overwrite
-            )
-            packets_built = len(packets) - packets_skipped - len(packets_failed)
-            cancel()
-            for path, kind, meta in files:
-                await register_file(
-                    repo, kind, path, actor, meta=meta, root=root
+            with storage.scratch(prefix="ccat-packets-") as scratch:
+                root = _publish_root(cfg, scratch)
+                child_frame = _eligible_frame("child", child_rows)
+                family_frame = _eligible_frame("family", family_rows)
+                sponsor_frame = _eligible_frame("sponsor", sponsor_rows)
+                # Missing audited-child sheets block only that sponsor. An
+                # unaudited assigned child is expected to have no sheet.
+                packets_blocked = _sponsors_missing_sheets(
+                    root, cfg, child_frame, family_frame, sponsor
                 )
-            progress(
-                "packets",
-                completed=packets_built,
-                failed=len(packets_failed),
-                total=len(packets),
-            )
+                packets = _sponsors_with_angels(
+                    cfg,
+                    sponsor_frame,
+                    child_frame,
+                    family_frame,
+                    sponsor_id=sponsor,
+                )
+                if packets_blocked:
+                    blocked_ids = {
+                        int(item["sponsor_id"]) for item in packets_blocked
+                    }
+                    packets = [
+                        packet
+                        for packet in packets
+                        if int(packet["sponsor_id"]) not in blocked_ids
+                    ]
+                    for item in packets_blocked:
+                        logger.warning(
+                            "skipping sponsor %s: no info sheet for"
+                            " angel(s) %s",
+                            item["sponsor_id"],
+                            item["angel_ids"],
+                        )
+                (
+                    files,
+                    packets_skipped,
+                    packets_failed,
+                ) = await asyncio.to_thread(
+                    _build_packets, root, cfg, packets, overwrite
+                )
+                packets_built = (
+                    len(packets) - packets_skipped - len(packets_failed)
+                )
+                cancel()
+                for path, kind, meta in files:
+                    await register_file(
+                        repo, kind, path, actor, meta=meta, root=root
+                    )
+                progress(
+                    "packets",
+                    completed=packets_built,
+                    failed=len(packets_failed),
+                    total=len(packets),
+                )
 
     logger.info(
         "generated %d info sheet(s); %d failed", len(generated), len(failed)

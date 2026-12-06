@@ -16,10 +16,12 @@ from typing import Any
 from collections.abc import Callable
 
 import pytest
+from cloudpathlib.local import LocalS3Client
 from pypdf import PdfReader, PdfWriter
 
 from conftest import load_test_cfg
 from test_db_pipeline import child_row, family_row, sponsor_row
+from ccat import storage
 from ccat.child_info_generate import (
     InfoSheetCancelledError,
     InfoSheetError,
@@ -223,6 +225,15 @@ def _run(cfg: Config, options: dict[str, Any] | None = None) -> Any:
             cfg, "topher", options or {}, lambda *a, **k: None, lambda: None
         )
     )
+
+
+def _use_local_s3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Switch storage to S3 mode on cloudpathlib's local backend."""
+    monkeypatch.setenv("CCAT_S3_BUCKET", "ccat2026")
+    monkeypatch.setenv("CCAT_S3_PREFIX", "dev")
+    client = LocalS3Client(local_storage_dir=tmp_path / "bucket")
+    monkeypatch.setattr(storage, "_client", client)
+    return client
 
 
 # ---------------------------------------------------------------------------
@@ -790,6 +801,39 @@ def test_packet_artifacts_registered(
         "sponsor_packet",
         "sponsor_instructions",
     }
+
+
+def test_s3_mode_writes_nested_bucket_keys(
+    tmp_path: Path,
+    packets_cfg: Any,
+    fake_convert: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S3 mode keeps the artifact tree's relative keys in the bucket."""
+    cfg = packets_cfg(_prepare(tmp_path))
+    _full_seed(cfg, tmp_path)
+    _use_local_s3(tmp_path, monkeypatch)
+
+    result = _run(cfg, {})
+
+    assert result.packets_built == 1
+    paths = {
+        path for (_kind, path) in _sql(cfg, "SELECT kind, path FROM artifacts")
+    }
+    sheet = f"child_sheets/hancock/AT{cfg.season}_1A.pdf"
+    assert sheet in paths
+    assert "sponsor_packets/7/manifest.json" in paths
+    assert "sponsor_packets/7/sponsor_packet_7.html" in paths
+    root = storage.artifact_root()
+    assert (root / sheet).is_file()
+    assert (root / "sponsor_packets/7/manifest.json").is_file()
+    # Nothing lands in the local artifact tree in S3 mode.
+    assert not (tmp_path / "artifacts").exists()
+
+    # The skip predicate reads the bucket, not a fresh local staging dir.
+    rerun = _run(cfg, {})
+    assert rerun.packets_built == 0
+    assert rerun.packets_skipped == 1
 
 
 def test_packets_only_generates_missing_sheets_before_packet(

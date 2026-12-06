@@ -34,6 +34,7 @@ from ccat.db.engine import (
 from ccat.db.migration_io import (
     ExportError,
     ImportError as DbImportError,
+    _artifact_key,
     run as db_import,
     workbook_export_run,
 )
@@ -1039,6 +1040,25 @@ def test_cli_db_import_and_export_dispatch(
         ccat._db_import_cmd()
     with pytest.raises(SystemExit, match="requires --output"):
         ccat._workbook_export_cmd()
+
+
+def test_artifact_inventory_keys_are_root_relative(tmp_path: Path) -> None:
+    """Inventory rows carry root-relative keys under the artifact root."""
+    base = _import_cfg(tmp_path)
+    cfg = base.model_copy(
+        update={
+            "storage": base.storage.model_copy(
+                update={"artifact_root": str(tmp_path / "artifacts")}
+            )
+        }
+    )
+    inside = (
+        tmp_path / "artifacts" / "child_sheets" / "hancock" / "AT2026_1A.pdf"
+    )
+    assert _artifact_key(inside, cfg) == "child_sheets/hancock/AT2026_1A.pdf"
+    # Files outside the artifact root keep their absolute legacy path.
+    outside = tmp_path / "child_info_sheets" / "hancock" / "AT2026_1A.pdf"
+    assert _artifact_key(outside, cfg) == str(outside.resolve())
 
 
 def test_import_batches_migration_round_trip(tmp_path: Path) -> None:
