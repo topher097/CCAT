@@ -39,6 +39,13 @@ services:
       # Local Postgres (service below); deployed lanes get their DSN from
       # the Dokploy env editor instead.
       CCAT_DATABASE_URL: postgresql+asyncpg://ccat:${POSTGRES_PASSWORD:-ccat-dev}@postgres:5432/ccat
+      # Local lanes share the deployed rustfs bucket under their own
+      # prefix; creds come from .envrc.private via the base x-app-env
+      # passthrough (docker-compose.yml).
+      CCAT_S3_BUCKET: ccat2026
+      CCAT_S3_PREFIX: local
+      CCAT_S3_ENDPOINT: http://s3-rustfs-45a6f4-179-66-158-201.sslip.io
+      CCAT_S3_REGION: us-east-1
     volumes:
       - ./src:/app/src:ro
       # `just workbook-export` writes the export straight to the host:
@@ -53,6 +60,10 @@ services:
   worker:
     environment:
       CCAT_DATABASE_URL: postgresql+asyncpg://ccat:${POSTGRES_PASSWORD:-ccat-dev}@postgres:5432/ccat
+      CCAT_S3_BUCKET: ccat2026
+      CCAT_S3_PREFIX: local
+      CCAT_S3_ENDPOINT: http://s3-rustfs-45a6f4-179-66-158-201.sslip.io
+      CCAT_S3_REGION: us-east-1
     volumes:
       - ccat-local-artifacts:/artifacts
 
@@ -61,6 +72,10 @@ services:
   api-b:
     environment:
       CCAT_DATABASE_URL: postgresql+asyncpg://ccat:${POSTGRES_PASSWORD:-ccat-dev}@postgres:5432/ccat
+      CCAT_S3_BUCKET: ccat2026
+      CCAT_S3_PREFIX: local
+      CCAT_S3_ENDPOINT: http://s3-rustfs-45a6f4-179-66-158-201.sslip.io
+      CCAT_S3_REGION: us-east-1
     volumes:
       - ccat-local-artifacts:/artifacts
 
