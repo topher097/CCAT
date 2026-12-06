@@ -112,14 +112,36 @@ seed the draft until reload.
 
 - [x] `pytest` (full suite, xdist) green.
 - [x] `cd frontend && npx vitest run` green; `npm run build` clean.
-- [ ] Live smoke on the running stack: group `edb966b5ebbb548e` —
+- [x] Live smoke on the running stack: group `edb966b5ebbb548e` —
       un-audit sponsor 34 (admin PATCH `status=new`), pick 34 in the
       group, decide 99 = Ignore, edit Current cells, Save; verify
       `final_sponsor` 34 carries 99's email/phone (`psql`, read-only)
       and the group reads `audited`.
-- [ ] Resolve-only smoke: create a manual group, decide one member,
+- [x] Resolve-only smoke: create a manual group, decide one member,
       Mark resolved — no values written, group reads `resolved`,
       resolved view persists after reload.
+
+## Ticket 6 — Drop the unaudit dispatched-packet refusal
+
+The undo path's guard is redundant: the audit path already carries
+values onto a dispatched row when the target is not audited, and PATCH
+edits non-audited dispatched rows freely — while `unaudit` itself
+changes no values (row status back to `new`, state row deleted).
+Keeping the refusal adds friction without protection.
+
+- [x] Remove the `RowAuditedError` branch in `_remove_audited_state`
+      (`src/ccat/services/db_duplications.py:1124–1132`); unaudit works
+      regardless of the entry's dispatch state. The value-write guards
+      in `mark_audited` (audited + dispatched target) stay.
+- [x] Update backend tests asserting the unaudit refusal
+      (`test/test_duplications.py`) — dispatched + audited entry now
+      undoes cleanly.
+- [x] `audit_architecture.md`: update the unaudit description ("An
+      entry whose packet is dispatched refuses") to state that undo
+      reopens the group regardless of dispatch; the mailed packet is a
+      snapshot the system never regenerates.
+- [x] Focused checks: duplication test files green; full pre-commit at
+      commit time.
 
 ## Risks
 

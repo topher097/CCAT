@@ -1619,7 +1619,8 @@ def test_unaudit_reopens_an_audited_group(tmp_path: Path) -> None:
     """Admin undo: the entry row returns to new and the group to resolved.
 
     The decisions stay recorded, the pre-audit Current column returns,
-    and the group can be resolved again.  A dispatched entry refuses.
+    and the group can be resolved again.  A dispatched entry undoes the
+    same way (see the next test).
     """
     cfg = _cfg(tmp_path)
     run_migrations(cfg.storage.database_url)
@@ -1687,8 +1688,8 @@ def test_unaudit_reopens_an_audited_group(tmp_path: Path) -> None:
     _run(main())
 
 
-def test_unaudit_refuses_a_dispatched_entry(tmp_path: Path) -> None:
-    """A dispatched packet freezes the entry: undo is refused."""
+def test_unaudit_reopens_a_dispatched_entry(tmp_path: Path) -> None:
+    """A dispatched packet does not freeze undo: the group reopens cleanly."""
     cfg = _cfg(tmp_path)
     run_migrations(cfg.storage.database_url)
 
@@ -1725,16 +1726,23 @@ def test_unaudit_refuses_a_dispatched_entry(tmp_path: Path) -> None:
                     confirm=True,
                 )
                 await db_duplications.mark_audited(
-                    repo, cfg, group["id"], "auditor"
+                    repo,
+                    cfg,
+                    group["id"],
+                    "auditor",
+                    values={"first_name": "Marcus"},
                 )
-                with pytest.raises(RowAuditedError):
-                    await db_duplications.unaudit(
-                        repo, cfg, group["id"], "admin"
-                    )
+                children = await _rows(repo, "child")
+                assert children["c1b"]["status"] == "audited"
+                detail = await db_duplications.unaudit(
+                    repo, cfg, group["id"], "admin"
+                )
                 children = await _rows(repo, "child")
                 states = await repo.duplication_state_rows()
-            assert children["c1b"]["status"] == "audited"
-            assert states and states[0]["entry_key"] == "c1b"
+            assert detail["status"] == "resolved"
+            assert children["c1b"]["status"] == "new"
+            assert children["c1b"]["first_name"] == "Marcus"
+            assert states == []
         finally:
             await uow.engine.dispose()
 

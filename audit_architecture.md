@@ -467,6 +467,13 @@ stays `200`) and refuses a carried value change with `409 row_audited` —
 the same code and meaning as the row pages, pointing at the admin
 override. The row page's `duplicate_pending` guard is unchanged.
 
+**Undoing a group's audit** (admin-only, `POST /duplications/{id}/unaudit`)
+reopens the group regardless of the entry's dispatch state: the entry row
+returns to `new`, its values are untouched, and the state row is deleted.
+A dispatched packet is a snapshot the system never regenerates, so
+dispatch does not freeze the undo; the value-finality guards live on the
+audit and row-edit paths.
+
 The group's audit is not one transaction: it is several commits, and the
 group state row is written last. A crash halfway leaves a partially
 overridden group, which the group's own `audited` flag does not record.

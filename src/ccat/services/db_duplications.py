@@ -1064,8 +1064,10 @@ async def unaudit(
 
     Mirrors the individual audit pages' undo: the bound entry row
     returns to ``new`` so its values can change and the group's state
-    row is removed, making the group pending again.  An entry whose
-    packet is dispatched refuses — its values are final.
+    row is removed, making the group pending again.  Undo works
+    regardless of the entry's dispatch state: a dispatched packet is a
+    snapshot the system never regenerates, and the value-finality guards
+    live in ``mark_audited`` and the admin PATCH path.
 
     Args:
         repo: The season-bound repository.
@@ -1101,8 +1103,9 @@ async def _remove_audited_state(
     """Un-audit one group's audited state row and entry row.
 
     The bound entry row returns to ``new`` and the state row is
-    deleted, so the group is pending again.  A dispatched entry
-    refuses — its packet is out and its values are final.
+    deleted, so the group is pending again.  Dispatch does not refuse
+    the undo: the row's values are untouched and the mailed packet is a
+    snapshot the system never regenerates.
 
     Args:
         repo: The season-bound repository.
@@ -1121,15 +1124,6 @@ async def _remove_audited_state(
         ),
         None,
     )
-    if (
-        entry_row is not None
-        and entry_row.get("status") == STATUS_AUDITED
-        and _dispatched_sponsor_id(group.entity, entry_row, finals["sponsor"])
-        is not None
-    ):
-        raise RowAuditedError(
-            "this entry's packet is dispatched; its values are final"
-        )
     if entry_row is not None and entry_row.get("status") == STATUS_AUDITED:
         await _override_status(
             repo, group.entity, entry_row[key_column], STATUS_NEW, actor
