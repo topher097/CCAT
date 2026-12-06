@@ -100,6 +100,15 @@ button {
   border-radius: 4px;
   background: var(--surface);
   cursor: pointer;
+  transition: background-color 150ms ease, transform 160ms ease;
+}
+
+button:not(:disabled):hover {
+  background: var(--surface-alt);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 button:disabled {
@@ -116,6 +125,21 @@ button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-fg);
+}
+
+/* Keep the accent fill on hover; generic button hover would repaint it. */
+button.primary:not(:disabled):hover {
+  background: var(--accent);
+  filter: brightness(1.1);
+}
+
+/* Focus ring for every keyboard-reachable control. */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .app-header {
@@ -376,12 +400,19 @@ mark.diff-neutral {
 .chip {
   border-radius: 999px;
   padding: 0.15rem 0.6rem;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 
 .chip[aria-pressed='true'] {
   background: var(--header-bg);
   border-color: var(--header-bg);
   color: var(--header-fg);
+}
+
+/* A pressed chip stays pressed under the cursor (generic button hover would repaint it). */
+.chip[aria-pressed='true']:hover {
+  background: var(--header-bg);
+  border-color: var(--header-bg);
 }
 
 .status-line {
@@ -551,4 +582,12 @@ mark.diff-neutral {
 :root[data-theme='dark'] .chart-tooltip {
   background: var(--surface);
   border-color: var(--border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  .chip,
+  .audit-nav-card {
+    transition-duration: 0.01ms;
+  }
 }
