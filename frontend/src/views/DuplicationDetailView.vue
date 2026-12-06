@@ -107,17 +107,39 @@ const survivingEntry = computed<DuplicationMember | null>(() => {
   if (undecidedMembers.value.length !== 1) return null
   return undecidedMembers.value[0] ?? null
 })
-/** A multi-member group whose single undecided submission is the survivor. */
+/** A recorded state row exists: the group's adjudication is final. The
+ *  detail's status is derived from the decisions, so it cannot tell a
+ *  pending group with one survivor from a recorded-resolved one;
+ *  `audited_at` only exists once the state row is written. */
+const adjudicationRecorded = computed(
+  () => detail.value?.audited_at != null,
+)
+/** A multi-member group recorded resolved: the Current column is gone. */
 const resolvedAdjudication = computed(
   () =>
     detail.value !== null &&
-    detail.value.status !== 'audited' &&
     members.value.length > 1 &&
+    adjudicationRecorded.value &&
+    detail.value.status === 'resolved',
+)
+/** One undecided survivor on a still-pending group: the resolve-only choice. */
+const pendingResolution = computed(
+  () =>
+    detail.value !== null &&
+    members.value.length > 1 &&
+    !adjudicationRecorded.value &&
     undecidedMembers.value.length === 1,
 )
 /** The member the Current column would bind to if it were clean. */
 const preferredMember = computed<DuplicationMember | null>(
-  () => survivingEntry.value ?? flaggedMember.value,
+  () =>
+    survivingEntry.value ??
+    flaggedMember.value ??
+    // A manual group has no flagged survivor; bind to a real row while pending.
+    // With no undecided member there is no entry to write to, so stay unbound.
+    (adjudicationRecorded.value || undecidedMembers.value.length === 0
+      ? null
+      : (members.value[0] ?? null)),
 )
 /** The member the Current column is actually bound to. */
 const boundMember = computed<DuplicationMember | null>(() => {
@@ -204,7 +226,7 @@ const releaseTitle = computed(() => {
 const auditHint = computed(() => {
   if (!detail.value) return ''
   if (undecidedMembers.value.length !== 1) return blockerMessage.value
-  if (resolvedAdjudication.value)
+  if (pendingResolution.value)
     return 'Every other submission is decided. Marking resolved finalizes the surviving entry as stored; released entries are audited on their own pages.'
   if (isDirty.value)
     return 'Marks the group audited; you choose whether to save the unsaved changes first.'
@@ -215,8 +237,8 @@ const auditHint = computed(() => {
 const auditConfirmMessage = computed(() => {
   const fields = touched.value.size
   const decisions = pending.value.size
-  if (resolvedAdjudication.value)
-    return `This group has unsaved changes: ${decisions} member decision(s). The decisions are saved either way; marking resolved finalizes the surviving entry as stored.`
+  if (pendingResolution.value)
+    return `This group has unsaved changes: ${fields} field(s) in the current column and ${decisions} member decision(s). 'Save and mark audited' keeps the current values and records the group audited; 'Mark resolved without saving' drops them and finalizes the surviving entry as stored.`
   return `This group has unsaved changes: ${fields} field(s) in the current column and ${decisions} member decision(s). The member decisions are saved either way; the current column's edits are kept only by 'Save and mark audited'.`
 })
 const currentBindingText = computed(() => {
@@ -424,6 +446,7 @@ function pickSponsor(rowKey: string): void {
   if (!member || isIgnored(member) || touched.value.size > 0) return
   boundKey.value = rowKey
   pinned.value = true
+  seedDraft()
   notice.value = null
 }
 
@@ -642,7 +665,10 @@ async function markAudited(): Promise<void> {
     auditConfirm.value = true
     return
   }
-  await performAudit(mergeDiffers.value ? payload() : undefined)
+  // The resolve-only mode carries no values; the Save button writes them.
+  await performAudit(
+    !pendingResolution.value && mergeDiffers.value ? payload() : undefined,
+  )
 }
 
 /** Post every pending member decision and update the local detail. */
@@ -677,7 +703,14 @@ async function performAudit(values?: Record<string, unknown>): Promise<void> {
     const bound = boundMember.value
     const version = bound?.row_version
     const sent: Record<string, unknown> = resolving ? {} : { ...(values ?? {}) }
-    if (!resolving && isSponsorGroup.value && boundSponsorNumber.value !== null)
+    // The pick rides only with carried values: a value-free resolve keeps
+    // the surviving row and never targets another member's sponsor number.
+    if (
+      !resolving &&
+      values !== undefined &&
+      isSponsorGroup.value &&
+      boundSponsorNumber.value !== null
+    )
       sent.sponsor_id = boundSponsorNumber.value
     const body: Record<string, unknown> = {}
     if (Object.keys(sent).length > 0) body.values = sent
@@ -692,9 +725,10 @@ async function performAudit(values?: Record<string, unknown>): Promise<void> {
     pending.value = new Map()
     resetDraft()
     resetChildrenDraft()
-    notice.value = resolving
-      ? 'Duplication resolved.'
-      : 'Duplication marked audited.'
+    notice.value =
+      detail.value?.status === 'resolved'
+        ? 'Duplication resolved.'
+        : 'Duplication marked audited.'
   } catch (failure) {
     stale.value = failure instanceof ApiError && failure.status === 412
     submitError.value = messageOf(failure)
@@ -898,7 +932,7 @@ onMounted(() => {
             {{
               detail.status === 'audited'
                 ? 'Re-audit'
-                : resolvedAdjudication
+                : pendingResolution
                   ? 'Mark resolved'
                   : 'Mark audited'
             }}
@@ -1379,13 +1413,9 @@ onMounted(() => {
         :open="auditConfirm"
         title="Unsaved changes"
         :message="auditConfirmMessage"
-        :confirm-label="
-          resolvedAdjudication
-            ? 'Save and mark resolved'
-            : 'Save and mark audited'
-        "
+        confirm-label="Save and mark audited"
         :alternate-label="
-          resolvedAdjudication
+          pendingResolution
             ? 'Mark resolved without saving'
             : 'Mark audited without saving'
         "
