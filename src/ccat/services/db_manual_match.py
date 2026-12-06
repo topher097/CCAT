@@ -637,17 +637,7 @@ async def pool(
             ),
         )
 
-    conflicts = _conflict_family_ids(
-        [
-            child
-            for family_id in grouped
-            for child in _live_children(grouped, family_id)
-        ],
-        cfg,
-    )
-    candidates: list[
-        tuple[int, dict[str, Any], list[dict[str, Any]], dict[str, Any] | None]
-    ] = []
+    candidates: list[tuple[int, dict[str, Any], list[dict[str, Any]]]] = []
     for family in family_rows:
         if as_bool(family.get("ignore")):
             continue
@@ -679,7 +669,7 @@ async def pool(
             if score is None:
                 continue
             scores[family_id] = score
-        candidates.append((int(family_id or 0), family, children, None))
+        candidates.append((int(family_id or 0), family, children))
 
     if sponsor_plan is not None:
         candidates.sort(key=lambda item: (-scores[item[0]], item[0]))
@@ -689,19 +679,25 @@ async def pool(
     total = len(candidates)
     start = (params.page - 1) * params.page_size
     page_items = candidates[start : start + params.page_size]
-    holds = await repo.family_holds(
-        [int(family.get("family_id") or 0) for _, family, _, _ in page_items]
+    conflicts = _conflict_family_ids(
+        [child for _, _, children in page_items for child in children],
+        cfg,
     )
-    cards = [
-        _family_card(
+    holds = await repo.family_holds(
+        [int(family.get("family_id") or 0) for _, family, _ in page_items]
+    )
+    cards: list[ManualMatchFamilyCard] = []
+    for _, family, children in page_items:
+        card = _family_card(
             family,
             children,
             holds.get(int(family.get("family_id") or 0)),
             conflicts,
             resolved["child"],
         )
-        for _, family, children, _ in page_items
-    ]
+        if sponsor_plan is not None:
+            card.fit_score = scores.get(family.get("family_id"))
+        cards.append(card)
     return ManualMatchPoolPage(
         items=cards,
         total=total,
@@ -796,13 +792,12 @@ def _sponsor_dto(
 
 
 async def sponsors(
-    repo: SeasonStoreRepository, cfg: Config, params: SponsorParams
+    repo: SeasonStoreRepository, params: SponsorParams
 ) -> ManualMatchSponsorPage:
     """Build one filtered, paginated page of the sponsor picker.
 
     Args:
         repo: The season-bound repository.
-        cfg: Pipeline configuration (unused; kept for symmetry).
         params: The query filters.
 
     Returns:
@@ -1113,6 +1108,7 @@ def _assignment_warnings(
     """
     warnings: list[str] = []
     gender = _text(sponsor.get("gender_preference")) or "Any Gender"
+    preference = gender.strip().lower()
     low = _int(sponsor.get("pref_age_min"))
     high = _int(sponsor.get("pref_age_max"))
     sponsor_bucket = canonical_location(
@@ -1124,11 +1120,23 @@ def _assignment_warnings(
         label = _text(child.get("angel_id")) or str(
             child.get("zite_record_id") or ""
         )
-        if gender != "Any Gender" and child.get("gender") != gender:
-            warnings.append(
-                f"sponsor prefers {gender}; child {label} is"
-                f" {_text(child.get('gender')) or 'unknown'}"
-            )
+        child_gender = (_text(child.get("gender")) or "").strip()
+        if preference not in {"", "any", "any gender"} and (
+            child_gender.lower() != preference
+        ):
+            if child_gender.lower() == "non-binary" and preference in {
+                "male",
+                "female",
+            }:
+                warnings.append(
+                    f"child {label} is non-binary; sponsor prefers {gender}."
+                    " A manual assignment is allowed."
+                )
+            else:
+                warnings.append(
+                    f"sponsor prefers {gender}; child {label} is"
+                    f" {child_gender or 'unknown'}"
+                )
         age = _int(child.get("age_at_xmas"))
         if (
             age is not None

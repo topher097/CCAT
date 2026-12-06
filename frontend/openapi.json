@@ -4273,7 +4273,7 @@
       },
       "ManualMatchFamilyCard": {
         "additionalProperties": true,
-        "description": "One family's card: the header plus its children.\n\nAttributes:\n    family_id: The family's key.\n    row_version: The family's optimistic-concurrency version.\n    first_name: The family's first name.\n    last_name: The family's last name.\n    primary_email: The family's email.\n    phone: The family's phone.\n    city: The family's city.\n    zip_code: The family's zip code.\n    state: The family's state.\n    gift_pickup_location: The family's pickup location label.\n    status: The family's audit status.\n    family_size: The number of non-ignored children.\n    assigned_count: The number of children with a sponsor.\n    assigned_sponsor_ids: The sponsors the family's children hold.\n    assignment_state: \"unassigned\", \"partial\", \"split\", \"assigned\".\n    children: The family's children.\n    hold: The family's active hold, if any.\n    warnings: Family-level advisories.",
+        "description": "One family's card: the header plus its children.\n\nAttributes:\n    family_id: The family's key.\n    row_version: The family's optimistic-concurrency version.\n    first_name: The family's first name.\n    last_name: The family's last name.\n    primary_email: The family's email.\n    phone: The family's phone.\n    city: The family's city.\n    zip_code: The family's zip code.\n    state: The family's state.\n    gift_pickup_location: The family's pickup location label.\n    status: The family's audit status.\n    family_size: The number of non-ignored children.\n    assigned_count: The number of children with a sponsor.\n    assigned_sponsor_ids: The sponsors the family's children hold.\n    assignment_state: \"unassigned\", \"partial\", \"split\", \"assigned\".\n    children: The family's children.\n    hold: The family's active hold, if any.\n    warnings: Family-level advisories.\n    fit_score: The family's fit score for the chosen sponsor, when\n        ranking.",
         "properties": {
           "assigned_count": {
             "default": 0,
@@ -4329,6 +4329,17 @@
               }
             ],
             "title": "First Name"
+          },
+          "fit_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit Score"
           },
           "gift_pickup_location": {
             "anyOf": [
@@ -10363,9 +10374,52 @@
         ]
       }
     },
+    "/api/v1/seasons/{season}/manual-match/run-state": {
+      "get": {
+        "description": "Return only the automatic matcher's state for the season.\n\nA cheap poll target for an idle match page: one job query instead of\nthe full pool rebuild.\n\nArgs:\n    repo: The season-bound repository.\n\nReturns:\n    The automatic run's active flag, job id, status and start time.",
+        "operationId": "get_run_state_api_v1_seasons__season__manual_match_run_state_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "title": "Season",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualMatchAutomaticRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run State",
+        "tags": [
+          "manual-match"
+        ]
+      }
+    },
     "/api/v1/seasons/{season}/manual-match/sponsors": {
       "get": {
-        "description": "List the sponsor picker with capacity.\n\nArgs:\n    request: The current request.\n    repo: The season-bound repository.\n    page: The 1-based page number.\n    page_size: The page size (1-200).\n    q: Free text over name, organization, and email.\n    affiliation: The exact sponsor type filter.\n    has_capacity: True for sponsors with room, False for full ones.\n\nReturns:\n    The sponsor page.",
+        "description": "List the sponsor picker with capacity.\n\nArgs:\n    repo: The season-bound repository.\n    page: The 1-based page number.\n    page_size: The page size (1-200).\n    q: Free text over name, organization, and email.\n    affiliation: The exact sponsor type filter.\n    has_capacity: True for sponsors with room, False for full ones.\n\nReturns:\n    The sponsor page.",
         "operationId": "get_sponsors_api_v1_seasons__season__manual_match_sponsors_get",
         "parameters": [
           {

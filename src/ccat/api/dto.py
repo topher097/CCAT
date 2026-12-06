@@ -921,6 +921,8 @@ class ManualMatchFamilyCard(StrictModel):
         children: The family's children.
         hold: The family's active hold, if any.
         warnings: Family-level advisories.
+        fit_score: The family's fit score for the chosen sponsor, when
+            ranking.
     """
 
     family_id: int
@@ -941,6 +943,7 @@ class ManualMatchFamilyCard(StrictModel):
     children: list[ManualMatchChildCard] = Field(default_factory=list)
     hold: ManualMatchHold = Field(default_factory=ManualMatchHold)
     warnings: list[str] = Field(default_factory=list)
+    fit_score: float | None = None
 
 
 class ManualMatchAutomaticRun(StrictModel):

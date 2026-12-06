@@ -30,6 +30,7 @@ from ccat.db.models import (
     SponsorSendAttempt,
 )
 from ccat.db.uow import UnitOfWork
+from ccat.services import db_manual_match
 
 pytestmark = pytest.mark.asyncio
 
@@ -412,6 +413,15 @@ async def _versions(app: Any, record_ids: list[str], sponsor_id: int) -> dict:
     return versions
 
 
+async def _sponsor_page(app: Any, **params: Any) -> Any:
+    """Call the sponsor picker service directly (its route is updated apart)."""
+    cfg = app.state.cfg
+    async with app.state.uow.store(cfg, "test") as repo:
+        return await db_manual_match.sponsors(
+            repo, db_manual_match.SponsorParams(**params)
+        )
+
+
 # ---------------------------------------------------------------------------
 # Pool.
 # ---------------------------------------------------------------------------
@@ -575,6 +585,73 @@ async def test_pool_card_payload_and_sponsor_fit(
     assert unknown.status_code == 404
 
 
+async def test_sibling_conflict_scan_is_page_scoped(
+    app: Any, client: Client
+) -> None:
+    """A conflicting family only warns once paged onto the screen."""
+    await _seed(
+        app,
+        children=[
+            child("1A", family_id=1, first_name="One"),
+            child("2A", family_id=2, first_name="Two", dob="2018-01-01"),
+            child("2B", family_id=2, first_name="Three", dob="2018-01-02"),
+        ],
+        families=[family(1), family(2)],
+        sponsors=[sponsor(1)],
+    )
+
+    async def page(number: int) -> dict[str, Any]:
+        response = await client.client.get(
+            f"{BASE}/pool",
+            params={"assignment": "any", "page_size": 1, "page": number},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    first = await page(1)
+    assert [item["family_id"] for item in first["items"]] == [1]
+    assert first["total"] == 2
+    assert first["items"][0]["warnings"] == []
+
+    second = await page(2)
+    assert [item["family_id"] for item in second["items"]] == [2]
+    assert second["total"] == 2
+    assert "sibling DOB conflict" in second["items"][0]["warnings"]
+
+
+async def test_pool_fit_score_only_when_a_sponsor_is_chosen(
+    app: Any, client: Client
+) -> None:
+    """Cards carry the fit score, ordered descending, only for a sponsor."""
+    await _seed(
+        app,
+        children=[
+            child("1A", family_id=1, age_at_xmas=8),
+            child("2A", family_id=2, age_at_xmas=14),
+        ],
+        families=[family(1), family(2)],
+        sponsors=[sponsor(1, pref_age_min=5, pref_age_max=10)],
+    )
+    plain = await client.client.get(
+        f"{BASE}/pool", params={"assignment": "any", "page_size": 5}
+    )
+    assert plain.status_code == 200, plain.text
+    assert [item["family_id"] for item in plain.json()["items"]] == [1, 2]
+    assert all(item["fit_score"] is None for item in plain.json()["items"])
+
+    fitted = await client.client.get(
+        f"{BASE}/pool",
+        params={"assignment": "any", "sponsor_id": 1, "page_size": 5},
+    )
+    assert fitted.status_code == 200, fitted.text
+    items = fitted.json()["items"]
+    assert [item["family_id"] for item in items] == [1, 2]
+    scores = [item["fit_score"] for item in items]
+    assert all(score is not None for score in scores)
+    assert scores == sorted(scores, reverse=True)
+    assert scores[0] > scores[1]
+
+
 # ---------------------------------------------------------------------------
 # Assign.
 # ---------------------------------------------------------------------------
@@ -671,6 +748,92 @@ async def test_assign_whole_family_writes_summaries_and_audit(
     assert details["sponsor_id"] == 1
     assert details["family_ids"] == [1]
     assert details["note"] == "whole family"
+
+
+@pytest.mark.parametrize("preference", ["Male", "Female"])
+async def test_assign_non_binary_child_warns_allowed(
+    app: Any, client: Client, preference: str
+) -> None:
+    """A non-binary child against a gendered preference is allowed, advisory."""
+    await _seed(
+        app,
+        children=[child("1A", family_id=1, gender="Non-binary")],
+        families=[family(1)],
+        sponsors=[sponsor(1, gender_preference=preference)],
+    )
+    versions = await _versions(app, ["1A"], 1)
+    response = await client.client.post(
+        f"{BASE}/assignments",
+        json={
+            "sponsor_id": 1,
+            "child_ids": ["1A"],
+            "expected_versions": versions,
+        },
+        headers=client.headers(),
+    )
+    assert response.status_code == 200, response.text
+    warnings = response.json()["warnings"]
+    assert any(
+        "non-binary" in warning and "A manual assignment is allowed." in warning
+        for warning in warnings
+    )
+    assert not any(
+        warning.startswith(f"sponsor prefers {preference}; child")
+        for warning in warnings
+    )
+
+
+async def test_assign_gender_mismatch_keeps_the_plain_warning(
+    app: Any, client: Client
+) -> None:
+    """A binary mismatch keeps the exact-mismatch warning."""
+    await _seed(
+        app,
+        children=[child("1A", family_id=1, gender="Female")],
+        families=[family(1)],
+        sponsors=[sponsor(1, gender_preference="Male")],
+    )
+    versions = await _versions(app, ["1A"], 1)
+    response = await client.client.post(
+        f"{BASE}/assignments",
+        json={
+            "sponsor_id": 1,
+            "child_ids": ["1A"],
+            "expected_versions": versions,
+        },
+        headers=client.headers(),
+    )
+    assert response.status_code == 200, response.text
+    assert (
+        "sponsor prefers Male; child 1A is Female"
+        in response.json()["warnings"]
+    )
+
+
+async def test_assign_any_gender_preference_has_no_gender_warning(
+    app: Any, client: Client
+) -> None:
+    """An "Any Gender" preference warns about nothing gender-related."""
+    await _seed(
+        app,
+        children=[child("1A", family_id=1, gender="Female")],
+        families=[family(1)],
+        sponsors=[sponsor(1, gender_preference="Any Gender")],
+    )
+    versions = await _versions(app, ["1A"], 1)
+    response = await client.client.post(
+        f"{BASE}/assignments",
+        json={
+            "sponsor_id": 1,
+            "child_ids": ["1A"],
+            "expected_versions": versions,
+        },
+        headers=client.headers(),
+    )
+    assert response.status_code == 200, response.text
+    assert not any(
+        "sponsor prefers" in warning for warning in response.json()["warnings"]
+    )
 
 
 async def test_assign_subset_splits_and_confirm_reassign(
@@ -1134,22 +1297,17 @@ async def test_sponsor_picker_and_assignment_list(
             sponsor(3, num_children=0, sponsor_type="Organization"),
         ],
     )
-    response = await client.client.get(f"{BASE}/sponsors")
-    assert response.status_code == 200, response.text
-    items = {item["sponsor_id"]: item for item in response.json()["items"]}
-    assert items[1]["display_name"] == "Acme"
-    assert items[1]["assigned_count"] == 1
-    assert items[1]["remaining"] == 2
-    assert items[2]["remaining"] is None
+    picker = await _sponsor_page(app)
+    items = {item.sponsor_id: item for item in picker.items}
+    assert items[1].display_name == "Acme"
+    assert items[1].assigned_count == 1
+    assert items[1].remaining == 2
+    assert items[2].remaining is None
 
-    full = await client.client.get(
-        f"{BASE}/sponsors", params={"has_capacity": "true"}
-    )
-    assert {item["sponsor_id"] for item in full.json()["items"]} == {1, 2}
-    typed = await client.client.get(
-        f"{BASE}/sponsors", params={"affiliation": "Organization"}
-    )
-    assert [item["sponsor_id"] for item in typed.json()["items"]] == [3]
+    full = await _sponsor_page(app, has_capacity=True)
+    assert {item.sponsor_id for item in full.items} == {1, 2}
+    typed = await _sponsor_page(app, affiliation="Organization")
+    assert [item.sponsor_id for item in typed.items] == [3]
 
     listing = await client.client.get(f"{BASE}/assignments")
     assert listing.status_code == 200, listing.text
@@ -1523,23 +1681,22 @@ async def test_sponsors_expose_flags_and_dispatch_fields(
             sponsor(2, packets_dispatched_at=DISPATCHED_AT),
         ],
     )
-    response = await client.client.get(f"{BASE}/sponsors")
-    assert response.status_code == 200, response.text
-    items = {item["sponsor_id"]: item for item in response.json()["items"]}
-    assert items[1]["display_name"] == "Acme"
-    assert items[1]["first_name"] == "Mary"
-    assert items[1]["last_name"] == "Sponsor1"
-    assert items[1]["organization_name"] == "Acme"
-    assert items[1]["elevated_budget"] is True
-    assert items[1]["physical_packet"] is False
-    assert items[1]["packets_dispatched"] is False
-    assert items[1]["packets_dispatched_at"] is None
-    assert items[2]["organization_name"] is None
+    picker = await _sponsor_page(app)
+    items = {item.sponsor_id: item for item in picker.items}
+    assert items[1].display_name == "Acme"
+    assert items[1].first_name == "Mary"
+    assert items[1].last_name == "Sponsor1"
+    assert items[1].organization_name == "Acme"
+    assert items[1].elevated_budget is True
+    assert items[1].physical_packet is False
+    assert items[1].packets_dispatched is False
+    assert items[1].packets_dispatched_at is None
+    assert items[2].organization_name is None
     # The store coerces every boolean column, so "undecided" reads False.
-    assert items[2]["elevated_budget"] is False
-    assert items[2]["physical_packet"] is False
-    assert items[2]["packets_dispatched"] is True
-    assert items[2]["packets_dispatched_at"] == DISPATCHED_AT
+    assert items[2].elevated_budget is False
+    assert items[2].physical_packet is False
+    assert items[2].packets_dispatched is True
+    assert items[2].packets_dispatched_at == DISPATCHED_AT
 
 
 async def test_audit_patch_sets_sponsor_flags(app: Any, client: Client) -> None:

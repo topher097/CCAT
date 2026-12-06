@@ -152,8 +152,9 @@ describe('SponsorCardList rows', () => {
     expect(row.get('[data-testid="sponsor-row-radio"]').attributes('disabled')).toBeUndefined()
   })
 
-  it('disables a full sponsor, marks it, and links to the dispatch page', () => {
+  it('disables a full sponsor, marks it, and links to the dispatch page', async () => {
     const wrapper = mountList([sponsor({ remaining: 0, assigned_count: 3 })])
+    await wrapper.get('[data-testid="sponsor-filter-availability"]').setValue('any')
     expect(wrapper.find('[data-testid="sponsor-row-full"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="sponsor-row-radio"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-testid="sponsor-row"]').classes()).toContain('unavailable')
@@ -163,8 +164,9 @@ describe('SponsorCardList rows', () => {
     expect(wrapper.emitted('dispatch')).toBeUndefined()
   })
 
-  it('colors the matched state: full green, partial yellow, empty red, uncapped none', () => {
+  it('colors the matched state: full green, partial yellow, empty red, uncapped none', async () => {
     const full = mountList([sponsor({ remaining: 0, assigned_count: 3 })])
+    await full.get('[data-testid="sponsor-filter-availability"]').setValue('any')
     expect(full.get('[data-testid="sponsor-row-full"]').classes()).toContain('check-ok')
     expect(full.get('[data-testid="sponsor-row-full"]').text()).toBe('full')
 
@@ -182,8 +184,9 @@ describe('SponsorCardList rows', () => {
     expect(uncapped.find('[data-testid="sponsor-row-empty"]').exists()).toBe(false)
   })
 
-  it('disables selection for an already dispatched sponsor and still links to dispatch', () => {
+  it('disables selection for an already dispatched sponsor and still links to dispatch', async () => {
     const wrapper = mountList([sponsor({ remaining: 0, packets_dispatched: true })])
+    await wrapper.get('[data-testid="sponsor-filter-availability"]').setValue('any')
     expect(wrapper.find('[data-testid="sponsor-row-dispatched"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="sponsor-row-radio"]').attributes('disabled')).toBeDefined()
     const link = wrapper.findComponent(RouterLinkStub)
@@ -236,6 +239,7 @@ describe('SponsorCardList rows', () => {
       sponsor({ sponsor_id: 3, remaining: 0, packets_dispatched: true }),
       sponsor({ sponsor_id: 4, first_name: null, last_name: null, display_name: '' }),
     ])
+    await wrapper.get('[data-testid="sponsor-filter-availability"]').setValue('any')
     const buttons = wrapper.findAll('[data-testid="open-sponsor-details"]')
     expect(buttons).toHaveLength(4)
     expect(buttons[0]!.attributes('aria-label')).toBe('View sponsor Ada Lovelace details')
@@ -276,11 +280,12 @@ describe('SponsorCardList rows', () => {
     expect(rowText).toContain('Left 2')
   })
 
-  it('keeps every row visible, with its dispatch link, when the host disables the list', () => {
+  it('keeps every row visible, with its dispatch link, when the host disables the list', async () => {
     const wrapper = mount(SponsorCardList, {
       props: { sponsors: fixture(), modelValue: null, disabled: true },
       global: { stubs: { RouterLink: RouterLinkStub } },
     })
+    await wrapper.get('[data-testid="sponsor-filter-availability"]').setValue('any')
     expect(ids(wrapper)).toHaveLength(5)
     for (const radio of wrapper.findAll('[data-testid="sponsor-row-radio"]')) {
       expect(radio.attributes('disabled')).toBeDefined()
@@ -289,8 +294,9 @@ describe('SponsorCardList rows', () => {
 })
 
 describe('SponsorCardList ordering', () => {
-  it('defaults to sponsor number ascending whatever the input order', () => {
+  it('defaults to sponsor number ascending whatever the input order', async () => {
     const wrapper = mountList(fixture())
+    await wrapper.get('[data-testid="sponsor-filter-availability"]').setValue('any')
     expect(ids(wrapper)).toEqual([10, 20, 30, 40, 50])
     expect((wrapper.get('[data-testid="sponsor-sort"]').element as HTMLSelectElement).value).toBe(
       'id-asc',
@@ -299,12 +305,14 @@ describe('SponsorCardList ordering', () => {
 
   it('sorts by sponsor number descending', async () => {
     const wrapper = mountList(fixture())
+    await wrapper.get('[data-testid="sponsor-filter-availability"]').setValue('any')
     await wrapper.get('[data-testid="sponsor-sort"]').setValue('id-desc')
     expect(ids(wrapper)).toEqual([50, 40, 30, 20, 10])
   })
 
   it('sorts by name A–Z', async () => {
     const wrapper = mountList(fixture())
+    await wrapper.get('[data-testid="sponsor-filter-availability"]').setValue('any')
     await wrapper.get('[data-testid="sponsor-sort"]').setValue('name')
     // Al Zed, Bea Arthur, Cy Young, Di Open, Ed Done
     expect(ids(wrapper)).toEqual([20, 10, 30, 50, 40])
@@ -312,6 +320,7 @@ describe('SponsorCardList ordering', () => {
 
   it('sorts most remaining first, with unlimited counting as most room', async () => {
     const wrapper = mountList(fixture())
+    await wrapper.get('[data-testid="sponsor-filter-availability"]').setValue('any')
     await wrapper.get('[data-testid="sponsor-sort"]').setValue('remaining-most')
     // 50 unlimited, 30 has 4, 20 has 1, then the two full ones by number
     expect(ids(wrapper)).toEqual([50, 30, 20, 10, 40])
@@ -319,6 +328,7 @@ describe('SponsorCardList ordering', () => {
 
   it('sorts fewest remaining first, with unlimited last', async () => {
     const wrapper = mountList(fixture())
+    await wrapper.get('[data-testid="sponsor-filter-availability"]').setValue('any')
     await wrapper.get('[data-testid="sponsor-sort"]').setValue('remaining-least')
     expect(ids(wrapper)).toEqual([10, 40, 20, 30, 50])
   })
@@ -332,8 +342,17 @@ describe('SponsorCardList ordering', () => {
 })
 
 describe('SponsorCardList filters', () => {
+  it('defaults the availability filter to has capacity', () => {
+    const wrapper = mountList(fixture())
+    expect(
+      (wrapper.get('[data-testid="sponsor-filter-availability"]').element as HTMLSelectElement).value,
+    ).toBe('capacity')
+    expect(ids(wrapper)).toEqual([20, 30, 50])
+  })
+
   it('searches name, organization and email', async () => {
     const wrapper = mountList(fixture())
+    await wrapper.get('[data-testid="sponsor-filter-availability"]').setValue('any')
     const input = wrapper.get('[data-testid="sponsor-search"]')
 
     await input.setValue('arthur')
@@ -357,6 +376,7 @@ describe('SponsorCardList filters', () => {
 
   it('filters by audit status, listing only statuses present, unset included', async () => {
     const wrapper = mountList(fixture())
+    await wrapper.get('[data-testid="sponsor-filter-availability"]').setValue('any')
     const select = wrapper.get('[data-testid="sponsor-filter-status"]')
     expect(select.findAll('option').map((o) => o.text())).toEqual([
       'any',
@@ -376,6 +396,8 @@ describe('SponsorCardList filters', () => {
     const wrapper = mountList(fixture())
     const select = wrapper.get('[data-testid="sponsor-filter-availability"]')
 
+    await select.setValue('any')
+    expect(ids(wrapper)).toEqual([10, 20, 30, 40, 50])
     await select.setValue('capacity')
     expect(ids(wrapper)).toEqual([20, 30, 50])
     await select.setValue('full')
@@ -395,6 +417,7 @@ describe('SponsorCardList filters', () => {
 
   it('composes filters with the sort order', async () => {
     const wrapper = mountList(fixture())
+    await wrapper.get('[data-testid="sponsor-filter-availability"]').setValue('any')
     await wrapper.get('[data-testid="sponsor-filter-affiliation"]').setValue('Business')
     await wrapper.get('[data-testid="sponsor-sort"]').setValue('id-desc')
     expect(ids(wrapper)).toEqual([40, 10])
@@ -405,7 +428,7 @@ describe('SponsorCardList filters', () => {
 
   it('shows the count always and a clear button only while a filter is active', async () => {
     const wrapper = mountList(fixture())
-    expect(count(wrapper)).toBe('5 of 5 shown')
+    expect(count(wrapper)).toBe('3 of 5 shown')
     expect(wrapper.find('[data-testid="sponsor-clear-filters"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="sponsor-search"]').setValue('zed')
@@ -414,13 +437,13 @@ describe('SponsorCardList filters', () => {
     expect(ids(wrapper)).toEqual([20])
 
     await wrapper.get('[data-testid="sponsor-clear-filters"]').trigger('click')
-    expect(count(wrapper)).toBe('5 of 5 shown')
+    expect(count(wrapper)).toBe('3 of 5 shown')
     expect(wrapper.find('[data-testid="sponsor-clear-filters"]').exists()).toBe(false)
     expect((wrapper.get('[data-testid="sponsor-search"]').element as HTMLInputElement).value).toBe(
       '',
     )
-    // Clearing filters leaves the chosen sort alone.
-    expect(ids(wrapper)).toEqual([50, 40, 30, 20, 10])
+    // Clearing filters leaves the chosen sort alone; capacity is the default.
+    expect(ids(wrapper)).toEqual([50, 30, 20])
   })
 
   it('shows a no-match state with its own clear button', async () => {
@@ -435,7 +458,7 @@ describe('SponsorCardList filters', () => {
     expect(count(wrapper)).toBe('0 of 5 shown')
 
     await wrapper.get('[data-testid="sponsor-no-match-clear"]').trigger('click')
-    expect(ids(wrapper)).toHaveLength(5)
+    expect(ids(wrapper)).toHaveLength(3)
     expect(wrapper.find('[data-testid="sponsor-no-match"]').exists()).toBe(false)
   })
 

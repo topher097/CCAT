@@ -24,6 +24,7 @@ from ccat.api.dto import (
     ManualHoldReleaseRequest,
     ManualHoldRequest,
     ManualHoldResult,
+    ManualMatchAutomaticRun,
     ManualMatchPoolPage,
     ManualMatchSponsor,
     ManualMatchSponsorPage,
@@ -65,6 +66,7 @@ AssignmentFilter = Literal["unassigned", "partial", "split", "assigned", "any"]
 HoldFilter = Literal["any", "held", "not_held"]
 GenderFilter = Literal["any", "Male", "Female", "Non-binary"]
 SpecialNeedsFilter = Literal["any", "yes", "no"]
+# shortcut: buckets hardcoded here, in MatchView.vue and cfg.location_groups; upgrade when a new pickup location is added.
 LocationFilter = Literal["any", "hancock", "calumet"]
 ChildStatusFilter = Literal[
     "any", "audited", "in_progress", "needs_clarification", "new"
@@ -211,9 +213,32 @@ async def get_pool(
         raise _error(error) from error
 
 
+@router.get("/run-state", response_model=ManualMatchAutomaticRun)
+async def get_run_state(
+    repo: SeasonStoreRepository = Depends(season_repo),
+) -> ManualMatchAutomaticRun:
+    """Return only the automatic matcher's state for the season.
+
+    A cheap poll target for an idle match page: one job query instead of
+    the full pool rebuild.
+
+    Args:
+        repo: The season-bound repository.
+
+    Returns:
+        The automatic run's active flag, job id, status and start time.
+    """
+    job = await repo.active_match_job()
+    return ManualMatchAutomaticRun(
+        active=job is not None,
+        job_id=job.get("job_id") if job else None,
+        status=job.get("status") if job else None,
+        started_at=job.get("started_at") if job else None,
+    )
+
+
 @router.get("/sponsors", response_model=ManualMatchSponsorPage)
 async def get_sponsors(
-    request: Request,
     repo: SeasonStoreRepository = Depends(season_repo),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=200),
@@ -224,7 +249,6 @@ async def get_sponsors(
     """List the sponsor picker with capacity.
 
     Args:
-        request: The current request.
         repo: The season-bound repository.
         page: The 1-based page number.
         page_size: The page size (1-200).
@@ -235,10 +259,8 @@ async def get_sponsors(
     Returns:
         The sponsor page.
     """
-    cfg: Config = request.app.state.cfg
     return await db_manual_match.sponsors(
         repo,
-        cfg,
         db_manual_match.SponsorParams(
             page=page,
             page_size=page_size,

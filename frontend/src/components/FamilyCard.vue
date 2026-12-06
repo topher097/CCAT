@@ -136,6 +136,14 @@ const hold = computed(() =>
           >
             {{ stateLabel }}
           </span>
+          <span
+            v-if="card.fit_score !== null && card.fit_score !== undefined"
+            class="badge"
+            data-testid="fit-score"
+            :title="`Fit score: ${card.fit_score}`"
+          >
+            fit {{ card.fit_score }}
+          </span>
         </span>
       </div>
       <p class="muted family-meta">
@@ -233,10 +241,17 @@ const hold = computed(() =>
   font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
   font-size: 0.9rem;
   font-weight: 700;
+  transition: filter 150ms ease;
 }
 
 .family-id:hover {
   filter: brightness(1.25);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .family-id {
+    transition-duration: 0.01ms;
+  }
 }
 
 .family-id:focus-visible {

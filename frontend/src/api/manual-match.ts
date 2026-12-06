@@ -4,7 +4,10 @@ import { api } from './client'
 import type { Schemas } from './client'
 
 export type ManualMatchPoolPage = Schemas['ManualMatchPoolPage']
-export type ManualMatchFamilyCard = Schemas['ManualMatchFamilyCard']
+/** Pool card plus the fit score the server adds when ranking for a sponsor. */
+export type ManualMatchFamilyCard = Schemas['ManualMatchFamilyCard'] & {
+  fit_score?: number | null
+}
 export type ManualMatchChildCard = Schemas['ManualMatchChildCard']
 export type ManualMatchSponsor = Schemas['ManualMatchSponsor']
 export type ManualMatchSponsorPage = Schemas['ManualMatchSponsorPage']
@@ -88,6 +91,13 @@ export function listPool(
 ): Promise<ManualMatchPoolPage> {
   return api.get(
     `/api/v1/seasons/${seasonPath(season)}/manual-match/pool${query(params)}`,
+  )
+}
+
+/** GET only the automatic matcher's run state (cheap poll while idle). */
+export function getRunState(season: string): Promise<ManualMatchAutomaticRun> {
+  return api.get(
+    `/api/v1/seasons/${seasonPath(season)}/manual-match/run-state`,
   )
 }
 

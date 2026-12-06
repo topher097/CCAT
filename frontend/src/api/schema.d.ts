@@ -2337,6 +2337,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/seasons/{season}/manual-match/run-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run State
+         * @description Return only the automatic matcher's state for the season.
+         *
+         *     A cheap poll target for an idle match page: one job query instead of
+         *     the full pool rebuild.
+         *
+         *     Args:
+         *         repo: The season-bound repository.
+         *
+         *     Returns:
+         *         The automatic run's active flag, job id, status and start time.
+         */
+        get: operations["get_run_state_api_v1_seasons__season__manual_match_run_state_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/seasons/{season}/manual-match/sponsors": {
         parameters: {
             query?: never;
@@ -2349,7 +2378,6 @@ export interface paths {
          * @description List the sponsor picker with capacity.
          *
          *     Args:
-         *         request: The current request.
          *         repo: The season-bound repository.
          *         page: The 1-based page number.
          *         page_size: The page size (1-200).
@@ -4809,6 +4837,8 @@ export interface components {
          *         children: The family's children.
          *         hold: The family's active hold, if any.
          *         warnings: Family-level advisories.
+         *         fit_score: The family's fit score for the chosen sponsor, when
+         *             ranking.
          */
         ManualMatchFamilyCard: {
             /**
@@ -4836,6 +4866,8 @@ export interface components {
             family_size: number;
             /** First Name */
             first_name?: string | null;
+            /** Fit Score */
+            fit_score?: number | null;
             /** Gift Pickup Location */
             gift_pickup_location?: string | null;
             hold?: components["schemas"]["ManualMatchHold"];
@@ -8009,6 +8041,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ManualAssignmentResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_state_api_v1_seasons__season__manual_match_run_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                season: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualMatchAutomaticRun"];
                 };
             };
             /** @description Validation Error */

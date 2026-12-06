@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, RouterLinkStub } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
@@ -250,6 +250,10 @@ beforeEach(() => {
   expect(useJobPopup().jobId.value).toBe(null)
 })
 
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 describe('match page', () => {
   it('renders each child needs, wants, interests and notes', async () => {
     const { wrapper } = await mountPage([
@@ -288,6 +292,68 @@ describe('match page', () => {
     expect(router.currentRoute.value.query.q).toBe('doe')
     expect(router.currentRoute.value.query.assignment).toBe('split')
     expect(router.currentRoute.value.query.sponsor_id).toBe('42')
+  })
+
+  it('refetches the pool when the hold filter changes', async () => {
+    const { wrapper, router, fetchMock } = await mountPage([
+      poolHandler(() => pool([family()])),
+      sponsorsHandler([sponsor()]),
+    ])
+
+    const holdParam = () => {
+      const last = poolCalls(fetchMock).at(-1)!
+      return new URL(String(last[0]), 'http://localhost').searchParams.get(
+        'hold',
+      )
+    }
+    expect(holdParam()).toBe('not_held')
+
+    const holdChip = (text: string) =>
+      wrapper
+        .get('[aria-label="Hold filter"]')
+        .findAll('button.chip')
+        .find((button) => button.text() === text)!
+
+    await holdChip('held').trigger('click')
+    await flushPromises()
+    expect(holdParam()).toBe('held')
+    expect(router.currentRoute.value.query.hold).toBe('held')
+
+    await holdChip('any').trigger('click')
+    await flushPromises()
+    expect(holdParam()).toBe('any')
+
+    // Back to the default: the param leaves the URL and the pool refetches.
+    await holdChip('not held').trigger('click')
+    await flushPromises()
+    expect(holdParam()).toBe('not_held')
+    expect(router.currentRoute.value.query.hold).toBeUndefined()
+  })
+
+  it('shows the empty state when the hold filter matches nothing', async () => {
+    // No families are held anywhere: 'held' returns an empty page.
+    const { wrapper, fetchMock } = await mountPage([
+      poolHandler((url) =>
+        pool(
+          new URL(url, 'http://localhost').searchParams.get('hold') === 'held'
+            ? []
+            : [family()],
+        ),
+      ),
+      sponsorsHandler([sponsor()]),
+    ])
+
+    await findChip(wrapper, 'held').trigger('click')
+    await flushPromises()
+
+    const last = poolCalls(fetchMock).at(-1)!
+    expect(
+      new URL(String(last[0]), 'http://localhost').searchParams.get('hold'),
+    ).toBe('held')
+    expect(wrapper.text()).toContain('No families match these filters.')
+    expect(wrapper.get('[data-testid="pool-total"]').text()).toBe(
+      '0 families',
+    )
   })
 
   it('selects every selectable child from the card select-all control', async () => {
@@ -563,6 +629,7 @@ describe('match page', () => {
       poolHandler(() => pool([family()])),
       sponsorsHandler([full]),
     ])
+    await wrapper.get('[data-testid="sponsor-filter-availability"]').setValue('any')
 
     const radio = wrapper.get('[data-testid="sponsor-row-radio"][value="42"]')
     expect(radio.attributes('disabled')).toBeDefined()
@@ -647,7 +714,7 @@ describe('match page', () => {
     expect(wrapper.get('[data-testid="assign-blocked"]').text()).not.toBe('')
   })
 
-  it('renders the pool cards in numeric family order', async () => {
+  it('keeps the order the server sends (the fit ranking)', async () => {
     mockRoutes([
       poolHandler(() =>
         pool([
@@ -667,9 +734,9 @@ describe('match page', () => {
     const names = wrapper
       .findAll('[data-testid="family-card"]')
       .map((card) => card.text())
-    expect(names[0]).toContain('Ann')
-    expect(names[1]).toContain('Bob')
-    expect(names[2]).toContain('Carol')
+    expect(names[0]).toContain('Carol')
+    expect(names[1]).toContain('Ann')
+    expect(names[2]).toContain('Bob')
   })
 
   it('fetches the pool with sponsor_id once a sponsor is picked', async () => {
@@ -885,6 +952,193 @@ describe('match page', () => {
     )
     expect(wrapper.get('[data-testid="assign"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-testid="release"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('opens the blocking job from the 409 context, not the message text', async () => {
+    mockRoutes([
+      poolHandler(() => pool([family()])),
+      sponsorsHandler([sponsor()]),
+      (url, init) =>
+        url.endsWith('/manual-match/assignments') &&
+        (init.method ?? 'GET') === 'POST'
+          ? jsonResponse(409, {
+              detail: {
+                code: 'match_running',
+                message: 'An automatic match is already running.',
+                job_id: 77,
+              },
+            })
+          : undefined,
+    ])
+    const { wrapper } = await mountRouted(MatchView, {
+      path: SHOPPING_PATH,
+      setup: withSeason,
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="select-all"]').trigger('click')
+    await wrapper.get('[data-testid="assign"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="assign-error"]').text()).toContain(
+      'Open job #77',
+    )
+  })
+
+  it('renders a fit-score badge only when the server sends one', async () => {
+    const { wrapper } = await mountPage([
+      poolHandler(() =>
+        pool([
+          family({ family_id: 7, fit_score: 5 }),
+          family({ family_id: 8, first_name: 'Other' }),
+        ]),
+      ),
+      sponsorsHandler([sponsor()]),
+    ])
+
+    const badges = wrapper.findAll('[data-testid="fit-score"]')
+    expect(badges).toHaveLength(1)
+    expect(badges[0]!.text()).toContain('fit 5')
+  })
+
+  it('asks for sponsors for the picker with only the page size', async () => {
+    const fetchMock = mockRoutes([
+      poolHandler(() => pool([family()])),
+      sponsorsHandler([sponsor()]),
+    ])
+    await mountRouted(MatchView, {
+      path: '/match',
+      setup: withSeason,
+    })
+    await flushPromises()
+
+    const sponsorCalls = () =>
+      fetchMock.mock.calls.filter((call) =>
+        String(call[0]).includes('/manual-match/sponsors'),
+      )
+    const paramsOf = (call: unknown[]) =>
+      new URL(String(call[0]), 'http://localhost').searchParams
+
+    const params = paramsOf(sponsorCalls().at(-1)!)
+    expect(params.get('page_size')).toBe('200')
+    expect(params.has('has_capacity')).toBe(false)
+    expect(params.has('q')).toBe(false)
+  })
+
+  it('polls run state while idle and switches to the pool when a run starts', async () => {
+    vi.useFakeTimers()
+    let active = false
+    let stateCalls = 0
+    const fetchMock = mockRoutes([
+      poolHandler(() =>
+        pool(
+          [family()],
+          active
+            ? {
+                active: true,
+                job_id: 12,
+                status: 'running',
+                started_at: null,
+              }
+            : {
+                active: false,
+                job_id: null,
+                status: null,
+                started_at: null,
+              },
+        ),
+      ),
+      sponsorsHandler([sponsor()]),
+      (url) => {
+        if (!url.includes('/manual-match/run-state')) return undefined
+        stateCalls += 1
+        return jsonResponse(
+          200,
+          active
+            ? { active: true, job_id: 12, status: 'running', started_at: null }
+            : { active: false, job_id: null, status: null, started_at: null },
+        )
+      },
+    ])
+    const { wrapper } = await mountRouted(MatchView, {
+      path: SHOPPING_PATH,
+      setup: withSeason,
+    })
+    await flushPromises()
+    const poolBefore = poolCalls(fetchMock).length
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    await flushPromises()
+    expect(stateCalls).toBe(1)
+    expect(poolCalls(fetchMock)).toHaveLength(poolBefore)
+
+    active = true
+    await vi.advanceTimersByTimeAsync(10_000)
+    await flushPromises()
+    expect(stateCalls).toBe(2)
+    expect(poolCalls(fetchMock).length).toBeGreaterThan(poolBefore)
+    expect(wrapper.find('[data-testid="automatic-running"]').exists()).toBe(true)
+  })
+
+  it('refetches sponsors and the match report when the run finishes', async () => {
+    vi.useFakeTimers()
+    let poolCallsMade = 0
+    let reportCalls = 0
+    const fetchMock = mockRoutes([
+      (url, init) => {
+        if (
+          !url.includes('/manual-match/pool') ||
+          (init.method ?? 'GET') !== 'GET'
+        ) {
+          return undefined
+        }
+        poolCallsMade += 1
+        return jsonResponse(
+          200,
+          pool(
+            [family()],
+            poolCallsMade === 1
+              ? {
+                  active: true,
+                  job_id: 12,
+                  status: 'running',
+                  started_at: null,
+                }
+              : {
+                  active: false,
+                  job_id: null,
+                  status: null,
+                  started_at: null,
+                },
+          ),
+        )
+      },
+      sponsorsHandler([sponsor()]),
+      (url) => {
+        if (!url.includes('/diagnostics/match-report')) return undefined
+        reportCalls += 1
+        return jsonResponse(200, [])
+      },
+    ])
+    const { wrapper } = await mountRouted(MatchView, {
+      path: SHOPPING_PATH,
+      setup: withSeason,
+    })
+    await flushPromises()
+
+    const sponsorCalls = () =>
+      fetchMock.mock.calls.filter((call) =>
+        String(call[0]).includes('/manual-match/sponsors'),
+      ).length
+    const sponsorsBefore = sponsorCalls()
+    expect(reportCalls).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    await flushPromises()
+
+    expect(sponsorCalls()).toBeGreaterThan(sponsorsBefore)
+    expect(reportCalls).toBeGreaterThan(1)
+    expect(wrapper.find('[data-testid="automatic-running"]').exists()).toBe(false)
   })
 
 })
@@ -1170,6 +1424,43 @@ describe('automatic matcher', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]!.text()).toContain('unmatched_family')
     expect(rows[0]!.text()).toContain('no sponsor capacity')
+  })
+
+  it('links the blocking job from context when enqueueing is refused', async () => {
+    mockRoutes([
+      poolHandler(() => pool([family()])),
+      sponsorsHandler([sponsor()]),
+      (url, init) => {
+        if (
+          url.endsWith('/runs/match/settings') &&
+          (init.method ?? 'GET') === 'GET'
+        ) {
+          return jsonResponse(200, MATCH_SETTINGS)
+        }
+        if (url.endsWith('/seasons/2026/jobs') && init.method === 'POST') {
+          return jsonResponse(409, {
+            detail: {
+              code: 'match_running',
+              message: 'An automatic match is already running.',
+              job_id: 33,
+            },
+          })
+        }
+        return undefined
+      },
+    ])
+    const { wrapper } = await mountRouted(MatchView, {
+      path: SHOPPING_PATH,
+      setup: withCoordinator,
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="run-automatic-match"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="auto-error"]').text()).toContain(
+      'Open job #33',
+    )
   })
 })
 

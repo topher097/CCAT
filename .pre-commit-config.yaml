@@ -42,6 +42,17 @@ repos:
       pass_filenames: false
       always_run: true
       language: system
+    - id: openapi-drift
+      name: openapi drift check
+      entry: bash
+      args:
+        - -c
+        - >-
+          uv run python scripts/export_openapi.py &&
+          git diff --exit-code frontend/openapi.json
+      pass_filenames: false
+      always_run: true
+      language: system
 
 
 - repo: https://github.com/kynan/nbstripout
