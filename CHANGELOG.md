@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.4.2 - 2026-12-06
+
+### Major
+
+- feat(match): one sponsor search, has-capacity default, no include-full checkbox
+- feat(duplications): carry merged values on pending multi-member audits
+- feat(duplications): two-mode resolution for pending single-survivor groups
+- feat(duplications): explicit Mark audited / Mark resolved buttons for pending single-survivor groups
+- feat(duplications): undo resolve regardless of packet dispatch
+
+### Minor
+
+- fix(match): review findings 1-11 across match page and manual matcher
+- fix(match): review follow-up on sponsor picker and run-finish refresh
+- fix(match): hold filter chips now refetch the pool
+
+### Misc
+
+- style(fe): button press/hover feedback, shared focus ring, chip transitions
+- style(match): panel polish, stable pool during refresh, unified picker refresh
+- docs: record hold-filter fix and picker simplification in the match plan
+- ci: regenerate openapi after docstring cleanup, add drift pre-commit hook
+- docs: plan for merge-here vs resolve-only duplication resolution
+- docs: reconcile audit architecture for merge-here vs resolve-only
+
 ## v1.4.1 - 2026-12-05
 
 ### Major
