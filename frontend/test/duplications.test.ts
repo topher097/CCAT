@@ -761,19 +761,24 @@ describe('duplication detail', () => {
         if (url.includes('/duplications/g1'))
           return jsonResponse(
             200,
-            detail([
-              member({ zite_record_id: 'r1', survivor: true }),
-              member({
-                zite_record_id: 'r2',
-                survivor: false,
-                decision: 'not_duplicate',
-                assigned_id: '1B',
-                state: 'released',
-                row_key: 'r2',
-                raw: { first_name: 'Anne' },
-                screened: null,
-              }),
-            ]),
+            // The API derives "resolved" from the single undecided member
+            // before any state row exists; only audited_at marks recorded.
+            detail(
+              [
+                member({ zite_record_id: 'r1', survivor: true }),
+                member({
+                  zite_record_id: 'r2',
+                  survivor: false,
+                  decision: 'not_duplicate',
+                  assigned_id: '1B',
+                  state: 'released',
+                  row_key: 'r2',
+                  raw: { first_name: 'Anne' },
+                  screened: null,
+                }),
+              ],
+              { status: 'resolved' },
+            ),
           )
         return undefined
       },
@@ -784,14 +789,20 @@ describe('duplication detail', () => {
     })
     await flushPromises()
 
-    const markResolved = wrapper.get('[data-testid="mark-audited"]')
+    const markAudited = wrapper.get('[data-testid="mark-audited"]')
+    const markResolved = wrapper.get('[data-testid="mark-resolved"]')
+    expect(markAudited.text()).toBe('Mark audited')
+    expect(markAudited.attributes('title')).toContain(
+      'Mark resolved finalizes it as stored',
+    )
     expect(markResolved.text()).toBe('Mark resolved')
     expect(markResolved.attributes('title')).toContain(
       'Every other submission is decided',
     )
-    expect(wrapper.get('[data-testid="save"]').text()).toBe('Save decisions')
-    expect(wrapper.get('thead').text()).not.toContain('Current (editable)')
-    expect(wrapper.find('input[name="first_name"]').exists()).toBe(false)
+    // Not recorded yet: the Current column stays available while pending.
+    expect(wrapper.get('[data-testid="save"]').text()).toBe('Save current values')
+    expect(wrapper.get('thead').text()).toContain('Current (editable)')
+    expect(wrapper.find('input[name="first_name"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="sponsor-pick"]').exists()).toBe(false)
 
     await markResolved.trigger('click')
@@ -810,6 +821,7 @@ describe('duplication detail', () => {
     )
     expect(wrapper.get('thead').text()).not.toContain('Current (editable)')
     expect(wrapper.find('[data-testid="mark-audited"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="mark-resolved"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="undo-audit"]').exists()).toBe(false)
   })
 
@@ -858,10 +870,11 @@ describe('duplication detail', () => {
     })
     await flushPromises()
 
-    await wrapper.get('[data-testid="mark-audited"]').trigger('click')
+    await wrapper.get('[data-testid="mark-resolved"]').trigger('click')
     await flushPromises()
 
     expect(wrapper.find('[data-testid="mark-audited"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="mark-resolved"]').exists()).toBe(false)
     expect(wrapper.get('thead').text()).not.toContain('Current (editable)')
     expect(wrapper.get('[data-testid="decision-notice"]').text()).toBe(
       'Duplication resolved.',
@@ -886,9 +899,13 @@ describe('duplication detail', () => {
       'Resolve undone.',
     )
     expect(wrapper.get('[data-testid="mark-audited"]').text()).toBe(
+      'Mark audited',
+    )
+    expect(wrapper.get('[data-testid="mark-resolved"]').text()).toBe(
       'Mark resolved',
     )
-    expect(wrapper.get('thead').text()).not.toContain('Current (editable)')
+    // Undo removes the state row, so the group is pending again.
+    expect(wrapper.get('thead').text()).toContain('Current (editable)')
   })
 
   it('keeps the current column for a single-member group', async () => {
@@ -907,11 +924,12 @@ describe('duplication detail', () => {
     expect(wrapper.get('[data-testid="mark-audited"]').text()).toBe(
       'Mark audited',
     )
+    expect(wrapper.find('[data-testid="mark-resolved"]').exists()).toBe(false)
     expect(wrapper.get('thead').text()).toContain('Current (editable)')
     expect(wrapper.find('input[name="first_name"]').exists()).toBe(true)
   })
 
-  it('hides and restores the current column as a pending decision flips resolution', async () => {
+  it('keeps the current column while a pending decision changes the survivor', async () => {
     const fetchMock = mockRoutes([
       (url) =>
         url.includes('/duplications/g1')
@@ -942,11 +960,13 @@ describe('duplication detail', () => {
     await wrapper.get('[data-testid="confirm"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('thead').text()).not.toContain('Current (editable)')
-    expect(wrapper.find('input[name="first_name"]').exists()).toBe(false)
+    // Pending, not recorded: the column and its inputs stay available.
+    expect(wrapper.get('thead').text()).toContain('Current (editable)')
+    expect(wrapper.find('input[name="first_name"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="mark-audited"]').text()).toBe(
-      'Mark resolved',
+      'Mark audited',
     )
+    expect(wrapper.find('[data-testid="mark-resolved"]').exists()).toBe(true)
     expect(
       fetchMock.mock.calls.some(
         (call) => (call[1] as RequestInit).method === 'POST',
@@ -961,6 +981,7 @@ describe('duplication detail', () => {
     expect(wrapper.get('[data-testid="mark-audited"]').text()).toBe(
       'Mark audited',
     )
+    expect(wrapper.find('[data-testid="mark-resolved"]').exists()).toBe(false)
   })
 
   it('opens a blocker dialog and posts nothing when two members are undecided', async () => {
@@ -1107,7 +1128,7 @@ describe('duplication detail', () => {
     ).toBe(false)
   })
 
-  it('Save and mark resolved saves pending decisions, then audits without values', async () => {
+  it('Save and mark audited carries the current values on the dialog confirm', async () => {
     const fetchMock = mockRoutes([
       (url, init) => {
         if (init.method === 'POST' && url.endsWith('/audit'))
@@ -1126,7 +1147,7 @@ describe('duplication detail', () => {
                 }),
               ],
               {
-                status: 'resolved',
+                status: 'audited',
                 audited_at: '2026-11-20T10:00:00Z',
               },
             ),
@@ -1175,16 +1196,16 @@ describe('duplication detail', () => {
     await wrapper.get('[data-testid="confirm"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('thead').text()).not.toContain('Current (editable)')
+    // One pending decision, but nothing recorded: the column is still there.
+    expect(wrapper.get('thead').text()).toContain('Current (editable)')
     await wrapper.get('[data-testid="mark-audited"]').trigger('click')
     await flushPromises()
 
     const dialog = wrapper.get('[role="dialog"]')
     expect(dialog.text()).toContain('Unsaved changes')
-    expect(dialog.text()).toContain(
-      'marking resolved finalizes the surviving entry as stored',
-    )
-    expect(dialog.text()).toContain('Save and mark resolved')
+    expect(dialog.text()).toContain('records the group audited')
+    expect(dialog.text()).toContain('finalizes the surviving entry as stored')
+    expect(dialog.text()).toContain('Save and mark audited')
     expect(dialog.text()).toContain('Mark resolved without saving')
 
     await wrapper.get('[data-testid="confirm"]').trigger('click')
@@ -1202,13 +1223,16 @@ describe('duplication detail', () => {
       confirm: true,
       expected_version: 3,
     })
-    expect(bodyOf(posts[1] as unknown[])).toEqual({ expected_version: 3 })
-    expect(bodyOf(posts[1] as unknown[])).not.toHaveProperty('values')
+    expect(bodyOf(posts[1] as unknown[])).toMatchObject({
+      values: { first_name: 'Ann' },
+      expected_version: 3,
+    })
     expect(wrapper.get('[data-testid="decision-notice"]').text()).toBe(
-      'Duplication resolved.',
+      'Duplication marked audited.',
     )
-    expect(wrapper.get('thead').text()).not.toContain('Current (editable)')
-    expect(wrapper.find('[data-testid="mark-audited"]').exists()).toBe(false)
+    // Values carried: recorded audited keeps the legacy read-only column.
+    expect(wrapper.get('thead').text()).toContain('Current (editable)')
+    expect(wrapper.get('[data-testid="mark-audited"]').text()).toBe('Re-audit')
   })
 
   it('Mark resolved without saving sends pending decisions, then audits without values', async () => {
@@ -1282,7 +1306,7 @@ describe('duplication detail', () => {
     await flushPromises()
 
     const dialog = wrapper.get('[role="dialog"]')
-    expect(dialog.text()).toContain('Save and mark resolved')
+    expect(dialog.text()).toContain('Save and mark audited')
     expect(dialog.text()).toContain('Mark resolved without saving')
     await wrapper.get('[data-testid="alternate"]').trigger('click')
     await flushPromises()
@@ -1424,12 +1448,13 @@ describe('duplication detail', () => {
     ).toBe(false)
 
     expect(wrapper.get('[data-testid="mark-audited"]').text()).toBe(
-      'Mark resolved',
+      'Mark audited',
     )
+    expect(wrapper.find('[data-testid="mark-resolved"]').exists()).toBe(true)
 
-    // Save and mark resolved saves the decision first, then audits.
+    // Mark resolved without saving saves the decision first, then audits.
     await wrapper.get('[data-testid="mark-audited"]').trigger('click')
-    await wrapper.get('[data-testid="confirm"]').trigger('click')
+    await wrapper.get('[data-testid="alternate"]').trigger('click')
     await flushPromises()
 
     const posts = fetchMock.mock.calls.filter(
@@ -1637,6 +1662,7 @@ describe('duplication detail', () => {
     const button = wrapper.get('[data-testid="mark-audited"]')
     expect(button.text()).toBe('Re-audit')
     expect(button.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-testid="mark-resolved"]').exists()).toBe(false)
     const undo = wrapper.get('[data-testid="undo-audit"]')
     expect(undo.text()).toBe('Undo audit')
     expect(undo.attributes('title')).toBe(
@@ -2645,7 +2671,7 @@ describe('duplication merged current column', () => {
     expect(wrapper.text()).not.toContain('No submission is left to survive')
     expect(wrapper.find('[data-testid="confirm"]').exists()).toBe(true)
 
-    await wrapper.get('[data-testid="confirm"]').trigger('click')
+    await wrapper.get('[data-testid="alternate"]').trigger('click')
     await flushPromises()
 
     expect(posts.map((post) => post.url.split('/seasons/2026/')[1])).toEqual([
@@ -2802,7 +2828,11 @@ describe('duplication merged current column', () => {
     expect(bodyOf(patch as unknown[])).toEqual({ first_name: 'Annie' })
     expect(bodyOf(patch as unknown[])).not.toHaveProperty('sponsor_id')
 
+    // Dirty the column again so the merge audit carries values and the pick.
+    await wrapper.get('input[name="first_name"]').setValue('Annie2')
     await wrapper.get('[data-testid="mark-audited"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="confirm"]').trigger('click')
     await flushPromises()
     const audit = fetchMock.mock.calls.find(
       (call) =>
@@ -2935,6 +2965,255 @@ describe('duplication merged current column', () => {
       (call) => (call[1] as RequestInit).method === 'PATCH',
     )
     expect(bodyOf(patch as unknown[])).toEqual({ first_name: 'Anne', dob: '2018-01-01' })
+  })
+})
+
+describe('duplication manual groups', () => {
+  const manualMember = (id: 'm1' | 'm2', decision: string | null = null) =>
+    member({
+      zite_record_id: id,
+      row_key: id === 'm1' ? '34' : '99',
+      survivor: false,
+      raw:
+        id === 'm1'
+          ? { first_name: 'Ann', dob: '2018-01-01' }
+          : { first_name: 'Anne', dob: '' },
+      screened: {
+        zite_record_id: id,
+        sponsor_id: id === 'm1' ? 34 : 99,
+        first_name: id === 'm1' ? 'Ann' : 'Anne',
+        dob: id === 'm1' ? '2018-01-01' : null,
+        status: 'new',
+        row_version: id === 'm1' ? 3 : 4,
+      },
+      row_version: id === 'm1' ? 3 : 4,
+      decision,
+    })
+  const manualDetail = (
+    members: unknown[] = [manualMember('m1'), manualMember('m2')],
+    overrides: Record<string, unknown> = {},
+  ) =>
+    detail(members, {
+      entity: 'sponsor',
+      group_key: 'manual:34|99',
+      current: {},
+      current_row_key: '',
+      ...overrides,
+    })
+
+  it('binds the column to the first member of a manual group and seeds the pick', async () => {
+    const fetchMock = mockRoutes([
+      (url) =>
+        url.includes('/duplications/g1')
+          ? jsonResponse(200, manualDetail())
+          : undefined,
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/registry/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    // No survivor flag on either member: the column still binds to a real row.
+    expect(wrapper.get('thead').text()).toContain('Current (editable)')
+    expect(
+      (wrapper.get('input[name="first_name"]').element as HTMLInputElement).value,
+    ).toBe('Ann')
+    expect(
+      (wrapper.get('[data-testid="sponsor-pick"]').element as HTMLSelectElement)
+        .value,
+    ).toBe('34')
+
+    await wrapper.get('[data-testid="sponsor-pick"]').setValue('99')
+    await flushPromises()
+
+    // seedDraft fills the cells immediately; no reload.
+    expect(
+      (wrapper.get('input[name="first_name"]').element as HTMLInputElement).value,
+    ).toBe('Anne')
+    expect(
+      (wrapper.get('[data-testid="sponsor-pick"]').element as HTMLSelectElement)
+        .value,
+    ).toBe('99')
+    expect(
+      fetchMock.mock.calls.every(
+        (call) =>
+          ((call[1] as RequestInit | undefined)?.method ?? 'GET') === 'GET',
+      ),
+    ).toBe(true)
+  })
+
+  it('saves values while pending and sends a resolve-only body once recorded', async () => {
+    const fetchMock = mockRoutes([
+      (url, init) => {
+        if (init.method === 'PATCH' && url.endsWith('/sponsors/34'))
+          return jsonResponse(200, {
+            entity: 'sponsor',
+            key: '34',
+            row: {
+              zite_record_id: 'm1',
+              sponsor_id: 34,
+              first_name: 'Annie',
+              dob: '2018-01-01',
+              status: 'new',
+            },
+            baseline: {},
+            submissions: [],
+            status: 'new',
+            row_version: 4,
+            last_updated_by: 'cmendres',
+            last_updated_at: '2026-11-20T10:00:00Z',
+            audited_at: null,
+            diagnostics: {},
+          })
+        if (init.method === 'POST' && url.endsWith('/audit'))
+          return jsonResponse(
+            200,
+            manualDetail([manualMember('m1', 'ignore'), manualMember('m2')], {
+              status: 'resolved',
+              audited_at: '2026-11-20T10:00:00Z',
+            }),
+          )
+        if (url.includes('/duplications/g1'))
+          return jsonResponse(
+            200,
+            manualDetail([manualMember('m1'), manualMember('m2', 'ignore')], {
+              status: 'resolved',
+            }),
+          )
+        return undefined
+      },
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/registry/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    // One member decided, group not recorded: the column stays writable.
+    expect(wrapper.get('thead').text()).toContain('Current (editable)')
+    await wrapper.get('input[name="first_name"]').setValue('Annie')
+    await wrapper.get('[data-testid="save"]').trigger('click')
+    await flushPromises()
+
+    const patch = fetchMock.mock.calls.find(
+      (call) => (call[1] as RequestInit).method === 'PATCH',
+    )
+    expect(bodyOf(patch as unknown[])).toMatchObject({ first_name: 'Annie' })
+
+    await wrapper.get('[data-testid="mark-resolved"]').trigger('click')
+    await flushPromises()
+
+    const audit = fetchMock.mock.calls.find(
+      (call) =>
+        (call[1] as RequestInit).method === 'POST' &&
+        String(call[0]).endsWith('/audit'),
+    )
+    expect(bodyOf(audit as unknown[])).toEqual({ expected_version: 4 })
+    expect(wrapper.get('thead').text()).not.toContain('Current (editable)')
+  })
+
+  it('carries the picked row and values when the dialog confirm merges', async () => {
+    const fetchMock = mockRoutes([
+      (url, init) => {
+        if (init.method === 'POST' && url.endsWith('/audit'))
+          return jsonResponse(
+            200,
+            manualDetail(
+              [manualMember('m1'), manualMember('m2', 'not_duplicate')],
+              { status: 'audited', audited_at: '2026-11-20T10:00:00Z' },
+            ),
+          )
+        if (url.includes('/duplications/g1'))
+          return jsonResponse(
+            200,
+            manualDetail(
+              [manualMember('m1'), manualMember('m2', 'not_duplicate')],
+              { status: 'resolved' },
+            ),
+          )
+        return undefined
+      },
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/registry/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    // Pick the second row, then make the current column dirty.
+    await wrapper.get('[data-testid="sponsor-pick"]').setValue('99')
+    await wrapper.get('input[name="first_name"]').setValue('Annie')
+    await wrapper.get('[data-testid="mark-audited"]').trigger('click')
+    await flushPromises()
+
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.text()).toContain('Save and mark audited')
+    expect(dialog.text()).toContain('Mark resolved without saving')
+
+    await wrapper.get('[data-testid="confirm"]').trigger('click')
+    await flushPromises()
+
+    const audit = fetchMock.mock.calls.find(
+      (call) =>
+        (call[1] as RequestInit).method === 'POST' &&
+        String(call[0]).endsWith('/audit'),
+    )
+    expect(bodyOf(audit as unknown[])).toMatchObject({
+      values: { first_name: 'Annie', sponsor_id: 99 },
+      expected_version: 4,
+    })
+    expect(wrapper.get('[data-testid="decision-notice"]').text()).toBe(
+      'Duplication marked audited.',
+    )
+  })
+
+  it('carries the picked row and values on a clean Mark audited', async () => {
+    const fetchMock = mockRoutes([
+      (url, init) => {
+        if (init.method === 'POST' && url.endsWith('/audit'))
+          return jsonResponse(
+            200,
+            manualDetail(
+              [manualMember('m1'), manualMember('m2', 'not_duplicate')],
+              { status: 'audited', audited_at: '2026-11-20T10:00:00Z' },
+            ),
+          )
+        if (url.includes('/duplications/g1'))
+          return jsonResponse(
+            200,
+            manualDetail(
+              [manualMember('m1'), manualMember('m2', 'not_duplicate')],
+              { status: 'resolved' },
+            ),
+          )
+        return undefined
+      },
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/registry/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    // Clean draft: Mark audited carries the column and the picked row.
+    await wrapper.get('[data-testid="sponsor-pick"]').setValue('99')
+    await flushPromises()
+    await wrapper.get('[data-testid="mark-audited"]').trigger('click')
+    await flushPromises()
+
+    const audit = fetchMock.mock.calls.find(
+      (call) =>
+        (call[1] as RequestInit).method === 'POST' &&
+        String(call[0]).endsWith('/audit'),
+    )
+    expect(bodyOf(audit as unknown[])).toMatchObject({
+      values: { sponsor_id: 99 },
+      expected_version: 4,
+    })
+    expect(wrapper.get('[data-testid="decision-notice"]').text()).toBe(
+      'Duplication marked audited.',
+    )
   })
 })
 

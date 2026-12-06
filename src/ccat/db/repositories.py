@@ -2051,9 +2051,10 @@ class SeasonStoreRepository:
             entry_key: The key of the row carrying the group's merged
                 entry; it is recorded so a later read of the group knows
                 which row the adjudication landed on.
-            status: The recorded group status: "audited" for a lone
-                submission or a legacy audit, "resolved" when every
-                member but the survivor is decided.
+            status: The recorded group status: "audited" when the audit
+                carried values, for a lone submission, or a legacy
+                audit; "resolved" when every member but the survivor is
+                decided and no values were carried.
         """
         now = datetime.now(UTC)
         async with self._transaction():

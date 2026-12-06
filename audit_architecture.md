@@ -400,11 +400,12 @@ because the AI commits carry the prepared (letterless) duplicate rows.
 A group is `pending` (the number of undecided submissions is not exactly
 one), `resolved` (exactly one submission is undecided) or `audited` (the
 auditor signed the group off). `pending` and the pre-audit `resolved` are
-derived from the decision trail. Once the group is signed off, the
+derived from the decision trail; neither has a state row, so the group is
+still open for its audit. Once the group is signed off, the
 `duplication_state` table records the final status (season, sheet, group
-key, status, audited at and by, reconciled at): `resolved` when the
-sign-off left the single undecided survivor as-is (the Mark resolved
-flow), `audited` for a lone-submission group or a legacy merged audit.
+key, status, audited at and by, reconciled at): `audited` when the audit
+carried merged values, `resolved` when it carried none (the Mark resolved
+flow). A lone-submission group records `audited`.
 
 **Mark audited** (`POST /duplications/{id}/audit`) takes an optional body:
 
@@ -415,14 +416,24 @@ flow), `audited` for a lone-submission group or a legacy merged audit.
 `values` are the surviving entry's reviewed `Current (editable)` values
 (canonical DTO names; the route maps them back to the legacy columns) and
 `expected_version` is that row's `row_version`. Without `values` the
-stored row is finalized as it stands. A first audit of a group whose
-other members are all decided — every submission but the surviving one
-marked *Ignore* or *Not duplicate* — refuses carried values (and a
-sponsor pick) with `409`: the surviving entry is finalized as its stored
-row stands, the merged column is no longer a source of final values,
-and the page hides the column and reads **Mark resolved**; every
-released entry is signed off on its own audit page. The audit then, in
-order:
+stored row is finalized as it stands.
+
+While a multi-member group has no recorded state row, the audit request
+says which mode the auditor chose:
+
+- **Save and mark audited** — the request carries the merged values (and
+  a sponsor pick): they are written onto the surviving row and the group
+  records `audited`. The target row must not itself be audited: an
+  audited surviving entry is refused with `409 row_audited`, and an
+  audited entry whose sponsor packet is dispatched is refused for the
+  same reason.
+- **Mark resolved** — the request carries no values: the surviving entry
+  is finalized as its stored row stands and the group records
+  `resolved`, so the resolve-only view persists across reloads and a
+  later re-audit refuses carried values with `409`.
+
+Every released entry is signed off on its own audit page. The audit
+then, in order:
 
 1. refuses unless exactly one submission is undecided — zero leaves the
    group without a surviving entry ("this group has no surviving entry;
@@ -440,8 +451,9 @@ order:
 4. re-derives the angel columns of every affected family
    (`_refresh_angel_columns`), because the rollup counts only audited
    children and the audit save never touches assignment columns;
-5. records the group's audited state — the flag that says the affected
-   `final_*` tables were reconciled with the adjudication.
+5. records the group's state — `audited` when values were carried,
+   `resolved` when none were — the flag that says the affected `final_*`
+   tables were reconciled with the adjudication.
 
 Each distinct row is saved at most once, so a family group whose
 submissions share one family row audits cleanly.
@@ -454,6 +466,13 @@ the audit re-affirms it without values (auditing the same group twice
 stays `200`) and refuses a carried value change with `409 row_audited` —
 the same code and meaning as the row pages, pointing at the admin
 override. The row page's `duplicate_pending` guard is unchanged.
+
+**Undoing a group's audit** (admin-only, `POST /duplications/{id}/unaudit`)
+reopens the group regardless of the entry's dispatch state: the entry row
+returns to `new`, its values are untouched, and the state row is deleted.
+A dispatched packet is a snapshot the system never regenerates, so
+dispatch does not freeze the undo; the value-finality guards live on the
+audit and row-edit paths.
 
 The group's audit is not one transaction: it is several commits, and the
 group state row is written last. A crash halfway leaves a partially
@@ -583,14 +602,24 @@ the row they are written to as `current_row_key`. The auditor's edits
 are saved with the whole editable column, so what the column shows is
 what is written.
 
-When every member but one is decided (*Ignore* / *Not duplicate*), the
-column no longer carries values for any entry: the page hides it, the
-button reads **Mark resolved**, and a first audit that still carries
-values or a sponsor pick is refused with `409`. The surviving entry is
-finalized as its stored row stands; each released entry is signed off
-on its own audit page. The column (and the pick) only remain for
-groups with two or more undecided submissions and for single-member
-groups, whose fold is the entry's own data.
+While a multi-member group has no recorded state row, the column (and
+the sponsor pick) stay available even when every member but one is
+decided (*Ignore* / *Not duplicate*), so the merged values can still be
+carried. The audit's mode decides the recorded status: values carried →
+`audited`, none → `resolved`. On the page the audit button reads **Mark
+resolved** in this state; with unsaved column edits the confirm dialog
+offers the choice — **Save and mark audited** carries the edited values
+(and the sponsor pick) and records `audited`, **Mark resolved without
+saving** finalizes the surviving entry as its stored row stands and
+records `resolved`; the column's plain Save keeps the edited values on
+that row without finalizing. Once the state row reads `resolved`, the
+page hides
+the column and a re-audit that carries values or a sponsor pick is
+refused with `409`. Each released entry is signed off on its own audit
+page. A still-pending group refuses a value or pick carried onto an
+audited target row with `409 row_audited`. The column (and the pick)
+always remain for groups with two or more undecided submissions and for
+single-member groups, whose fold is the entry's own data.
 
 For a **sponsor group** the merged entry's final sponsor number is the
 auditor's choice. The Current column offers a select over the group's

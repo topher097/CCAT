@@ -107,17 +107,39 @@ const survivingEntry = computed<DuplicationMember | null>(() => {
   if (undecidedMembers.value.length !== 1) return null
   return undecidedMembers.value[0] ?? null
 })
-/** A multi-member group whose single undecided submission is the survivor. */
+/** A recorded state row exists: the group's adjudication is final. The
+ *  detail's status is derived from the decisions, so it cannot tell a
+ *  pending group with one survivor from a recorded-resolved one;
+ *  `audited_at` only exists once the state row is written. */
+const adjudicationRecorded = computed(
+  () => detail.value?.audited_at != null,
+)
+/** A multi-member group recorded resolved: the Current column is gone. */
 const resolvedAdjudication = computed(
   () =>
     detail.value !== null &&
-    detail.value.status !== 'audited' &&
     members.value.length > 1 &&
+    adjudicationRecorded.value &&
+    detail.value.status === 'resolved',
+)
+/** One undecided survivor on a still-pending group: the resolve-only choice. */
+const pendingResolution = computed(
+  () =>
+    detail.value !== null &&
+    members.value.length > 1 &&
+    !adjudicationRecorded.value &&
     undecidedMembers.value.length === 1,
 )
 /** The member the Current column would bind to if it were clean. */
 const preferredMember = computed<DuplicationMember | null>(
-  () => survivingEntry.value ?? flaggedMember.value,
+  () =>
+    survivingEntry.value ??
+    flaggedMember.value ??
+    // A manual group has no flagged survivor; bind to a real row while pending.
+    // With no undecided member there is no entry to write to, so stay unbound.
+    (adjudicationRecorded.value || undecidedMembers.value.length === 0
+      ? null
+      : (members.value[0] ?? null)),
 )
 /** The member the Current column is actually bound to. */
 const boundMember = computed<DuplicationMember | null>(() => {
@@ -204,19 +226,23 @@ const releaseTitle = computed(() => {
 const auditHint = computed(() => {
   if (!detail.value) return ''
   if (undecidedMembers.value.length !== 1) return blockerMessage.value
-  if (resolvedAdjudication.value)
-    return 'Every other submission is decided. Marking resolved finalizes the surviving entry as stored; released entries are audited on their own pages.'
+  if (pendingResolution.value)
+    return 'Every other submission is decided. Mark audited carries the Current column onto the surviving entry and records the group audited; Mark resolved finalizes it as stored and records the group resolved.'
   if (isDirty.value)
     return 'Marks the group audited; you choose whether to save the unsaved changes first.'
   if (detail.value.status === 'audited')
     return 'The group is audited; auditing again reconciles the final rows again.'
   return 'Marks the group audited and reconciles the affected final rows.'
 })
+const resolveHint = computed(
+  () =>
+    'Every other submission is decided. Mark resolved finalizes the surviving entry as stored, dropping Current-column edits; released entries are audited on their own pages.',
+)
 const auditConfirmMessage = computed(() => {
   const fields = touched.value.size
   const decisions = pending.value.size
-  if (resolvedAdjudication.value)
-    return `This group has unsaved changes: ${decisions} member decision(s). The decisions are saved either way; marking resolved finalizes the surviving entry as stored.`
+  if (pendingResolution.value)
+    return `This group has unsaved changes: ${fields} field(s) in the current column and ${decisions} member decision(s). 'Save and mark audited' keeps the current values and records the group audited; 'Mark resolved without saving' drops them and finalizes the surviving entry as stored.`
   return `This group has unsaved changes: ${fields} field(s) in the current column and ${decisions} member decision(s). The member decisions are saved either way; the current column's edits are kept only by 'Save and mark audited'.`
 })
 const currentBindingText = computed(() => {
@@ -424,6 +450,7 @@ function pickSponsor(rowKey: string): void {
   if (!member || isIgnored(member) || touched.value.size > 0) return
   boundKey.value = rowKey
   pinned.value = true
+  seedDraft()
   notice.value = null
 }
 
@@ -631,8 +658,14 @@ function confirmRelease(): void {
   if (target) toggleDecision(target, 'not_duplicate')
 }
 
-/** Ask what to do with unsaved changes, then mark the group audited. */
-async function markAudited(): Promise<void> {
+/** Ask what to do with unsaved changes, then audit or resolve the group.
+ *
+ *  `resolved` chooses the value-free mode. The active mode's button carries
+ *  the Current column (audited) or omits it (resolved); a dirty draft opens
+ *  the shared dialog, whose primary keeps the values and whose alternate
+ *  drops them.
+ */
+async function markAudited(resolved = false): Promise<void> {
   if (!detail.value || saving.value) return
   if (undecidedMembers.value.length !== 1) {
     blockerOpen.value = true
@@ -642,6 +675,13 @@ async function markAudited(): Promise<void> {
     auditConfirm.value = true
     return
   }
+  if (pendingResolution.value) {
+    await performAudit(
+      resolved || !columnWritable.value ? undefined : payload(),
+    )
+    return
+  }
+  // Non-pending states keep the single Mark audited flow.
   await performAudit(mergeDiffers.value ? payload() : undefined)
 }
 
@@ -677,7 +717,14 @@ async function performAudit(values?: Record<string, unknown>): Promise<void> {
     const bound = boundMember.value
     const version = bound?.row_version
     const sent: Record<string, unknown> = resolving ? {} : { ...(values ?? {}) }
-    if (!resolving && isSponsorGroup.value && boundSponsorNumber.value !== null)
+    // The pick rides only with carried values: a value-free resolve keeps
+    // the surviving row and never targets another member's sponsor number.
+    if (
+      !resolving &&
+      values !== undefined &&
+      isSponsorGroup.value &&
+      boundSponsorNumber.value !== null
+    )
       sent.sponsor_id = boundSponsorNumber.value
     const body: Record<string, unknown> = {}
     if (Object.keys(sent).length > 0) body.values = sent
@@ -692,9 +739,10 @@ async function performAudit(values?: Record<string, unknown>): Promise<void> {
     pending.value = new Map()
     resetDraft()
     resetChildrenDraft()
-    notice.value = resolving
-      ? 'Duplication resolved.'
-      : 'Duplication marked audited.'
+    notice.value =
+      detail.value?.status === 'resolved'
+        ? 'Duplication resolved.'
+        : 'Duplication marked audited.'
   } catch (failure) {
     stale.value = failure instanceof ApiError && failure.status === 412
     submitError.value = messageOf(failure)
@@ -893,15 +941,19 @@ onMounted(() => {
             :disabled="saving"
             :title="auditHint"
             data-testid="mark-audited"
-            @click="markAudited"
+            @click="markAudited(false)"
           >
-            {{
-              detail.status === 'audited'
-                ? 'Re-audit'
-                : resolvedAdjudication
-                  ? 'Mark resolved'
-                  : 'Mark audited'
-            }}
+            {{ detail.status === 'audited' ? 'Re-audit' : 'Mark audited' }}
+          </button>
+          <button
+            v-if="canAudit && pendingResolution"
+            type="button"
+            :disabled="saving"
+            :title="resolveHint"
+            data-testid="mark-resolved"
+            @click="markAudited(true)"
+          >
+            Mark resolved
           </button>
           <button
             v-if="
@@ -1379,13 +1431,9 @@ onMounted(() => {
         :open="auditConfirm"
         title="Unsaved changes"
         :message="auditConfirmMessage"
-        :confirm-label="
-          resolvedAdjudication
-            ? 'Save and mark resolved'
-            : 'Save and mark audited'
-        "
+        confirm-label="Save and mark audited"
         :alternate-label="
-          resolvedAdjudication
+          pendingResolution
             ? 'Mark resolved without saving'
             : 'Mark audited without saving'
         "

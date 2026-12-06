@@ -257,6 +257,10 @@ duplication columns.
   (`_dispatched_sponsor_id` — child/family via `assigned_sponsor_id`,
   sponsor via its own id). Undispatched audited rows accept carried values
   (save already forces `status=audited`).
+  Update (branch `feature/duplication-merge-or-resolve`): a still-pending
+  group — no recorded state row — refuses carried values or a pick onto an
+  audited target even when it is undispatched; recorded-`audited` legacy
+  groups keep the exception above.
 - UI: `currentLocked` computed → explainer copy says the audited entry's
   values are final; `currentReadonly` also honors `current_locked`; each
   member column shows `StatusBadge(row_status)` + a sponsor badge.
