@@ -2608,6 +2608,171 @@ async def test_healthz_readyz(app: Any) -> None:
     await anonymous_client.close()
 
 
+async def _download_artifact_row(app: Any, key: str, filename: str) -> int:
+    """Insert one artifact row and return its id.
+
+    Args:
+        app: The application owning the database.
+        key: The stored root-relative key.
+        filename: The download filename.
+
+    Returns:
+        The new artifact id.
+    """
+    cfg = app.state.cfg
+    engine = create_async_engine(cfg.storage.database_url)
+    from ccat.db.engine import async_session_factory
+    from ccat.db.models import Artifact
+
+    factory = async_session_factory(engine)
+    try:
+        async with factory() as session:
+            row = Artifact(
+                season_id=1,
+                kind="child_sheet",
+                path=key,
+                filename=filename,
+                content_type="application/pdf",
+                size_bytes=13,
+                sha256="x",
+                created_by="system",
+            )
+            session.add(row)
+            await session.commit()
+            return int(row.id)
+    finally:
+        await engine.dispose()
+
+
+async def test_artifact_download_presigned_redirect_in_s3_mode(
+    app: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """S3 mode answers with a 302 to a presigned URL carrying the key."""
+    from cloudpathlib.local import LocalS3Client
+
+    from ccat import storage
+
+    await _seed_default(app)
+    monkeypatch.setenv("CCAT_S3_BUCKET", "ccat2026")
+    monkeypatch.setenv("CCAT_S3_PREFIX", "dev")
+    client = LocalS3Client(local_storage_dir=tmp_path / "bucket")
+    monkeypatch.setattr(storage, "_client", client)
+    target = storage.artifact_root() / "child_sheets" / "loc" / "AT1.pdf"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"%PDF-1.4 sheet")
+    artifact_id = await _download_artifact_row(
+        app, "child_sheets/loc/AT1.pdf", "AT1.pdf"
+    )
+
+    class _Signer:
+        """Capture the presign call and return a fake URL."""
+
+        params: dict[str, str] = {}
+
+        def generate_presigned_url(
+            self,
+            operation: str,
+            *,
+            Params: dict[str, str],  # noqa: N803 - boto3 keyword
+            ExpiresIn: int,  # noqa: N803 - boto3 keyword
+        ) -> str:
+            """Record the presign parameters.
+
+            Args:
+                operation: The boto3 operation name.
+                Params: The signed parameters.
+                ExpiresIn: The URL lifetime.
+
+            Returns:
+                A fake presigned URL.
+            """
+            self.params = Params
+            return f"https://signed.test/{Params['Key']}"
+
+    signer = _Signer()
+    monkeypatch.setattr(client, "client", signer, raising=False)
+    downloader = await _logged_in(app)
+    try:
+        response = await downloader.client.get(
+            f"/api/v1/artifacts/{artifact_id}/download"
+        )
+    finally:
+        await downloader.close()
+
+    assert response.status_code == 302, response.text
+    assert response.headers["location"] == (
+        "https://signed.test/dev/child_sheets/loc/AT1.pdf"
+    )
+    assert response.headers["cache-control"] == "no-store"
+    assert signer.params["Key"] == "dev/child_sheets/loc/AT1.pdf"
+    assert 'filename="AT1.pdf"' in signer.params["ResponseContentDisposition"]
+
+
+async def test_artifact_inline_pdf_streams_in_s3_mode(
+    app: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An inline PDF streams because the presigned disposition downloads."""
+    from cloudpathlib.local import LocalS3Client
+
+    from ccat import storage
+
+    await _seed_default(app)
+    monkeypatch.setenv("CCAT_S3_BUCKET", "ccat2026")
+    monkeypatch.setenv("CCAT_S3_PREFIX", "dev")
+    monkeypatch.setattr(
+        storage,
+        "_client",
+        LocalS3Client(local_storage_dir=tmp_path / "bucket"),
+    )
+    target = storage.artifact_root() / "child_sheets" / "loc" / "AT1.pdf"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"%PDF-1.4 sheet")
+    artifact_id = await _download_artifact_row(
+        app, "child_sheets/loc/AT1.pdf", "AT1.pdf"
+    )
+
+    downloader = await _logged_in(app)
+    try:
+        response = await downloader.client.get(
+            f"/api/v1/artifacts/{artifact_id}/download?inline=true"
+        )
+    finally:
+        await downloader.close()
+
+    assert response.status_code == 200, response.text
+    assert response.content == b"%PDF-1.4 sheet"
+    assert response.headers["content-disposition"].startswith("inline")
+
+
+async def test_readyz_s3_probe(
+    app: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """S3 mode gates readiness on the bucket probe."""
+    from cloudpathlib.local import LocalS3Client
+
+    from ccat import storage
+
+    monkeypatch.setenv("CCAT_S3_BUCKET", "ccat2026")
+    monkeypatch.setenv("CCAT_S3_PREFIX", "dev")
+    monkeypatch.setattr(
+        storage,
+        "_client",
+        LocalS3Client(local_storage_dir=tmp_path / "bucket"),
+    )
+    anonymous_client = Client(app)
+    try:
+        healthy = await anonymous_client.client.get("/api/v1/readyz")
+        assert healthy.status_code == 200, healthy.text
+        assert healthy.json()["checks"]["artifact_root"] is True
+
+        monkeypatch.setattr(storage, "probe", lambda: False)
+        failed = await anonymous_client.client.get("/api/v1/readyz")
+    finally:
+        await anonymous_client.close()
+    assert failed.status_code == 503
+    assert failed.json()["detail"]["checks"]["artifact_root"] is False
+
+
 async def test_environment_lane_is_reported(app: Any) -> None:
     """The lane name comes from the config, so dev can warn its users."""
     cfg = app.state.cfg.model_copy(

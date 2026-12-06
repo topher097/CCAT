@@ -146,7 +146,10 @@ export interface paths {
          *
          *     The id resolves only to a path inside the canonical artifact root
          *     (:func:`ccat.db.artifacts.resolve_download`); sensitive kinds are
-         *     recorded in the security-audit events (§8).
+         *     recorded in the security-audit events (§8).  In S3 mode the response
+         *     is a presigned-GET redirect (plan §3.5); an inline PDF falls back to
+         *     a streamed body because the presigned disposition is an attachment.
+         *     Local mode keeps the historical file response.
          *
          *     Args:
          *         artifact_id: The artifact id.
@@ -156,7 +159,7 @@ export interface paths {
          *         _csrf: CSRF guard.
          *
          *     Returns:
-         *         The file response.
+         *         The redirect, streamed, or file response.
          *
          *     Raises:
          *         ApiError: 404 unknown artifact/missing file; 403 path escape.

@@ -97,6 +97,7 @@ include = [
     "test/test_db_generate.py",
     "test/test_db_import.py",
     "test/test_db_dispatch.py",
+    "test/test_db_dispatch_storage.py",
     "test/test_db_pipeline.py",
     "test/test_db_repo.py",
     "test/test_db_stats.py",
