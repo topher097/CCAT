@@ -931,10 +931,10 @@ def test_mark_audited_finalizes_the_undecided_surviving_entry(
     _run(main())
 
 
-def test_mark_audited_refuses_values_when_one_submission_is_undecided(
+def test_mark_audited_carries_values_when_one_submission_is_undecided(
     tmp_path: Path,
 ) -> None:
-    """A resolved group finalizes its survivor as stored; values are refused."""
+    """A pending group carries values onto its survivor and records audited."""
     cfg = _cfg(tmp_path)
     run_migrations(cfg.storage.database_url)
 
@@ -953,9 +953,56 @@ def test_mark_audited_refuses_values_when_one_submission_is_undecided(
                     "auditor",
                     confirm=True,
                 )
-                with pytest.raises(
-                    AuditError, match="one undecided submission left"
-                ):
+                detail = await db_duplications.mark_audited(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "auditor",
+                    values={"first_name": "Marcus"},
+                )
+                children = await _rows(repo, "child")
+                states = await repo.duplication_state_rows()
+            assert detail["status"] == "audited"
+            assert children["c1b"]["first_name"] == "Marcus"
+            assert children["c1b"]["status"] == "audited"
+            assert children["c1"]["status"] == "new"
+            assert states[0]["status"] == "audited"
+        finally:
+            await uow.engine.dispose()
+
+    _run(main())
+
+
+def test_mark_audited_refuses_values_onto_an_audited_target(
+    tmp_path: Path,
+) -> None:
+    """A pending group still refuses values onto an already audited entry."""
+    cfg = _cfg(tmp_path)
+    run_migrations(cfg.storage.database_url)
+
+    async def main() -> None:
+        uow = _store(cfg)
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed(repo)
+                children = await repo.final_rows("child")
+                for row in children:
+                    if row["zite_record_id"] == "c1b":
+                        row["status"] = "audited"
+                await repo.commit_finals(
+                    "migrate", "child", children, "migration"
+                )
+                group = await _group(repo, "child")
+                await db_duplications.decide(
+                    repo,
+                    cfg,
+                    group["id"],
+                    "c1",
+                    db_duplications.DECISION_IGNORE,
+                    "auditor",
+                    confirm=True,
+                )
+                with pytest.raises(RowAuditedError):
                     await db_duplications.mark_audited(
                         repo,
                         cfg,
@@ -965,8 +1012,8 @@ def test_mark_audited_refuses_values_when_one_submission_is_undecided(
                     )
                 children = await _rows(repo, "child")
                 states = await repo.duplication_state_rows()
-            assert children["c1b"]["status"] == "new"
-            assert children["c1"]["status"] == "new"
+            assert children["c1b"]["first_name"] == "Kiddo"
+            assert children["c1b"]["status"] == "audited"
             assert states == []
         finally:
             await uow.engine.dispose()
@@ -1558,10 +1605,10 @@ def test_audited_unsponsored_child_still_accepts_the_merge(
                 children = await _rows(repo, "child")
                 states = await repo.duplication_state_rows()
             assert detail["current_locked"] is False
-            assert detail["status"] == "resolved"
+            assert detail["status"] == "audited"
             assert children["c1b"]["first_name"] == "Marcus"
             assert children["c1b"]["status"] == "audited"
-            assert states[0]["status"] == "resolved"
+            assert states[0]["status"] == "audited"
         finally:
             await uow.engine.dispose()
 
@@ -1930,12 +1977,12 @@ def test_two_member_family_group_audits_its_shared_row_once(
                 )
                 families = await _rows(repo, "family")
                 states = await repo.duplication_state_rows()
-            assert detail["status"] == "resolved"
+            assert detail["status"] == "audited"
             assert families[1]["first_name"] == "Marcus"
             assert families[1]["status"] == "audited"
             assert families[1]["zite_record_id"] == "rec_f1"
             assert families[2]["status"] == "new"
-            assert states[0]["status"] == "resolved"
+            assert states[0]["status"] == "audited"
         finally:
             await uow.engine.dispose()
 
@@ -2339,11 +2386,11 @@ def test_family_audit_after_a_discard_carries_the_values(
                 )
                 families = await _rows(repo, "family")
                 states = await repo.duplication_state_rows()
-            assert detail["status"] == "resolved"
+            assert detail["status"] == "audited"
             assert families[1]["first_name"] == "Marcus"
             assert families[1]["city"] == "Springfield"
             assert families[1]["status"] == "audited"
-            assert states[0]["status"] == "resolved"
+            assert states[0]["status"] == "audited"
         finally:
             await uow.engine.dispose()
 

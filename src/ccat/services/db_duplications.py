@@ -823,8 +823,8 @@ async def mark_audited(
     is forced back to ``new`` so it awaits its own audit; a discarded
     member's row stays ignored and untouched.  The affected angel
     columns are re-derived, and the group's state row is recorded last
-    as ``resolved`` when every member but the survivor is decided, or
-    ``audited`` otherwise.
+    as ``audited`` when the audit carried values, ``resolved`` when
+    every member but the survivor is decided, or ``audited`` otherwise.
 
     Args:
         repo: The season-bound repository.
@@ -842,9 +842,9 @@ async def mark_audited(
     Raises:
         AuditError: For an unknown group, a group without exactly one
             surviving entry, an unknown field, a missing stored row, or
-            carried values when every other member is decided.
+            carried values on a recorded-resolved group.
         RowAuditedError: When values would change an already audited
-            surviving entry.
+            entry, including a dispatched packet.
         StaleRowVersionError: When the surviving row changed since the
             caller's read.
     """
@@ -874,10 +874,8 @@ async def mark_audited(
     if (
         supplied
         and resolved_outcome
-        and (
-            recorded_state is None
-            or recorded_state.get("status") == STATUS_RESOLVED
-        )
+        and recorded_state is not None
+        and recorded_state.get("status") == STATUS_RESOLVED
     ):
         raise AuditError(
             "this group has one undecided submission left; its stored row"
@@ -988,6 +986,18 @@ async def mark_audited(
             "the surviving entry is already audited and its sponsor's"
             " packet is dispatched; its values are final"
         )
+    if (
+        carried
+        and recorded_state is None
+        and target_row.get("status") == STATUS_AUDITED
+    ):
+        # A still-pending group may carry values onto its entry; an
+        # audited entry stays readonly (dispatched packets already
+        # refused above, and an unsponsored legacy audited entry may
+        # still absorb the merge).
+        raise RowAuditedError(
+            "the surviving entry is already audited; its values are final"
+        )
     # A family group's members share one row, so resolve every member
     # first and close each distinct row out once.
     rows: dict[str, tuple[dict[str, Any], str]] = {}
@@ -1033,7 +1043,11 @@ async def mark_audited(
         group.group_key,
         actor,
         entry_key=str(target_row.get(key_column)),
-        status=STATUS_RESOLVED if resolved_outcome else STATUS_AUDITED,
+        status=(
+            STATUS_RESOLVED
+            if resolved_outcome and not carried
+            else STATUS_AUDITED
+        ),
     )
     detail = await group_detail(repo, wanted_id)
     assert detail is not None

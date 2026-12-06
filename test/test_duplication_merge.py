@@ -297,10 +297,10 @@ async def _resolve_group(repo: Any, cfg: Config) -> str:
     return group_id
 
 
-def test_a_resolved_group_refuses_a_sponsor_pick(
+def test_a_pending_group_carries_a_sponsor_pick(
     tmp_path: Path,
 ) -> None:
-    """A fully resolved group finalizes the survivor; no pick is carried."""
+    """A group pending its audit carries a pick and values onto that row."""
     cfg = _cfg(tmp_path)
     run_migrations(cfg.storage.database_url)
 
@@ -310,20 +310,20 @@ def test_a_resolved_group_refuses_a_sponsor_pick(
             async with uow.store(cfg, "migration") as repo:
                 await _seed_group(repo)
                 group_id = await _resolve_group(repo, cfg)
-                with pytest.raises(
-                    AuditError, match="one undecided submission left"
-                ):
-                    await db_duplications.mark_audited(
-                        repo,
-                        cfg,
-                        group_id,
-                        "auditor",
-                        values={"sponsor_id": 2, "first_name": "Merged"},
-                    )
+                await db_duplications.mark_audited(
+                    repo,
+                    cfg,
+                    group_id,
+                    "auditor",
+                    values={"sponsor_id": 2, "first_name": "Merged"},
+                )
                 sponsors = await _sponsors(repo)
-            assert sponsors[1]["first_name"] == "Mary"
+                states = await repo.duplication_state_rows()
+            assert sponsors[2]["first_name"] == "Merged"
+            assert sponsors[2]["status"] == "audited"
             assert sponsors[1]["status"] == "new"
-            assert sponsors[2]["status"] == "new"
+            assert sponsors[3]["status"] == "ignored"
+            assert states[0]["status"] == "audited"
         finally:
             await uow.engine.dispose()
 

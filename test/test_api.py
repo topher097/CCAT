@@ -3217,10 +3217,10 @@ async def test_duplication_mark_audited(app: Any, auditor: Client) -> None:
     assert rows["c1"]["status"] == "new"
 
 
-async def test_duplication_audit_refuses_values_for_a_resolved_group(
+async def test_duplication_audit_carries_values_for_a_pending_group(
     app: Any, auditor: Client
 ) -> None:
-    """A resolved group's values are refused: the survivor is stored as is."""
+    """A pending group's values land on the survivor and record audited."""
     await _seed_duplicates(app)
     listing = await auditor.client.get("/api/v1/seasons/2026/duplications")
     group = listing.json()["items"][0]
@@ -3231,19 +3231,17 @@ async def test_duplication_audit_refuses_values_for_a_resolved_group(
     )
     assert decided.status_code == 200, decided.text
 
-    refused = await auditor.client.post(
+    audited = await auditor.client.post(
         f"/api/v1/seasons/2026/duplications/{group['id']}/audit",
         json={"values": {"first_name": "Marcus"}},
         headers=auditor.headers(),
     )
-    assert refused.status_code == 409, refused.text
-    detail = refused.json()["detail"]
-    assert detail["code"] == "conflict"
-    assert "one undecided submission left" in detail["message"]
+    assert audited.status_code == 200, audited.text
+    assert audited.json()["status"] == "audited"
 
     stored = await auditor.client.get("/api/v1/seasons/2026/children/c1b")
-    assert stored.json()["row"]["first_name"] == "Kiddo"
-    assert stored.json()["status"] == "new"
+    assert stored.json()["row"]["first_name"] == "Marcus"
+    assert stored.json()["status"] == "audited"
 
 
 async def test_duplication_resolved_re_audit_refuses_values(
