@@ -227,13 +227,17 @@ const auditHint = computed(() => {
   if (!detail.value) return ''
   if (undecidedMembers.value.length !== 1) return blockerMessage.value
   if (pendingResolution.value)
-    return 'Every other submission is decided. Marking resolved finalizes the surviving entry as stored; released entries are audited on their own pages.'
+    return 'Every other submission is decided. Mark audited carries the Current column onto the surviving entry and records the group audited; Mark resolved finalizes it as stored and records the group resolved.'
   if (isDirty.value)
     return 'Marks the group audited; you choose whether to save the unsaved changes first.'
   if (detail.value.status === 'audited')
     return 'The group is audited; auditing again reconciles the final rows again.'
   return 'Marks the group audited and reconciles the affected final rows.'
 })
+const resolveHint = computed(
+  () =>
+    'Every other submission is decided. Mark resolved finalizes the surviving entry as stored, dropping Current-column edits; released entries are audited on their own pages.',
+)
 const auditConfirmMessage = computed(() => {
   const fields = touched.value.size
   const decisions = pending.value.size
@@ -654,8 +658,14 @@ function confirmRelease(): void {
   if (target) toggleDecision(target, 'not_duplicate')
 }
 
-/** Ask what to do with unsaved changes, then mark the group audited. */
-async function markAudited(): Promise<void> {
+/** Ask what to do with unsaved changes, then audit or resolve the group.
+ *
+ *  `resolved` chooses the value-free mode. The active mode's button carries
+ *  the Current column (audited) or omits it (resolved); a dirty draft opens
+ *  the shared dialog, whose primary keeps the values and whose alternate
+ *  drops them.
+ */
+async function markAudited(resolved = false): Promise<void> {
   if (!detail.value || saving.value) return
   if (undecidedMembers.value.length !== 1) {
     blockerOpen.value = true
@@ -665,10 +675,14 @@ async function markAudited(): Promise<void> {
     auditConfirm.value = true
     return
   }
-  // The resolve-only mode carries no values; the Save button writes them.
-  await performAudit(
-    !pendingResolution.value && mergeDiffers.value ? payload() : undefined,
-  )
+  if (pendingResolution.value) {
+    await performAudit(
+      resolved || !columnWritable.value ? undefined : payload(),
+    )
+    return
+  }
+  // Non-pending states keep the single Mark audited flow.
+  await performAudit(mergeDiffers.value ? payload() : undefined)
 }
 
 /** Post every pending member decision and update the local detail. */
@@ -927,15 +941,19 @@ onMounted(() => {
             :disabled="saving"
             :title="auditHint"
             data-testid="mark-audited"
-            @click="markAudited"
+            @click="markAudited(false)"
           >
-            {{
-              detail.status === 'audited'
-                ? 'Re-audit'
-                : pendingResolution
-                  ? 'Mark resolved'
-                  : 'Mark audited'
-            }}
+            {{ detail.status === 'audited' ? 'Re-audit' : 'Mark audited' }}
+          </button>
+          <button
+            v-if="canAudit && pendingResolution"
+            type="button"
+            :disabled="saving"
+            :title="resolveHint"
+            data-testid="mark-resolved"
+            @click="markAudited(true)"
+          >
+            Mark resolved
           </button>
           <button
             v-if="

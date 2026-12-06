@@ -142,7 +142,8 @@ seed the draft until reload.
   group from a recorded-resolved one.
 - Recorded-`audited` groups keep the read-only column view
   (duplication_resolve_plan.md §8 legacy behavior) instead of hiding it.
-- The pending one-survivor dialog carries the two-mode choice:
-  **Save and mark audited** (values + pick → `audited`) vs **Mark
-  resolved without saving** (value-free → `resolved`); a clean draft
-  Mark resolved stays resolve-only.
+- The pending one-survivor state shows the two modes as **side-by-side
+  buttons**: **Mark audited** (values + pick → `audited`) and **Mark
+  resolved** (value-free → `resolved`); a dirty draft opens the shared
+  confirm dialog (primary keeps values → `audited`, alternate drops
+  them → `resolved`).

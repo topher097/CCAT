@@ -789,7 +789,12 @@ describe('duplication detail', () => {
     })
     await flushPromises()
 
-    const markResolved = wrapper.get('[data-testid="mark-audited"]')
+    const markAudited = wrapper.get('[data-testid="mark-audited"]')
+    const markResolved = wrapper.get('[data-testid="mark-resolved"]')
+    expect(markAudited.text()).toBe('Mark audited')
+    expect(markAudited.attributes('title')).toContain(
+      'Mark resolved finalizes it as stored',
+    )
     expect(markResolved.text()).toBe('Mark resolved')
     expect(markResolved.attributes('title')).toContain(
       'Every other submission is decided',
@@ -816,6 +821,7 @@ describe('duplication detail', () => {
     )
     expect(wrapper.get('thead').text()).not.toContain('Current (editable)')
     expect(wrapper.find('[data-testid="mark-audited"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="mark-resolved"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="undo-audit"]').exists()).toBe(false)
   })
 
@@ -864,10 +870,11 @@ describe('duplication detail', () => {
     })
     await flushPromises()
 
-    await wrapper.get('[data-testid="mark-audited"]').trigger('click')
+    await wrapper.get('[data-testid="mark-resolved"]').trigger('click')
     await flushPromises()
 
     expect(wrapper.find('[data-testid="mark-audited"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="mark-resolved"]').exists()).toBe(false)
     expect(wrapper.get('thead').text()).not.toContain('Current (editable)')
     expect(wrapper.get('[data-testid="decision-notice"]').text()).toBe(
       'Duplication resolved.',
@@ -892,6 +899,9 @@ describe('duplication detail', () => {
       'Resolve undone.',
     )
     expect(wrapper.get('[data-testid="mark-audited"]').text()).toBe(
+      'Mark audited',
+    )
+    expect(wrapper.get('[data-testid="mark-resolved"]').text()).toBe(
       'Mark resolved',
     )
     // Undo removes the state row, so the group is pending again.
@@ -914,6 +924,7 @@ describe('duplication detail', () => {
     expect(wrapper.get('[data-testid="mark-audited"]').text()).toBe(
       'Mark audited',
     )
+    expect(wrapper.find('[data-testid="mark-resolved"]').exists()).toBe(false)
     expect(wrapper.get('thead').text()).toContain('Current (editable)')
     expect(wrapper.find('input[name="first_name"]').exists()).toBe(true)
   })
@@ -953,8 +964,9 @@ describe('duplication detail', () => {
     expect(wrapper.get('thead').text()).toContain('Current (editable)')
     expect(wrapper.find('input[name="first_name"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="mark-audited"]').text()).toBe(
-      'Mark resolved',
+      'Mark audited',
     )
+    expect(wrapper.find('[data-testid="mark-resolved"]').exists()).toBe(true)
     expect(
       fetchMock.mock.calls.some(
         (call) => (call[1] as RequestInit).method === 'POST',
@@ -969,6 +981,7 @@ describe('duplication detail', () => {
     expect(wrapper.get('[data-testid="mark-audited"]').text()).toBe(
       'Mark audited',
     )
+    expect(wrapper.find('[data-testid="mark-resolved"]').exists()).toBe(false)
   })
 
   it('opens a blocker dialog and posts nothing when two members are undecided', async () => {
@@ -1435,8 +1448,9 @@ describe('duplication detail', () => {
     ).toBe(false)
 
     expect(wrapper.get('[data-testid="mark-audited"]').text()).toBe(
-      'Mark resolved',
+      'Mark audited',
     )
+    expect(wrapper.find('[data-testid="mark-resolved"]').exists()).toBe(true)
 
     // Mark resolved without saving saves the decision first, then audits.
     await wrapper.get('[data-testid="mark-audited"]').trigger('click')
@@ -1648,6 +1662,7 @@ describe('duplication detail', () => {
     const button = wrapper.get('[data-testid="mark-audited"]')
     expect(button.text()).toBe('Re-audit')
     expect(button.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-testid="mark-resolved"]').exists()).toBe(false)
     const undo = wrapper.get('[data-testid="undo-audit"]')
     expect(undo.text()).toBe('Undo audit')
     expect(undo.attributes('title')).toBe(
@@ -3086,7 +3101,7 @@ describe('duplication manual groups', () => {
     )
     expect(bodyOf(patch as unknown[])).toMatchObject({ first_name: 'Annie' })
 
-    await wrapper.get('[data-testid="mark-audited"]').trigger('click')
+    await wrapper.get('[data-testid="mark-resolved"]').trigger('click')
     await flushPromises()
 
     const audit = fetchMock.mock.calls.find(
@@ -3146,6 +3161,54 @@ describe('duplication manual groups', () => {
     )
     expect(bodyOf(audit as unknown[])).toMatchObject({
       values: { first_name: 'Annie', sponsor_id: 99 },
+      expected_version: 4,
+    })
+    expect(wrapper.get('[data-testid="decision-notice"]').text()).toBe(
+      'Duplication marked audited.',
+    )
+  })
+
+  it('carries the picked row and values on a clean Mark audited', async () => {
+    const fetchMock = mockRoutes([
+      (url, init) => {
+        if (init.method === 'POST' && url.endsWith('/audit'))
+          return jsonResponse(
+            200,
+            manualDetail(
+              [manualMember('m1'), manualMember('m2', 'not_duplicate')],
+              { status: 'audited', audited_at: '2026-11-20T10:00:00Z' },
+            ),
+          )
+        if (url.includes('/duplications/g1'))
+          return jsonResponse(
+            200,
+            manualDetail(
+              [manualMember('m1'), manualMember('m2', 'not_duplicate')],
+              { status: 'resolved' },
+            ),
+          )
+        return undefined
+      },
+    ])
+    const { wrapper } = await mountRouted(DuplicationDetailView, {
+      path: '/registry/duplications/g1',
+      setup: seedSeason,
+    })
+    await flushPromises()
+
+    // Clean draft: Mark audited carries the column and the picked row.
+    await wrapper.get('[data-testid="sponsor-pick"]').setValue('99')
+    await flushPromises()
+    await wrapper.get('[data-testid="mark-audited"]').trigger('click')
+    await flushPromises()
+
+    const audit = fetchMock.mock.calls.find(
+      (call) =>
+        (call[1] as RequestInit).method === 'POST' &&
+        String(call[0]).endsWith('/audit'),
+    )
+    expect(bodyOf(audit as unknown[])).toMatchObject({
+      values: { sponsor_id: 99 },
       expected_version: 4,
     })
     expect(wrapper.get('[data-testid="decision-notice"]').text()).toBe(
