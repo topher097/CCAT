@@ -587,7 +587,8 @@ mark.diff-neutral {
 @media (prefers-reduced-motion: reduce) {
   button,
   .chip,
-  .audit-nav-card {
+  .audit-nav-card,
+  .grid--families {
     transition-duration: 0.01ms;
   }
 }

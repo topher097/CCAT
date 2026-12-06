@@ -130,6 +130,16 @@ const sponsorId = ref<number | null>(null)
 /** Sponsor picker filters: available only by default, with an opt-in search. */
 const sponsorQ = ref('')
 const sponsorIncludeFull = ref(false)
+let sponsorSearchTimer: ReturnType<typeof setTimeout> | null = null
+
+/** One refresh model for the picker: changes reload it, typing is debounced. */
+function onSponsorSearchInput(): void {
+  if (sponsorSearchTimer !== null) clearTimeout(sponsorSearchTimer)
+  sponsorSearchTimer = setTimeout(() => {
+    sponsorSearchTimer = null
+    void loadSponsors()
+  }, 300)
+}
 
 /** Write state. */
 const pending = ref(false)
@@ -847,6 +857,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   stopPolling()
+  if (sponsorSearchTimer !== null) clearTimeout(sponsorSearchTimer)
 })
 </script>
 
@@ -960,8 +971,8 @@ onBeforeUnmount(() => {
           placeholder="Search sponsors"
           aria-label="Search sponsors on the server"
           data-testid="sponsor-picker-search"
+          @input="onSponsorSearchInput"
         />
-        <button type="submit">Search</button>
         <label class="muted">
           <input
             v-model="sponsorIncludeFull"
@@ -1103,7 +1114,14 @@ onBeforeUnmount(() => {
       Choose a sponsor above to enable assignment; the pool below shows every
       family that matches the filters.
     </p>
-    <p v-if="loading" role="status">Loading the pool…</p>
+    <p
+      v-if="loading"
+      class="muted"
+      :class="{ 'refresh-status': items.length > 0 }"
+      role="status"
+    >
+      {{ items.length > 0 ? 'Refreshing the pool…' : 'Loading the pool…' }}
+    </p>
     <p v-else-if="error" class="error-text" role="alert" data-testid="list-error">
       {{ error }} <button type="button" @click="load">Retry</button>
     </p>
@@ -1111,7 +1129,13 @@ onBeforeUnmount(() => {
       No families match these filters.
     </p>
 
-    <div v-else class="grid grid--families" role="list">
+    <div
+      v-if="!error && (items.length > 0 || loading)"
+      class="grid grid--families"
+      :class="{ 'is-loading': loading }"
+      :aria-busy="loading"
+      role="list"
+    >
       <FamilyCard
         v-for="card in items"
         :key="card.family_id"
@@ -1304,8 +1328,9 @@ onBeforeUnmount(() => {
   padding: 0.8rem 1rem;
   margin-bottom: 1rem;
   background: var(--active-bg);
-  border: 2px solid var(--heading);
-  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(10, 20, 30, 0.08);
 }
 
 .sponsor-first h2 {
@@ -1323,10 +1348,24 @@ onBeforeUnmount(() => {
   bottom: 0;
   z-index: 10;
   background: var(--surface);
-  border-top: 2px solid var(--heading);
+  border-top: 1px solid var(--border-strong);
   padding: 0.6rem 0.8rem;
   margin-top: 1rem;
   box-shadow: 0 -4px 16px rgba(10, 20, 30, 0.12);
+}
+
+.grid--families.is-loading {
+  opacity: 0.5;
+  transition: opacity 200ms ease;
+}
+
+.refresh-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .live-warnings {

@@ -939,6 +939,7 @@ describe('match page', () => {
   })
 
   it('asks for sponsors with capacity by default and searches server-side', async () => {
+    vi.useFakeTimers()
     const fetchMock = mockRoutes([
       poolHandler(() => pool([family()])),
       sponsorsHandler([sponsor()]),
@@ -961,7 +962,7 @@ describe('match page', () => {
     expect(params.get('page_size')).toBe('200')
 
     await wrapper.get('[data-testid="sponsor-picker-search"]').setValue('ada')
-    await wrapper.get('[data-testid="sponsor-first"] form').trigger('submit')
+    await vi.advanceTimersByTimeAsync(300)
     await flushPromises()
 
     params = paramsOf(sponsorCalls().at(-1)!)
@@ -972,6 +973,44 @@ describe('match page', () => {
 
     params = paramsOf(sponsorCalls().at(-1)!)
     expect(params.has('has_capacity')).toBe(false)
+  })
+
+  it('debounces sponsor search keystrokes into one request', async () => {
+    vi.useFakeTimers()
+    const fetchMock = mockRoutes([
+      poolHandler(() => pool([family()])),
+      sponsorsHandler([sponsor()]),
+    ])
+    const { wrapper } = await mountRouted(MatchView, {
+      path: '/match',
+      setup: withSeason,
+    })
+    await flushPromises()
+
+    const sponsorCalls = () =>
+      fetchMock.mock.calls.filter((call) =>
+        String(call[0]).includes('/manual-match/sponsors'),
+      )
+    const callsBefore = sponsorCalls().length
+    const input = wrapper.get('[data-testid="sponsor-picker-search"]')
+
+    await input.setValue('a')
+    await vi.advanceTimersByTimeAsync(200)
+    await input.setValue('ad')
+
+    await vi.advanceTimersByTimeAsync(299)
+    await flushPromises()
+    expect(sponsorCalls()).toHaveLength(callsBefore)
+
+    await vi.advanceTimersByTimeAsync(1)
+    await flushPromises()
+
+    expect(sponsorCalls()).toHaveLength(callsBefore + 1)
+    const params = new URL(
+      String(sponsorCalls().at(-1)![0]),
+      'http://localhost',
+    ).searchParams
+    expect(params.get('q')).toBe('ad')
   })
 
   it('merges a selected full sponsor back into the filtered picker', async () => {
