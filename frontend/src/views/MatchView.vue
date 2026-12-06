@@ -31,7 +31,6 @@ import {
   type ManualMatchSponsor,
   type ManualMatchAutomaticRun,
   type PoolParams,
-  type SponsorParams,
 } from '../api/manual-match'
 import { getMatchReport, type MatchReportRow } from '../api/commands'
 import { enqueueJob } from '../api/jobs'
@@ -127,20 +126,6 @@ const {
 } = useSelection()
 /** The sponsor being shopped for; the pool stays hidden until one is chosen. */
 const sponsorId = ref<number | null>(null)
-/** Sponsor picker filters: available only by default, with an opt-in search. */
-const sponsorQ = ref('')
-const sponsorIncludeFull = ref(false)
-let sponsorSearchTimer: ReturnType<typeof setTimeout> | null = null
-
-/** One refresh model for the picker: changes reload it, typing is debounced. */
-function onSponsorSearchInput(): void {
-  if (sponsorSearchTimer !== null) clearTimeout(sponsorSearchTimer)
-  sponsorSearchTimer = setTimeout(() => {
-    sponsorSearchTimer = null
-    void loadSponsors()
-  }, 300)
-}
-
 /** Write state. */
 const pending = ref(false)
 const actionError = ref<string | null>(null)
@@ -472,26 +457,9 @@ async function fetchPool(): Promise<void> {
 }
 
 async function loadSponsors(): Promise<void> {
-  const params: SponsorParams = { page_size: 200 }
-  if (sponsorQ.value) params.q = sponsorQ.value
-  if (!sponsorIncludeFull.value) params.has_capacity = true
-  const result = await listSponsors(seasonName.value, params)
+  // shortcut: the picker fetches and searches only the first 200 sponsors; paginate or search server-side when a program grows past that.
+  const result = await listSponsors(seasonName.value, { page_size: 200 })
   sponsors.value = result.items ?? []
-  // A full-sponsor filter can hide the sponsor being shopped for.
-  if (
-    !sponsorIncludeFull.value &&
-    sponsorId.value !== null &&
-    !sponsors.value.some((s) => s.sponsor_id === sponsorId.value)
-  ) {
-    const result = await listSponsors(seasonName.value, {
-      page_size: 200,
-      q: sponsorQ.value,
-    })
-    const found = (result.items ?? []).find(
-      (s) => s.sponsor_id === sponsorId.value,
-    )
-    if (found) sponsors.value = [...sponsors.value, found]
-  }
 }
 
 async function loadReport(): Promise<void> {
@@ -857,7 +825,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   stopPolling()
-  if (sponsorSearchTimer !== null) clearTimeout(sponsorSearchTimer)
 })
 </script>
 
@@ -963,26 +930,6 @@ onBeforeUnmount(() => {
 
     <div class="sponsor-first" data-testid="sponsor-first">
       <h2>Shopping for sponsor</h2>
-      <form class="status-line" @submit.prevent="loadSponsors">
-        <input
-          v-model="sponsorQ"
-          type="search"
-          name="sponsor_q"
-          placeholder="Search sponsors"
-          aria-label="Search sponsors on the server"
-          data-testid="sponsor-picker-search"
-          @input="onSponsorSearchInput"
-        />
-        <label class="muted">
-          <input
-            v-model="sponsorIncludeFull"
-            type="checkbox"
-            data-testid="sponsor-include-full"
-            @change="loadSponsors"
-          />
-          Include full sponsors
-        </label>
-      </form>
       <SponsorCardList
         :sponsors="sponsors"
         :model-value="sponsorId"

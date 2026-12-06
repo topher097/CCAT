@@ -152,7 +152,7 @@ type SortKey = 'id-asc' | 'id-desc' | 'name' | 'remaining-most' | 'remaining-lea
 const search = ref('')
 const affiliation = ref('')
 const status = ref('')
-const availability = ref<Availability>('any')
+const availability = ref<Availability>('capacity')
 const sort = ref<SortKey>('id-asc')
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
@@ -190,14 +190,14 @@ const filtersActive = computed(
     search.value.trim() !== '' ||
     affiliation.value !== '' ||
     status.value !== '' ||
-    availability.value !== 'any',
+    availability.value !== 'capacity',
 )
 
 function clearFilters(): void {
   search.value = ''
   affiliation.value = ''
   status.value = ''
-  availability.value = 'any'
+  availability.value = 'capacity'
 }
 
 function matches(sponsor: SponsorCard): boolean {
