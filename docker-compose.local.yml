@@ -21,6 +21,13 @@ x-logging: &logging
     max-file: "5"
 
 services:
+  # Artifact storage. Default: local mode — with no CCAT_S3_* set the app
+  # writes /artifacts inside the container (lost when it is recreated).
+  # To use the shared rustfs bucket, set CCAT_S3_BUCKET/PREFIX/ENDPOINT/
+  # ACCESS_KEY_ID/SECRET_ACCESS_KEY in .envrc.private; the base file passes
+  # them through. The endpoint must be https: the dev page is https and a
+  # presigned http:// download is blocked as mixed content.
+  #
   # Same service key as deployed, local ergonomics: the repo source is
   # bind-mounted over the wheel and uvicorn hot-reloads it.
   api:
@@ -39,45 +46,23 @@ services:
       # Local Postgres (service below); deployed lanes get their DSN from
       # the Dokploy env editor instead.
       CCAT_DATABASE_URL: postgresql+asyncpg://ccat:${POSTGRES_PASSWORD:-ccat-dev}@postgres:5432/ccat
-      # Local lanes share the deployed rustfs bucket under their own
-      # prefix; creds come from .envrc.private via the base x-app-env
-      # passthrough (docker-compose.yml).
-      CCAT_S3_BUCKET: ccat2026
-      CCAT_S3_PREFIX: local
-      CCAT_S3_ENDPOINT: http://s3-rustfs-45a6f4-179-66-158-201.sslip.io
-      CCAT_S3_REGION: us-east-1
     volumes:
       - ./src:/app/src:ro
       # `just workbook-export` writes the export straight to the host:
       # the relative `output/...` path in the container is this dir.
       - ./output:/app/output
       - ./data:/app/data:ro
-      # Base dropped ccat-artifacts (deployed lanes use S3); local mode
-      # still writes /artifacts — keep it persistent here.
-      - ccat-local-artifacts:/artifacts
     logging: *logging
 
   worker:
     environment:
       CCAT_DATABASE_URL: postgresql+asyncpg://ccat:${POSTGRES_PASSWORD:-ccat-dev}@postgres:5432/ccat
-      CCAT_S3_BUCKET: ccat2026
-      CCAT_S3_PREFIX: local
-      CCAT_S3_ENDPOINT: http://s3-rustfs-45a6f4-179-66-158-201.sslip.io
-      CCAT_S3_REGION: us-east-1
-    volumes:
-      - ccat-local-artifacts:/artifacts
 
   # Second API lane: same local DSN as `api` (the base file leaves the
   # DSN to the deployed Dokploy environment).
   api-b:
     environment:
       CCAT_DATABASE_URL: postgresql+asyncpg://ccat:${POSTGRES_PASSWORD:-ccat-dev}@postgres:5432/ccat
-      CCAT_S3_BUCKET: ccat2026
-      CCAT_S3_PREFIX: local
-      CCAT_S3_ENDPOINT: http://s3-rustfs-45a6f4-179-66-158-201.sslip.io
-      CCAT_S3_REGION: us-east-1
-    volumes:
-      - ccat-local-artifacts:/artifacts
 
   db-upgrade:
     depends_on:
@@ -145,6 +130,5 @@ services:
 
 volumes:
   ccat-pg-data:
-  ccat-local-artifacts:
   caddy-data:
   caddy-config:
