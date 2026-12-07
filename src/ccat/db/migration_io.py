@@ -921,9 +921,8 @@ def _artifact_key(path: Path, cfg: Config) -> str:
     try:
         return path.resolve().relative_to(root).as_posix()
     except ValueError:
-        # shortcut: outside-root legacy files stay absolute and are
-        # unresolvable in S3 mode; move them under the artifact root
-        # before an S3 import.
+        # shortcut: outside-root legacy files stay absolute; db-import
+        # refuses S3 mode, so this path only runs locally.
         return path.resolve().as_posix()
 
 
@@ -1652,7 +1651,14 @@ def run(
 
     Raises:
         ImportError: On any guard, parse, hash, or validation failure.
+        storage.StorageError: When S3 mode is configured; the import
+            scans and registers local files only.
     """
+    if storage.s3_mode():
+        raise storage.StorageError(
+            "ccat db-import works on local files only; unset"
+            " CCAT_S3_BUCKET to import"
+        )
     if db_url:
         cfg = cfg.model_copy(
             update={

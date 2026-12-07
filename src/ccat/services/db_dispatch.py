@@ -148,6 +148,47 @@ def _packet_dir(cfg: Config, sponsor_id: int) -> ArtifactPath:
     return root / "sponsor_packets" / str(sponsor_id)
 
 
+def _read_manifest_payload(path: ArtifactPath) -> dict[str, Any] | None:
+    """Parse one manifest file.
+
+    Args:
+        path: The manifest path.
+
+    Returns:
+        The manifest payload, or None when it is absent or unreadable.
+    """
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _manifest_sponsors(cfg: Config) -> set[int] | None:
+    """List the sponsor ids that have a packet manifest.
+
+    One paginated bucket listing replaces a HEAD plus a read per sponsor
+    (finding R3b).  Local mode has no bucket, so it returns None and the
+    per-sponsor read is kept.
+
+    Args:
+        cfg: Pipeline configuration.
+
+    Returns:
+        The sponsor ids with a manifest, or None in local mode.
+    """
+    if not storage.s3_mode():
+        return None
+    root = cast("Any", artifact_root(cfg))
+    sponsors: set[int] = set()
+    for path in (root / "sponsor_packets").glob("*/manifest.json"):
+        try:
+            sponsors.add(int(path.parent.name))
+        except ValueError:
+            continue
+    return sponsors
+
+
 def read_manifest(cfg: Config, sponsor_id: int) -> dict[str, Any] | None:
     """Read one sponsor's packet manifest.
 
@@ -164,11 +205,7 @@ def read_manifest(cfg: Config, sponsor_id: int) -> dict[str, Any] | None:
     path = _packet_dir(cfg, sponsor_id) / "manifest.json"
     if not path.is_file():
         return None
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return payload if isinstance(payload, dict) else None
+    return _read_manifest_payload(path)
 
 
 def _render_body(
@@ -500,6 +537,7 @@ async def list_rows(repo: SeasonStoreRepository, cfg: Config) -> dict[str, Any]:
     grouped = _assigned_children(child_rows)
     artifacts = await repo.artifact_rows()
     packets = _packet_artifacts(artifacts)
+    known_manifests = _manifest_sponsors(cfg)
     mail_configured = bool(cfg.dispatch.enabled and cfg.dispatch.sender_email)
 
     recipients: dict[str, list[int]] = {}
@@ -518,7 +556,14 @@ async def list_rows(repo: SeasonStoreRepository, cfg: Config) -> dict[str, Any]:
             continue
         sheet_children = _current_children(children)
         sheets_ready = sum(1 for child in sheet_children if child["generated"])
-        manifest = read_manifest(cfg, sponsor_id)
+        if known_manifests is None:
+            manifest = read_manifest(cfg, sponsor_id)
+        elif sponsor_id in known_manifests:
+            manifest = _read_manifest_payload(
+                _packet_dir(cfg, sponsor_id) / "manifest.json"
+            )
+        else:
+            manifest = None
         draft = await repo.sponsor_draft(sponsor_id)
         attempts = await repo.sponsor_send_attempts(sponsor_id, limit=1)
         attempt_state = attempts[0]["state"] if attempts else None
@@ -751,13 +796,21 @@ async def build_sheets_zip(
     if not planned:
         raise DispatchError(NOT_FOUND, "no child information sheets found")
 
+    try:
+        members = _download_sheet_members(planned)
+    except storage.StorageError as error:
+        raise DispatchError(
+            CONFLICT,
+            "the child information sheets disappeared while the archive was"
+            " being built; try the download again",
+            blocker="packet_changed",
+        ) from error
+
     output = io.BytesIO()
     with zipfile.ZipFile(
         output, mode="w", compression=zipfile.ZIP_DEFLATED
     ) as archive:
-        for name, payload in sorted(
-            _download_sheet_members(planned), key=lambda item: item[0]
-        ):
+        for name, payload in sorted(members, key=lambda item: item[0]):
             archive.writestr(name, payload)
 
     filename = f"child_info_sheets_{cfg.season}"
@@ -1097,7 +1150,15 @@ async def _read_attachments(
             )
     attachments: list[tuple[str, Attachment]] = []
     with storage.scratch("ccat-packet-") as directory:
-        local_files = storage.download_many(paths, directory)
+        try:
+            local_files = storage.download_many(paths, directory)
+        except storage.StorageError as error:
+            raise DispatchError(
+                CONFLICT,
+                "a packet file disappeared while the packet was being read;"
+                " build the packet again before sending",
+                blocker="packet_changed",
+            ) from error
         for item, path, local in zip(items, paths, local_files, strict=True):
             role = str(item.get("role") or "")
             payload = local.read_bytes()

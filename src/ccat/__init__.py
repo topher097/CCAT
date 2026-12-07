@@ -95,6 +95,8 @@ def _typed_errors() -> tuple[type[BaseException], ...]:
     from ccat.sponsor_packets import SponsorPacketError
     from ccat.stats import StatsError
 
+    from ccat.storage import StorageError
+
     return (
         ConfigError,
         AcquisitionError,
@@ -110,6 +112,7 @@ def _typed_errors() -> tuple[type[BaseException], ...]:
         InfoSheetError,
         SponsorPacketError,
         StatsError,
+        StorageError,
         SheetOwnershipError,
     )
 

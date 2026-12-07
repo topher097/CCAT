@@ -19,7 +19,7 @@ from cloudpathlib.local import LocalS3Client
 from ccat import storage
 from ccat.config import StorageSpec, load_config
 from ccat.db import artifacts
-from ccat.storage import BatchError, StorageError
+from ccat.storage import BatchError
 
 
 class _Store(NamedTuple):
@@ -110,17 +110,6 @@ def _write(path: Path, data: bytes) -> Path:
     return path
 
 
-def test_to_key_maps_under_root(store: _Store, tmp_path: Path) -> None:
-    """Any path under the artifact root maps to its relative key."""
-    nested = store.local_root / "child_sheets" / "loc1" / "AT1.pdf"
-    assert (
-        storage.to_key(nested, local_root=store.local_root)
-        == "child_sheets/loc1/AT1.pdf"
-    )
-    with pytest.raises(StorageError):
-        storage.to_key(tmp_path / "outside.pdf", local_root=store.local_root)
-
-
 def test_resolve_joins_key_under_root(store: _Store) -> None:
     """Resolve keeps a key under the storage root."""
     resolved = storage.resolve("child_sheet/x.pdf")
@@ -156,11 +145,18 @@ def test_upload_atomic_records_key_hash_size(
 def test_register_file_round_trip(store: _Store, tmp_path: Path) -> None:
     """Registering records the relative key, digest and size in both modes."""
     data = b"%PDF-1.4 registered sheet"
-    source = _write(tmp_path / "scratch" / "AT1.pdf", data)
+    if store.s3:
+        # Production S3 callers pass a local staging root whose layout
+        # mirrors the key; the S3 root itself is not a Path.
+        root = tmp_path / "stage"
+        source = _write(root / "child_sheet" / "AT1.pdf", data)
+    else:
+        root = store.root
+        source = _write(tmp_path / "scratch" / "AT1.pdf", data)
     repo = _FakeRepo()
     artifact_id = asyncio.run(
         artifacts.register_file(
-            cast("Any", repo), "child_sheet", source, "tester", root=store.root
+            cast("Any", repo), "child_sheet", source, "tester", root=root
         )
     )
     row = repo.rows[artifact_id]
@@ -179,11 +175,16 @@ def test_register_file_round_trip(store: _Store, tmp_path: Path) -> None:
 def test_resolve_download_round_trip(store: _Store, tmp_path: Path) -> None:
     """A registered artifact resolves back to its bytes and metadata."""
     data = b"%PDF-1.4 downloadable"
-    source = _write(tmp_path / "scratch" / "AT2.pdf", data)
+    if store.s3:
+        root = tmp_path / "stage"
+        source = _write(root / "child_sheet" / "AT2.pdf", data)
+    else:
+        root = store.root
+        source = _write(tmp_path / "scratch" / "AT2.pdf", data)
     repo = _FakeRepo()
     artifact_id = asyncio.run(
         artifacts.register_file(
-            cast("Any", repo), "child_sheet", source, root=store.root
+            cast("Any", repo), "child_sheet", source, root=root
         )
     )
     path, content_type, filename = asyncio.run(
@@ -232,33 +233,6 @@ def test_resolve_download_accepts_legacy_absolute_under_root(
         artifacts.resolve_download(cast("Any", repo), 1, store.cfg)
     )
     assert b"".join(storage.stream(path)) == b"legacy"
-
-
-def test_upload_many_order_and_failure_collection(
-    store: _Store, tmp_path: Path
-) -> None:
-    """Batch uploads keep input order and report all failures together."""
-    jobs = []
-    for name in ("b.pdf", "a.pdf", "c.pdf"):
-        local = _write(tmp_path / "in" / name, name.encode())
-        jobs.append((local, store.root / "child_sheet" / name))
-    results = storage.upload_many(jobs, workers=2)
-    assert [Path(result.key).name for result in results] == [
-        "b.pdf",
-        "a.pdf",
-        "c.pdf",
-    ]
-
-    missing = tmp_path / "in" / "missing.pdf"
-    with pytest.raises(BatchError) as caught:
-        storage.upload_many(
-            [
-                jobs[0],
-                (missing, store.root / "child_sheet" / "missing.pdf"),
-            ],
-            workers=2,
-        )
-    assert len(caught.value.failures) == 1
 
 
 def test_download_many_order_and_failure_collection(
@@ -331,9 +305,35 @@ def test_presigned_get_argument_shape(
 
 
 def test_probe_writes_reads_and_removes_marker(store: _Store) -> None:
-    """The readiness probe round-trips its marker object."""
+    """The readiness probe round-trips its per-process marker object."""
     assert storage.probe() is True
-    assert not (store.root / "_health" / "readyz-probe").exists()
+    assert not (store.root / "_health" / f"readyz-probe-{os.getpid()}").exists()
+
+
+def test_register_file_rejects_foreign_root_in_s3_mode(
+    store: _Store, tmp_path: Path
+) -> None:
+    """A non-local or non-containing root is refused, not flattened (R7)."""
+    if not store.s3:
+        pytest.skip("the root fallback only exists in the S3 branch")
+    source = _write(tmp_path / "scratch" / "AT3.pdf", b"%PDF foreign")
+    repo = _FakeRepo()
+    foreign = tmp_path / "other-root"
+    foreign.mkdir()
+    with pytest.raises(artifacts.ArtifactError, match="not a local directory"):
+        asyncio.run(
+            artifacts.register_file(
+                cast("Any", repo), "child_sheet", source, root=foreign
+            )
+        )
+    # A non-local root object (e.g. the S3 root) is refused the same way.
+    with pytest.raises(artifacts.ArtifactError, match="not a local directory"):
+        asyncio.run(
+            artifacts.register_file(
+                cast("Any", repo), "child_sheet", source, root=store.root
+            )
+        )
+    assert source.exists()  # nothing was uploaded or deleted
 
 
 @pytest.mark.integration

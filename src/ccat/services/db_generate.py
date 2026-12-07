@@ -424,17 +424,70 @@ def _publish_root(cfg: "Config", scratch: Path) -> Path:
     return artifact_root(cfg)
 
 
-def _artifact_exists(cfg: "Config", root: Path, rel: str) -> bool:
+#: Root-relative prefix every child sheet key sits under.
+_SHEETS_PREFIX = "child_sheets"
+
+#: Packet merges run inside one ``to_thread`` worker; keep their own pool
+#: small so packet builds do not oversubscribe the job (§8 R6).
+_SHEET_DOWNLOAD_WORKERS = 2
+
+
+def _listed_sheet_keys(cfg: "Config") -> set[str]:
+    """Every root-relative ``child_sheets/`` key, from one listing (§8 R3c).
+
+    S3 mode issues a single paginated ``ListObjectsV2`` for the prefix
+    instead of one HEAD per child.  Local mode and cloudpathlib's local
+    test backend walk the directory once, which is the same answer.
+
+    Args:
+        cfg: Pipeline configuration.
+
+    Returns:
+        The root-relative keys of the stored child sheets.
+    """
+    base = storage.resolve(_SHEETS_PREFIX, local_root=cfg.storage.artifact_root)
+    if isinstance(base, Path):
+        return {
+            f"{_SHEETS_PREFIX}/{path.relative_to(base).as_posix()}"
+            for path in base.rglob("*")
+            if path.is_file()
+        }
+    boto_client = getattr(getattr(base, "client", None), "client", None)
+    if boto_client is None:  # cloudpathlib's local test backend
+        return {
+            f"{_SHEETS_PREFIX}/{path.relative_to(base).as_posix()}"
+            for path in base.rglob("*")
+            if path.is_file()
+        }
+    prefix = base.key.rstrip("/") + "/"
+    keys: set[str] = set()
+    paginator = boto_client.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=base.bucket, Prefix=prefix):
+        for entry in page.get("Contents", []):
+            keys.add(f"{_SHEETS_PREFIX}/{entry['Key'][len(prefix) :]}")
+    return keys
+
+
+def _artifact_exists(
+    cfg: "Config",
+    root: Path,
+    rel: str,
+    sheet_keys: "set[str] | None" = None,
+) -> bool:
     """Whether one root-relative artifact key already exists.
 
     Args:
         cfg: Pipeline configuration.
         root: The local publish root.
         rel: The root-relative key.
+        sheet_keys: The run's one-shot sheet listing, when the key is a
+            child sheet; membership replaces a per-file HEAD.
 
     Returns:
         True when the file/object exists.
     """
+    if sheet_keys is not None and rel.startswith(f"{_SHEETS_PREFIX}/"):
+        return rel in sheet_keys
     if storage.s3_mode():
         target = storage.resolve(rel, local_root=cfg.storage.artifact_root)
         return target.is_file()
@@ -539,6 +592,7 @@ def _sponsors_missing_sheets(
     child_frame: pl.DataFrame,
     family_frame: pl.DataFrame,
     sponsor_id: int | None = None,
+    sheet_keys: "set[str] | None" = None,
 ) -> "list[dict[str, Any]]":
     """Find sponsors missing sheets for audited, assigned children.
 
@@ -552,6 +606,7 @@ def _sponsors_missing_sheets(
         child_frame: Eligible child frame.
         family_frame: Eligible family frame.
         sponsor_id: Restrict to one sponsor.
+        sheet_keys: The run's one-shot sheet listing.
 
     Returns:
         One entry per blocked sponsor: its id and the missing angel ids.
@@ -587,7 +642,7 @@ def _sponsors_missing_sheets(
             )
             or "unknown",
         )
-        if not _artifact_exists(cfg, root, rel):
+        if not _artifact_exists(cfg, root, rel, sheet_keys):
             missing_by_sponsor.setdefault(int(owner), []).append(
                 str(row["angel_id"])
             )
@@ -710,6 +765,7 @@ def _merge_sheets_pdf(
     packet_dir: Path,
     sponsor_id: Any,
     angels: "list[dict[str, Any]]",
+    sheet_keys: "set[str] | None" = None,
 ) -> tuple[Path, "list[str]"]:
     """Combine the angel sheets into one packet PDF (§13b).
 
@@ -719,6 +775,7 @@ def _merge_sheets_pdf(
         packet_dir: Destination directory (created by the caller).
         sponsor_id: The sponsor's ID (names the PDF).
         angels: The sponsor's ordered angel rows.
+        sheet_keys: The run's one-shot sheet listing.
 
     Returns:
         A tuple of (the written PDF path, angel ids whose sheet was
@@ -728,7 +785,7 @@ def _merge_sheets_pdf(
     missing: list[str] = []
     for angel in angels:
         rel = _sheet_rel(cfg, str(angel["angel_id"]), str(angel["location"]))
-        if _artifact_exists(cfg, root, rel):
+        if _artifact_exists(cfg, root, rel, sheet_keys):
             present.append((angel, rel))
         else:
             missing.append(str(angel["angel_id"]))
@@ -745,6 +802,7 @@ def _merge_sheets_pdf(
                 for _, rel in present
             ],
             packet_dir / "_sheets",
+            workers=_SHEET_DOWNLOAD_WORKERS,
         )
     else:
         local_sheets = [root / rel for _, rel in present]
@@ -897,6 +955,7 @@ def _build_packet_batch(
     cfg: "Config",
     packets: "list[dict[str, Any]]",
     overwrite: bool,
+    sheet_keys: "set[str] | None" = None,
 ) -> "tuple[list[tuple[Path, str, dict[str, Any]]], int]":
     """Write each sponsor's packet files under the artifact root (§13b).
 
@@ -914,6 +973,7 @@ def _build_packet_batch(
         cfg: Pipeline configuration.
         packets: Packet payloads from :func:`_sponsors_with_angels`.
         overwrite: Regenerate packet files that already exist.
+        sheet_keys: The run's one-shot sheet listing.
 
     Returns:
         A tuple of (files to register as ``(path, kind, meta)``, count of
@@ -1022,7 +1082,12 @@ def _build_packet_batch(
             )
             logger.info("copied sponsor instructions into %s", packet_dir.name)
         pdf_path, missing = _merge_sheets_pdf(
-            root, cfg, packet_dir, packet["sponsor_id"], packet["angels"]
+            root,
+            cfg,
+            packet_dir,
+            packet["sponsor_id"],
+            packet["angels"],
+            sheet_keys,
         )
         items.append(
             {
@@ -1086,6 +1151,7 @@ def _build_packets(
     cfg: "Config",
     packets: "list[dict[str, Any]]",
     overwrite: bool,
+    sheet_keys: "set[str] | None" = None,
 ) -> "tuple[list[tuple[Path, str, dict[str, Any]]], int, list[dict[str, Any]]]":
     """Build sponsor packets independently; collect per-sponsor failures.
 
@@ -1094,6 +1160,7 @@ def _build_packets(
         cfg: Pipeline configuration.
         packets: Packet payloads from :func:`_sponsors_with_angels`.
         overwrite: Regenerate packet files that already exist.
+        sheet_keys: The run's one-shot sheet listing.
 
     Returns:
         Files to register, count of already-complete packets, and failures.
@@ -1105,7 +1172,7 @@ def _build_packets(
         sponsor_id = int(packet["sponsor_id"])
         try:
             packet_files, packet_skipped = _build_packet_batch(
-                root, cfg, [packet], overwrite
+                root, cfg, [packet], overwrite, sheet_keys
             )
         except Exception as error:  # noqa: BLE001 - sponsor-level partial success
             message = str(error)
@@ -1416,8 +1483,11 @@ async def generate(
                 sponsor_frame = _eligible_frame("sponsor", sponsor_rows)
                 # Missing audited-child sheets block only that sponsor. An
                 # unaudited assigned child is expected to have no sheet.
+                # One prefix listing serves the scan and every packet merge
+                # (§8 R3c): no per-child HEADs on this run.
+                sheet_keys = _listed_sheet_keys(cfg)
                 packets_blocked = _sponsors_missing_sheets(
-                    root, cfg, child_frame, family_frame, sponsor
+                    root, cfg, child_frame, family_frame, sponsor, sheet_keys
                 )
                 packets = _sponsors_with_angels(
                     cfg,
@@ -1447,7 +1517,7 @@ async def generate(
                     packets_skipped,
                     packets_failed,
                 ) = await asyncio.to_thread(
-                    _build_packets, root, cfg, packets, overwrite
+                    _build_packets, root, cfg, packets, overwrite, sheet_keys
                 )
                 packets_built = (
                     len(packets) - packets_skipped - len(packets_failed)

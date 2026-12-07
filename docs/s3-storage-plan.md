@@ -430,3 +430,79 @@ Each phase lands on `main` green (dev environment auto-deploys; prod tracks
   real artifact count on the prod volume (run before the sync), and behavior of
   `S3Path.iterdir` on rustfs for very large prefixes (child_sheets grows one
   dir per location; listing depth is shallow).
+
+---
+
+## 8. Post-implementation review findings (R1–R7)
+
+Branch review (ponytail-review, 2026-12-06). Statuses tracked here;
+each lane runs targeted tests only — the orchestrator reconciles with the
+full suite and commits.
+
+### R1 — `db-import` crashes in S3 mode (must fix) — status: done (lane A)
+
+`migration_io.py:906` `_artifact_key`'s outside-root shortcut returns an
+absolute path; `:1105-1118` then registers from `storage.resolve(path)` —
+the bucket — so in S3 mode `stat()` raises `NoStatError` (uncatchable by
+the CLI's OSError handler) on the first scanned file. Failing case: any
+`ccat db-import` run with `CCAT_S3_BUCKET` set, including first import into
+an empty bucket. Fix: in S3 mode either upload scanned files via
+`upload_atomic` before registering, or refuse at import start with a clear
+`StorageError`. Owner: lane A.
+
+### R2 — vanished bucket object returns 500 instead of 409 (must fix) — status: done (lane B)
+
+`db_dispatch.py:1091-1100` (`_read_attachments`) and `:759`
+(`build_sheets_zip`): the pre-read `is_file()` check no longer covers the
+actual read; an object disappearing between check and `download_many`
+raises `BatchError`, which `routes/dispatch.py` does not catch → 500 where
+the pre-branch code mapped to 409 `packet_changed`. Fix: catch
+`storage.BatchError`/`StorageError` at both call sites and raise the
+existing `DispatchError(CONFLICT, packet_changed)`. Owner: lane B.
+
+### R3 — blocking S3 round trips on the async event loop (should fix) — status: done (3a lane A, 3b lane B, 3c lane C)
+
+Three surfaces, three owners:
+
+- **3a** `db/artifacts.py` `register_file` S3 branch does its hash+PUT
+  synchronously; 900-sheet generate blocks the worker loop 1–2 min and
+  delays `cancel()`. Fix: wrap the S3 branch in `asyncio.to_thread`.
+  Owner: lane A.
+- **3b** `db_dispatch.py:151-168` `read_manifest` does 3–4 sequential
+  round trips per sponsor; `list_rows` with 400 sponsors ≈ 1200 blocking
+  trips. Fix: one batched listing (or `to_thread` off the loop).
+  Owner: lane B.
+- **3c** `db_generate.py:590` `_sponsors_missing_sheets` does one HEAD per
+  eligible child, sequentially on the loop, and `_merge_sheets_pdf`
+  re-HEADs/re-GETs the same sheets per packet; plan §4.2 wanted one prefix
+  listing. Fix: single `ListObjectsV2` under `child_sheets/` per run,
+  reuse across packets. Owner: lane C.
+
+### R4 — dead seam API + near-copy (should fix) — status: done (lane A)
+
+`storage.to_key` and `storage.upload_many` have no production callers
+(tests only, ~60 lines); `migration_io._artifact_key` re-implements
+`to_key`'s mapping with a different outside-root policy. Fix: delete both
+functions and their tests, or make `_artifact_key` call `to_key` and keep
+only the fallback. Owner: lane A.
+
+### R5 — `/readyz` probe race (nice to have) — status: done (lane A)
+
+`storage.py:483-496` `probe()` writes/deletes the shared
+`_health/readyz-probe` object; two concurrent `/readyz` requests can race
+and one reports a false 503. Fix: include the PID in the probe key.
+Owner: lane A.
+
+### R6 — nested download pools inside `to_thread` (nice to have) — status: done (lane C)
+
+`db_generate.py:742`: each packet merge spawns its own 8-thread pool
+inside the outer `to_thread` worker → oversubscription on 2 vCPU.
+Fix: reuse one pool per run (or cap `workers=2`). Owner: lane C.
+
+### R7 — latent key-flattening in `register_file` (nice to have) — status: done (lane A)
+
+`db/artifacts.py:135-140`: a non-local `root=` (e.g. `S3Path`) or a source
+outside the root silently collapses the key to `<kind>/<filename>` —
+every packet's manifest would land on `sponsor_packet/manifest.json`.
+All 7 call sites pass a local scratch root today. Fix: raise
+`ArtifactError` loudly on the unexpected-root case. Owner: lane A.

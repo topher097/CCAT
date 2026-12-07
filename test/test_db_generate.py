@@ -11,7 +11,9 @@ import logging
 import os
 import sqlite3
 import threading
+from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from collections.abc import Callable
 
@@ -1297,3 +1299,147 @@ def test_overwrite_preserves_manual_edits(
     )
     assert len(manual_artifacts) == 1
     assert result.packets_built == 1
+
+
+# ---------------------------------------------------------------------------
+# One-shot sheet listing (§8 R3c/R6).
+# ---------------------------------------------------------------------------
+
+
+def test_sheet_listing_paginates_root_relative_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real S3 path pages ListObjectsV2 and strips the lane prefix."""
+    calls: list[dict[str, Any]] = []
+
+    class _Paginator:
+        def paginate(self, **kwargs: Any) -> list[dict[str, Any]]:
+            calls.append(kwargs)
+            return [
+                {"Contents": [{"Key": "dev/child_sheets/hancock/A.pdf"}]},
+                {"Contents": [{"Key": "dev/child_sheets/unknown/B.pdf"}]},
+            ]
+
+    class _Base:
+        key = "dev/child_sheets"
+        bucket = "ccat2026"
+        client = SimpleNamespace(
+            client=SimpleNamespace(get_paginator=lambda name: _Paginator())
+        )
+
+    monkeypatch.setattr(db_generate.storage, "resolve", lambda *a, **k: _Base())
+    keys = db_generate._listed_sheet_keys(_prepare(tmp_path))
+
+    assert keys == {
+        "child_sheets/hancock/A.pdf",
+        "child_sheets/unknown/B.pdf",
+    }
+    assert calls == [{"Bucket": "ccat2026", "Prefix": "dev/child_sheets/"}]
+
+
+def test_sheet_scan_uses_one_listing_s3(
+    tmp_path: Path,
+    packets_cfg: Any,
+    fake_convert: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The S3 scan lists child_sheets/ once and flags the only missing sheet."""
+    cfg = packets_cfg(_prepare(tmp_path))
+    children = [
+        _angel_child("c1", "1A", generated_info_sheet=True),
+        _angel_child("c2", "1B", generated_info_sheet=True),
+        _angel_child("c3", "1C", generated_info_sheet=True),
+    ]
+    asyncio.run(
+        _seed(
+            cfg,
+            children=children,
+            families=[_family(1)],
+            sponsors=[_assigned_sponsor(assigned_angel_ids="1A,1B,1C")],
+        )
+    )
+    _use_local_s3(tmp_path, monkeypatch)
+    for angel_id in ("1A", "1B"):
+        target = storage.resolve(
+            f"child_sheets/hancock/AT{cfg.season}_{angel_id}.pdf"
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"%PDF-1.4")
+
+    calls: list[Config] = []
+    list_keys = db_generate._listed_sheet_keys
+
+    def counting(cfg_arg: Config) -> set[str]:
+        calls.append(cfg_arg)
+        return list_keys(cfg_arg)
+
+    monkeypatch.setattr(db_generate, "_listed_sheet_keys", counting)
+
+    result = _run(cfg, {})
+
+    assert result.packets_blocked == [{"sponsor_id": 7, "angel_ids": ["1C"]}]
+    assert len(calls) == 1
+    assert fake_convert == []
+
+
+def test_packet_merges_reuse_listing_and_cap_workers(
+    tmp_path: Path,
+    packets_cfg: Any,
+    fake_convert: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two packet merges check the same listing and download with workers=2."""
+    cfg = packets_cfg(_prepare(tmp_path))
+    children = [
+        _angel_child("c1", "1A", assigned_sponsor_id=7),
+        _angel_child("c2", "1B", assigned_sponsor_id=8),
+    ]
+    asyncio.run(
+        _seed(
+            cfg,
+            children=children,
+            families=[family_row(1, assigned_sponsor_id=None)],
+            sponsors=[
+                _assigned_sponsor(7, assigned_angel_ids="1A"),
+                _assigned_sponsor(8, assigned_angel_ids="1B"),
+            ],
+        )
+    )
+    _use_local_s3(tmp_path, monkeypatch)
+
+    downloads: list[int | None] = []
+    download_many = storage.download_many
+
+    def counting_download(
+        paths: Any, dest: Path, *, workers: Any = None
+    ) -> list[Path]:
+        downloads.append(workers)
+        return download_many(paths, dest, workers=workers)
+
+    exists = db_generate._artifact_exists
+
+    def checking_exists(
+        cfg_arg: Config,
+        root: Path,
+        rel: str,
+        sheet_keys: set[str] | None = None,
+    ) -> bool:
+        if rel.startswith("child_sheets/"):
+            assert sheet_keys is not None, rel
+        return exists(cfg_arg, root, rel, sheet_keys)
+
+    monkeypatch.setattr(storage, "download_many", counting_download)
+    monkeypatch.setattr(db_generate, "_artifact_exists", checking_exists)
+
+    result = _run(cfg, {})
+
+    assert result.packets_built == 2
+    assert len(downloads) == 2
+    assert downloads == [2, 2]
+    root = storage.artifact_root()
+    for sponsor_id in (7, 8):
+        pdf = root / (
+            f"sponsor_packets/{sponsor_id}/"
+            f"Sponsor {sponsor_id} - Child Information {cfg.season}.pdf"
+        )
+        assert PdfReader(BytesIO(pdf.read_bytes())).pages

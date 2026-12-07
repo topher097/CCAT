@@ -189,33 +189,6 @@ def artifact_root(*, local_root: str | Path | None = None) -> ArtifactPath:
     return get_client().CloudPath(f"{base}{prefix}/" if prefix else base)
 
 
-def to_key(
-    abs_path: Path | str, *, local_root: str | Path | None = None
-) -> str:
-    """Map a configured path to its root-relative bucket key (plan §2.1).
-
-    Any path under the configured artifact root maps to the same
-    root-relative key; artifact rows store exactly that key.
-
-    Args:
-        abs_path: An absolute path under the artifact root.
-        local_root: Local-mode root override; defaults to the configuration.
-
-    Returns:
-        The root-relative POSIX key.
-
-    Raises:
-        StorageError: When the path is not under the artifact root.
-    """
-    root = _local_root(local_root)
-    try:
-        return Path(abs_path).resolve().relative_to(root).as_posix()
-    except ValueError as error:
-        raise StorageError(
-            f"{abs_path} is not under the artifact root {root}"
-        ) from error
-
-
 def resolve(rel: str, *, local_root: str | Path | None = None) -> ArtifactPath:
     """Resolve a root-relative key to a storage path.
 
@@ -335,37 +308,6 @@ def _raise_failures(
         raise BatchError(failures)
 
 
-def upload_many(
-    jobs: Sequence[tuple[Path, ArtifactPath]], *, workers: int | None = None
-) -> list[UploadResult]:
-    """Upload several files concurrently, preserving input order.
-
-    Args:
-        jobs: (local file, destination) pairs.
-        workers: Pool size; defaults to ``CCAT_S3_MAX_WORKERS`` (8).
-
-    Returns:
-        One result per job, in input order.
-
-    Raises:
-        BatchError: When any job failed, after all jobs finish.
-    """
-    results: list[UploadResult] = []
-    failures: list[tuple[ArtifactPath, BaseException]] = []
-    with ThreadPoolExecutor(max_workers=_max_workers(workers)) as pool:
-        futures = [
-            (dest, pool.submit(upload_atomic, local, dest))
-            for local, dest in jobs
-        ]
-        for dest, future in futures:
-            try:
-                results.append(future.result())
-            except BaseException as error:  # noqa: BLE001 - collected
-                failures.append((dest, error))
-    _raise_failures(failures)
-    return results
-
-
 def download_many(
     paths: Sequence[ArtifactPath],
     dest_dir: Path,
@@ -474,8 +416,9 @@ def presigned_get(
 def probe() -> bool:
     """Check that artifact storage is reachable and writable.
 
-    HeadBucket plus a PUT/GET/DELETE of ``_health/readyz-probe`` (plan
-    §5.11).  Never raises; a failed deploy gate is what the caller needs.
+    HeadBucket plus a PUT/GET/DELETE of ``_health/readyz-probe-<pid>``
+    (plan §5.11).  Never raises; a failed deploy gate is what the caller
+    needs.
 
     Returns:
         True when every step succeeded.
@@ -485,7 +428,7 @@ def probe() -> bool:
             boto_client = getattr(get_client(), "client", None)
             if boto_client is not None:
                 boto_client.head_bucket(Bucket=_bucket())
-        target = artifact_root() / "_health" / "readyz-probe"
+        target = artifact_root() / "_health" / f"readyz-probe-{os.getpid()}"
         if isinstance(target, Path):
             target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("ok", encoding="utf-8")
@@ -510,7 +453,5 @@ __all__ = [
     "s3_mode",
     "scratch",
     "stream",
-    "to_key",
     "upload_atomic",
-    "upload_many",
 ]

@@ -41,6 +41,7 @@ from ccat.db.migration_io import (
 from ccat.db.models import Season
 from ccat.db.repositories import SeasonStoreRepository, ensure_season_row
 from ccat.db.uow import UnitOfWork
+from ccat.storage import StorageError
 from ccat.acquire import DOB_CONFLICT_LOG_SCHEMA
 from ccat.audit.store import as_bool, build_final_frame
 from ccat.io import list_sheets, read_sheet, write_sheets
@@ -807,6 +808,16 @@ def test_refusals(tmp_path: Path) -> None:
     backup_dir.mkdir()
     with pytest.raises(DbImportError, match="could not snapshot"):
         db_import(cfg, str(source), force=True, backup_path=str(backup_dir))
+
+
+def test_import_refuses_s3_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """db-import scans local files; S3 mode fails fast with a clear message."""
+    monkeypatch.setenv("CCAT_S3_BUCKET", "ccat2026")
+    cfg = _import_cfg(tmp_path)
+    with pytest.raises(StorageError, match="unset CCAT_S3_BUCKET"):
+        db_import(cfg, str(tmp_path / "wb.xlsx"))
 
 
 def test_failed_import_is_atomic(tmp_path: Path) -> None:

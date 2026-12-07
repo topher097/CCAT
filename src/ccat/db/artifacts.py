@@ -10,6 +10,7 @@ inside the canonical root (no ``..`` escape, no foreign absolute path) and
 serves a safe content type.
 """
 
+import asyncio
 import hashlib
 import shutil
 from pathlib import Path
@@ -117,7 +118,8 @@ async def register_file(
         The new artifact id.
 
     Raises:
-        ArtifactError: When the file does not exist.
+        ArtifactError: When the file does not exist, or S3 mode is given a
+            root that is not a local directory containing the file.
         storage.StorageError: When an S3 upload fails.
     """
     source = Path(path)
@@ -131,9 +133,16 @@ async def register_file(
             canonical := root.resolve()
         ):
             key = stored.relative_to(canonical).as_posix()
+        elif root is not None:
+            raise ArtifactError(
+                f"cannot place artifact {filename}: root {root!r} is not a"
+                " local directory containing the source file"
+            )
         else:
             key = (Path(kind) / filename).as_posix()
-        result = storage.upload_atomic(source, storage.resolve(key))
+        result = await asyncio.to_thread(
+            storage.upload_atomic, source, storage.resolve(key)
+        )
         source.unlink()
         return await repo.register_artifact(
             kind,
