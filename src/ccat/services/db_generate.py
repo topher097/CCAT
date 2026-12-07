@@ -1028,7 +1028,11 @@ def _build_packet_batch(
             )
             skipped += 1
             continue
-        _require_writable_packet_dir(packet_dir)
+        packet_dir.mkdir(parents=True, exist_ok=True)
+        if not storage.s3_mode():
+            # Bucket writability is covered by the /readyz probe; in S3 mode
+            # packet_dir is only a scratch directory.
+            _require_writable_packet_dir(packet_dir)
         if _artifact_exists(cfg, root, html_key):
             manual = packet_dir / f"{html_path.stem}.manual.html"
             _write_atomic(manual, _read_artifact(cfg, root, html_key))
@@ -1491,7 +1495,7 @@ async def generate(
                 # unaudited assigned child is expected to have no sheet.
                 # One prefix listing serves the scan and every packet merge
                 # (§8 R3c): no per-child HEADs on this run.
-                sheet_keys = _listed_sheet_keys(cfg)
+                sheet_keys = await asyncio.to_thread(_listed_sheet_keys, cfg)
                 packets_blocked = _sponsors_missing_sheets(
                     root, cfg, child_frame, family_frame, sponsor, sheet_keys
                 )
@@ -1546,9 +1550,30 @@ async def generate(
                 )
                 # Staging failures surface only after every file was
                 # attempted (storage.download_many semantics).
-                for result in results:
-                    if isinstance(result, BaseException):
-                        raise result
+                failures = [
+                    item for item in results if isinstance(item, BaseException)
+                ]
+                if failures:
+                    # A rerun would see the half-staged uploads as a complete
+                    # packet; remove them before the error escapes.
+                    for staged in results:
+                        if not isinstance(staged, StagedFile):
+                            continue
+                        target = storage.resolve(
+                            staged.stored,
+                            local_root=cfg.storage.artifact_root,
+                        )
+                        try:
+                            await asyncio.to_thread(
+                                target.unlink, missing_ok=True
+                            )
+                        except Exception:  # noqa: BLE001 - keep the real error
+                            logger.warning(
+                                "could not remove staged artifact %s",
+                                staged.stored,
+                                exc_info=True,
+                            )
+                    raise failures[0]
                 for staged in (
                     item
                     for item in results

@@ -13,11 +13,12 @@ import os
 import shutil
 import tempfile
 import threading
-from collections.abc import Generator, Iterator, Sequence
+from collections.abc import Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
-from typing import NamedTuple, cast
+from typing import Any, NamedTuple, cast
+from urllib.parse import quote
 
 from cloudpathlib import S3Client, S3Path
 
@@ -42,9 +43,7 @@ class BatchError(StorageError):
         failures: The failed (target, exception) pairs, in job order.
     """
 
-    def __init__(
-        self, failures: list[tuple[ArtifactPath, BaseException]]
-    ) -> None:
+    def __init__(self, failures: list[tuple[ArtifactPath, Exception]]) -> None:
         """Store the collected failures.
 
         Args:
@@ -120,12 +119,29 @@ def _build_client() -> S3Client:
     """
     import boto3
     from boto3.s3.transfer import TransferConfig
+    from botocore.config import Config
 
     session = boto3.Session(
         aws_access_key_id=_env("CCAT_S3_ACCESS_KEY_ID") or None,
         aws_secret_access_key=_env("CCAT_S3_SECRET_ACCESS_KEY") or None,
         region_name=_env("CCAT_S3_REGION") or _DEFAULT_REGION,
     )
+
+    # cloudpathlib builds its own S3 client and resource and cannot take a
+    # botocore Config; size their pools for the batch workers (default 10).
+    pool = Config(max_pool_connections=default_workers() * 2)
+
+    def _pooled(factory: Any) -> Any:
+        """Wrap one boto3 session factory to add the pool size config."""
+
+        def build(*args: Any, **kwargs: Any) -> Any:
+            kwargs["config"] = (kwargs.get("config") or Config()).merge(pool)
+            return factory(*args, **kwargs)
+
+        return build
+
+    session.client = _pooled(session.client)
+    session.resource = _pooled(session.resource)
     client = S3Client(
         boto3_session=session,
         endpoint_url=_env("CCAT_S3_ENDPOINT") or None,
@@ -267,11 +283,14 @@ def upload_atomic(local: Path, dest: ArtifactPath) -> UploadResult:
     size = local.stat().st_size
     if isinstance(dest, Path):
         dest.parent.mkdir(parents=True, exist_ok=True)
-        temporary = dest.with_name(f".{dest.name}.tmp")
+        temporary = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
         shutil.copyfile(local, temporary)
         os.replace(temporary, dest)
         return UploadResult(dest.as_posix(), digest, size)
-    dest.upload_from(str(local), force_overwrite_to_cloud=True)
+    try:
+        dest.upload_from(str(local), force_overwrite_to_cloud=True)
+    except Exception as error:
+        raise StorageError(f"upload to {dest} failed") from error
     return UploadResult(_relative_key(dest), digest, size)
 
 
@@ -305,7 +324,7 @@ def default_workers() -> int:
 
 
 def _raise_failures(
-    failures: list[tuple[ArtifactPath, BaseException]],
+    failures: list[tuple[ArtifactPath, Exception]],
 ) -> None:
     """Raise the combined batch error when any job failed.
 
@@ -352,52 +371,31 @@ def download_many(
         return target
 
     results: list[Path] = []
-    failures: list[tuple[ArtifactPath, BaseException]] = []
+    failures: list[tuple[ArtifactPath, Exception]] = []
     with ThreadPoolExecutor(max_workers=_max_workers(workers)) as pool:
         futures = [(path, pool.submit(fetch, path)) for path in paths]
         for path, future in futures:
             try:
                 results.append(future.result())
-            except BaseException as error:  # noqa: BLE001 - collected
+            except Exception as error:  # noqa: BLE001 - collected
                 failures.append((path, error))
     _raise_failures(failures)
     return results
 
 
-def stream(path: ArtifactPath) -> Iterator[bytes]:
-    """Yield an artifact's bytes without the cloudpathlib cache.
-
-    Args:
-        path: The artifact to stream.
-
-    Yields:
-        The file's bytes in chunks.
-    """
-    if isinstance(path, Path):
-        with path.open("rb") as handle:
-            yield from iter(lambda: handle.read(65536), b"")
-        return
-    boto_client = getattr(path.client, "client", None)
-    if boto_client is None:  # local test backend has no boto3 client
-        with path.open("rb") as handle:
-            yield from iter(lambda: handle.read(65536), b"")
-        return
-    response = boto_client.get_object(Bucket=path.bucket, Key=path.key)
-    body = response["Body"]
-    try:
-        yield from iter(lambda: body.read(65536), b"")
-    finally:
-        body.close()
-
-
 def presigned_get(
-    path: ArtifactPath, *, filename: str, expires: int = 3600
+    path: ArtifactPath,
+    *,
+    filename: str,
+    disposition: str = "attachment",
+    expires: int = 3600,
 ) -> str:
     """Mint a time-limited download URL for one artifact (plan §3.5).
 
     Args:
         path: The S3 artifact to sign.
         filename: Download filename carried in the content disposition.
+        disposition: ``attachment`` (download) or ``inline`` (display).
         expires: URL lifetime in seconds.
 
     Returns:
@@ -417,7 +415,7 @@ def presigned_get(
             "Bucket": path.bucket,
             "Key": path.key,
             "ResponseContentDisposition": (
-                f'attachment; filename="{filename}"'
+                f'{disposition}; filename="{quote(filename)}"'
             ),
         },
         ExpiresIn=expires,
@@ -442,10 +440,11 @@ def probe() -> bool:
         target = artifact_root() / "_health" / f"readyz-probe-{os.getpid()}"
         if isinstance(target, Path):
             target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("ok", encoding="utf-8")
-        ok = target.read_text(encoding="utf-8") == "ok"
-        target.unlink(missing_ok=True)
-        return ok
+        try:
+            target.write_text("ok", encoding="utf-8")
+            return target.read_text(encoding="utf-8") == "ok"
+        finally:
+            target.unlink(missing_ok=True)
     except Exception:  # noqa: BLE001 - probe reports, never raises
         return False
 
@@ -464,6 +463,5 @@ __all__ = [
     "resolve",
     "s3_mode",
     "scratch",
-    "stream",
     "upload_atomic",
 ]

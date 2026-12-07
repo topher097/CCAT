@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from ccat import storage
 from ccat.db.errors import DbStoreError
-from ccat.storage import ArtifactPath
+from ccat.storage import ArtifactPath, StorageError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -323,6 +323,7 @@ async def resolve_download(
     Raises:
         ArtifactError: When the artifact is unknown, its file is missing,
             or the stored path escapes the canonical root (§6.3).
+        StorageError: When the storage backend check itself fails.
     """
     row = await repo.artifact(artifact_id)
     if row is None:
@@ -347,7 +348,13 @@ async def resolve_download(
                 f"artifact {artifact_id} path escapes the artifact root"
             )
 
-    if not target.is_file():
+    try:
+        found = target.is_file()
+    except Exception as error:
+        raise StorageError(
+            f"artifact {artifact_id} storage check failed"
+        ) from error
+    if not found:
         raise ArtifactError(f"artifact {artifact_id} file is missing")
     filename = str(row.get("filename") or target.name)
     return target, content_type_for(filename), filename

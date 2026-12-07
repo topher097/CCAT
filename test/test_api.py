@@ -2708,10 +2708,56 @@ async def test_artifact_download_presigned_redirect_in_s3_mode(
     assert 'filename="AT1.pdf"' in signer.params["ResponseContentDisposition"]
 
 
-async def test_artifact_inline_pdf_streams_in_s3_mode(
+async def test_artifact_inline_pdf_redirects_in_s3_mode(
     app: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """An inline PDF streams because the presigned disposition downloads."""
+    """An inline PDF redirects with an inline presigned disposition."""
+    from cloudpathlib.local import LocalS3Client
+
+    from ccat import storage
+
+    await _seed_default(app)
+    monkeypatch.setenv("CCAT_S3_BUCKET", "ccat2026")
+    monkeypatch.setenv("CCAT_S3_PREFIX", "dev")
+    monkeypatch.setattr(
+        storage,
+        "_client",
+        LocalS3Client(local_storage_dir=tmp_path / "bucket"),
+    )
+    target = storage.artifact_root() / "child_sheets" / "loc" / "AT1.pdf"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"%PDF-1.4 sheet")
+    artifact_id = await _download_artifact_row(
+        app, "child_sheets/loc/AT1.pdf", "AT1.pdf"
+    )
+    calls: dict[str, str] = {}
+
+    def _presign(
+        path: Any, *, filename: str, disposition: str = "attachment", **_: Any
+    ) -> str:
+        calls.update(filename=filename, disposition=disposition)
+        return "https://signed.test/dev/child_sheets/loc/AT1.pdf"
+
+    monkeypatch.setattr(storage, "presigned_get", _presign)
+    downloader = await _logged_in(app)
+    try:
+        response = await downloader.client.get(
+            f"/api/v1/artifacts/{artifact_id}/download?inline=true"
+        )
+    finally:
+        await downloader.close()
+
+    assert response.status_code == 302, response.text
+    assert response.headers["location"] == (
+        "https://signed.test/dev/child_sheets/loc/AT1.pdf"
+    )
+    assert calls == {"filename": "AT1.pdf", "disposition": "inline"}
+
+
+async def test_artifact_storage_failure_is_503(
+    app: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A storage backend failure answers 503, not a raw 500."""
     from cloudpathlib.local import LocalS3Client
 
     from ccat import storage
@@ -2731,17 +2777,20 @@ async def test_artifact_inline_pdf_streams_in_s3_mode(
         app, "child_sheets/loc/AT1.pdf", "AT1.pdf"
     )
 
+    def _fail(*args: Any, **kwargs: Any) -> str:
+        raise storage.StorageError("bucket unreachable")
+
+    monkeypatch.setattr(storage, "presigned_get", _fail)
     downloader = await _logged_in(app)
     try:
         response = await downloader.client.get(
-            f"/api/v1/artifacts/{artifact_id}/download?inline=true"
+            f"/api/v1/artifacts/{artifact_id}/download"
         )
     finally:
         await downloader.close()
 
-    assert response.status_code == 200, response.text
-    assert response.content == b"%PDF-1.4 sheet"
-    assert response.headers["content-disposition"].startswith("inline")
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"]["code"] == "storage_unavailable"
 
 
 async def test_readyz_s3_probe(

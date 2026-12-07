@@ -21,7 +21,9 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
+from ccat import storage
 from ccat.api.auth import LoginRateLimiter
 from ccat.api.errors import register_error_handlers
 from ccat.api.routes import (
@@ -117,6 +119,32 @@ class _ImmutableFiles(StaticFiles):
 API_PREFIX = "/api/v1"
 
 
+async def _warn_local_artifacts(uow: UnitOfWork) -> None:
+    """Warn when local artifact mode would lose DB-registered files.
+
+    Local mode writes under the container filesystem, so a redeploy drops
+    every artifact the table still references.  Best-effort: never fatal.
+
+    Args:
+        uow: The app's unit of work (boot-time session).
+    """
+    if storage.s3_mode():
+        return
+    try:
+        async with uow.session_factory() as session:
+            existing = (
+                await session.execute(text("SELECT 1 FROM artifacts LIMIT 1"))
+            ).first()
+    except Exception:  # noqa: BLE001 - deploy warning must not block boot
+        return
+    if existing is not None:
+        logger.warning(
+            "artifacts are registered in local storage mode: the files live"
+            " in the container layer and are lost on redeploy (set"
+            " CCAT_S3_BUCKET to persist them)"
+        )
+
+
 def create_app(cfg: "Config", config_path: str | Path | None = None) -> FastAPI:
     """Build the FastAPI application for one configuration.
 
@@ -152,6 +180,7 @@ def create_app(cfg: "Config", config_path: str | Path | None = None) -> FastAPI:
                 "bootstrap user seeding skipped (migrations not run?)",
                 exc_info=True,
             )
+        await _warn_local_artifacts(app.state.uow)
         yield
         engine = getattr(app.state.uow, "engine", None)
         if engine is not None:

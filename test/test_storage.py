@@ -190,7 +190,7 @@ def test_resolve_download_round_trip(store: _Store, tmp_path: Path) -> None:
     path, content_type, filename = asyncio.run(
         artifacts.resolve_download(cast("Any", repo), artifact_id, store.cfg)
     )
-    assert b"".join(storage.stream(path)) == data
+    assert path.read_bytes() == data
     assert content_type == "application/pdf"
     assert filename == "AT2.pdf"
 
@@ -232,7 +232,7 @@ def test_resolve_download_accepts_legacy_absolute_under_root(
     path, _, _ = asyncio.run(
         artifacts.resolve_download(cast("Any", repo), 1, store.cfg)
     )
-    assert b"".join(storage.stream(path)) == b"legacy"
+    assert path.read_bytes() == b"legacy"
 
 
 def test_download_many_order_and_failure_collection(
@@ -300,14 +300,91 @@ def test_presigned_get_argument_shape(
     assert signer.operation == "get_object"
     assert signer.params["Bucket"] == "ccat2026"
     assert signer.params["Key"] == "dev/child_sheet/sheet.pdf"
-    assert 'filename="sheet.pdf"' in signer.params["ResponseContentDisposition"]
+    assert signer.params["ResponseContentDisposition"] == (
+        'attachment; filename="sheet.pdf"'
+    )
     assert signer.expires == 600
+
+    storage.presigned_get(
+        store.root / "child_sheet" / "sheet.pdf",
+        filename='AT "1".pdf',
+        disposition="inline",
+    )
+    assert signer.params["ResponseContentDisposition"] == (
+        'inline; filename="AT%20%221%22.pdf"'
+    )
 
 
 def test_probe_writes_reads_and_removes_marker(store: _Store) -> None:
     """The readiness probe round-trips its per-process marker object."""
     assert storage.probe() is True
     assert not (store.root / "_health" / f"readyz-probe-{os.getpid()}").exists()
+
+
+def test_probe_removes_marker_when_read_fails(
+    store: _Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read failure still unlinks the marker (no leftover probe object)."""
+    marker = store.root / "_health" / f"readyz-probe-{os.getpid()}"
+
+    def _fail(*args: Any, **kwargs: Any) -> str:
+        raise OSError("read failed")
+
+    monkeypatch.setattr(type(marker), "read_text", _fail)
+    assert storage.probe() is False
+    assert not marker.exists()
+
+
+def test_upload_atomic_wraps_storage_failure(
+    store: _Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failing upload surfaces as StorageError with its cause kept."""
+    if not store.s3:
+        pytest.skip("upload_from is S3-only")
+    local = _write(tmp_path / "sheet.pdf", b"%PDF-1.4 sheet")
+    dest = store.root / "child_sheet" / "sheet.pdf"
+
+    def _fail(*args: Any, **kwargs: Any) -> None:
+        raise OSError("bucket unreachable")
+
+    monkeypatch.setattr(type(dest), "upload_from", _fail)
+    with pytest.raises(storage.StorageError) as raised:
+        storage.upload_atomic(local, dest)
+    assert isinstance(raised.value.__cause__, OSError)
+
+
+def test_resolve_download_wraps_storage_failure(
+    store: _Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failing HEAD check surfaces as StorageError, not ArtifactError."""
+    if not store.s3:
+        pytest.skip("the is_file HEAD only runs in S3 mode")
+    repo = _FakeRepo()
+    repo.rows[1] = {
+        "id": 1,
+        "kind": "child_sheet",
+        "path": "child_sheet/AT1.pdf",
+        "filename": "AT1.pdf",
+    }
+
+    def _fail(*args: Any, **kwargs: Any) -> bool:
+        raise OSError("bucket unreachable")
+
+    monkeypatch.setattr(type(store.root), "is_file", _fail)
+    with pytest.raises(storage.StorageError):
+        asyncio.run(artifacts.resolve_download(cast("Any", repo), 1, store.cfg))
+
+
+def test_client_sizes_pool_for_batch_workers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both boto3 clients get a pool sized to twice the batch workers."""
+    monkeypatch.setenv("CCAT_S3_BUCKET", "ccat2026")
+    monkeypatch.setenv("CCAT_S3_MAX_WORKERS", "3")
+    monkeypatch.setattr(storage, "_client", None)
+    client = storage.get_client()
+    assert client.client.meta.config.max_pool_connections == 6
+    assert client.s3.meta.client.meta.config.max_pool_connections == 6
 
 
 def test_register_file_rejects_foreign_root_in_s3_mode(

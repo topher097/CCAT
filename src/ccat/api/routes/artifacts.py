@@ -1,9 +1,10 @@
 """Artifact routes: metadata list + contained download (§6.3, §5.2)."""
 
 from typing import TYPE_CHECKING, cast
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse
 
 from ccat import storage
 from ccat.api.auth import AuthUser, current_user, record_event, require_csrf
@@ -61,7 +62,12 @@ async def list_artifacts(
     return [ArtifactView(**row) for row in rows]
 
 
-@router.get("/artifacts/{artifact_id}/download")
+@router.get(
+    "/artifacts/{artifact_id}/download",
+    responses={
+        302: {"description": "Redirect to a presigned object-storage URL."}
+    },
+)
 async def download_artifact(
     artifact_id: int,
     request: Request,
@@ -74,9 +80,8 @@ async def download_artifact(
     The id resolves only to a path inside the canonical artifact root
     (:func:`ccat.db.artifacts.resolve_download`); sensitive kinds are
     recorded in the security-audit events (§8).  In S3 mode the response
-    is a presigned-GET redirect (plan §3.5); an inline PDF falls back to
-    a streamed body because the presigned disposition is an attachment.
-    Local mode keeps the historical file response.
+    is a presigned-GET redirect (plan §3.5) carrying the requested
+    disposition; local mode keeps the historical file response.
 
     Args:
         artifact_id: The artifact id.
@@ -86,7 +91,7 @@ async def download_artifact(
         _csrf: CSRF guard.
 
     Returns:
-        The redirect, streamed, or file response.
+        The redirect or file response.
 
     Raises:
         ApiError: 404 unknown artifact/missing file; 403 path escape.
@@ -123,15 +128,10 @@ async def download_artifact(
     )
     headers = {"Cache-Control": "no-store"}
     if storage.s3_mode():
-        if disposition == "inline":
-            return StreamingResponse(
-                storage.stream(path),
-                media_type=content_type,
-                headers=headers
-                | {"Content-Disposition": f'inline; filename="{filename}"'},
-            )
         return RedirectResponse(
-            storage.presigned_get(path, filename=filename),
+            storage.presigned_get(
+                path, filename=filename, disposition=disposition
+            ),
             status_code=302,
             headers=headers,
         )
@@ -140,7 +140,11 @@ async def download_artifact(
         media_type=content_type,
         filename=filename,
         headers=headers
-        | {"Content-Disposition": f'{disposition}; filename="{filename}"'},
+        | {
+            "Content-Disposition": (
+                f'{disposition}; filename="{quote(filename)}"'
+            )
+        },
     )
 
 

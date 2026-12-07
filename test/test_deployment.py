@@ -7,13 +7,19 @@ or a non-root image.  One compose file drives deployed lanes and local
 work (plus docker-compose.local.yml); these tests keep them honest.
 """
 
+import asyncio
 import json
+import logging
 import re
 from pathlib import Path
 
 import pytest
+from sqlalchemy import text as sql_text
 
+from ccat.api import _warn_local_artifacts
 from ccat.config import ConfigError, load_config
+from ccat.db.engine import create_async_engine
+from ccat.db.uow import UnitOfWork
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -333,3 +339,44 @@ def test_docs_contain_operational_runbooks() -> None:
         assert heading in CUTOVER, heading
     assert "Post-cutover verification checklist" in CUTOVER
     assert "Rehearsal result" in CUTOVER
+
+
+@pytest.mark.parametrize(
+    ("s3_bucket", "rows", "warns"),
+    [(None, 1, True), (None, 0, False), ("bucket", 1, False)],
+)
+def test_startup_warns_when_local_mode_has_artifacts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    s3_bucket: str | None,
+    rows: int,
+    warns: bool,
+) -> None:
+    """Local mode plus registered artifacts logs one deploy-loss warning."""
+    if s3_bucket is None:
+        monkeypatch.delenv("CCAT_S3_BUCKET", raising=False)
+    else:
+        monkeypatch.setenv("CCAT_S3_BUCKET", s3_bucket)
+    uow = UnitOfWork(
+        create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'db.sqlite'}")
+    )
+
+    async def _check() -> None:
+        async with uow.session_factory() as session:
+            await session.execute(
+                sql_text("CREATE TABLE artifacts (id INTEGER)")
+            )
+            if rows:
+                await session.execute(
+                    sql_text("INSERT INTO artifacts (id) VALUES (1)")
+                )
+            await session.commit()
+        try:
+            await _warn_local_artifacts(uow)
+        finally:
+            await uow.engine.dispose()
+
+    with caplog.at_level(logging.WARNING, logger="ccat.api"):
+        asyncio.run(_check())
+    assert ("lost on redeploy" in caplog.text) is warns

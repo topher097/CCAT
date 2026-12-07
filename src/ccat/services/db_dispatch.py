@@ -537,7 +537,7 @@ async def list_rows(repo: SeasonStoreRepository, cfg: Config) -> dict[str, Any]:
     grouped = _assigned_children(child_rows)
     artifacts = await repo.artifact_rows()
     packets = _packet_artifacts(artifacts)
-    known_manifests = _manifest_sponsors(cfg)
+    known_manifests = await asyncio.to_thread(_manifest_sponsors, cfg)
     mail_configured = bool(cfg.dispatch.enabled and cfg.dispatch.sender_email)
 
     recipients: dict[str, list[int]] = {}
@@ -797,7 +797,7 @@ async def build_sheets_zip(
         raise DispatchError(NOT_FOUND, "no child information sheets found")
 
     try:
-        members = _download_sheet_members(planned)
+        members = await asyncio.to_thread(_download_sheet_members, planned)
     except storage.StorageError as error:
         raise DispatchError(
             CONFLICT,

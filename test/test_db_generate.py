@@ -1555,3 +1555,7 @@ def test_packet_staging_failure_attempts_all_files(
         == []
     )
     assert _sql(cfg, "select id from artifacts") == []
+    # The failed run's successfully staged uploads are gone, so a rerun
+    # does not mistake a half-uploaded packet for a complete one.
+    packets = storage.resolve("sponsor_packets")
+    assert [path for path in packets.rglob("*") if path.is_file()] == []

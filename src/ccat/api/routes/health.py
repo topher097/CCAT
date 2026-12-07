@@ -5,6 +5,7 @@ migration head, and artifact-root writability — never external
 providers, and no internals leak into the body.
 """
 
+import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -111,7 +112,9 @@ async def readyz(request: Request) -> dict[str, Any]:
         checks["migration_head"] = head is not None and stored == head
     except Exception:  # noqa: BLE001 - readiness probe
         checks["database"] = False
-    checks["artifact_root"] = _artifact_root_writable(cfg)
+    checks["artifact_root"] = await asyncio.to_thread(
+        _artifact_root_writable, cfg
+    )
     if all(checks.values()):
         return {"status": "ok", "checks": checks}
     return _not_ready(checks)
