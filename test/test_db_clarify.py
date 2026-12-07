@@ -13,9 +13,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from cloudpathlib.local import LocalS3Client
 
 from conftest import load_test_cfg
 from test_db_pipeline import child_row, family_row
+from ccat import storage
 from ccat.clarify.extract import ClarifyError
 from ccat.config import Config, StorageSpec
 from ccat.db.engine import create_async_engine, run_migrations
@@ -500,6 +502,37 @@ def test_export_csv_merges_status_and_escapes(
     assert db_clarify.escape_csv_cell("=SUM(A1)") == "'=SUM(A1)"
     kinds = [artifact["kind"] for artifact in asyncio.run(_artifacts(cfg))]
     assert "clarify_export" in kinds
+
+
+def test_s3_mode_draft_and_export_keys(
+    tmp_path: Path,
+    install_sender: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S3 mode stores drafts and the export under clarify/."""
+    cfg = _prepare(tmp_path)
+    _standard_seed(cfg)
+    install_sender(FakeSender())
+    monkeypatch.setenv("CCAT_S3_BUCKET", "ccat2026")
+    monkeypatch.setenv("CCAT_S3_PREFIX", "dev")
+    monkeypatch.setattr(
+        storage,
+        "_client",
+        LocalS3Client(local_storage_dir=tmp_path / "bucket"),
+    )
+
+    _run(cfg, {})
+    result = asyncio.run(db_clarify.export_csv(cfg, "topher"))
+
+    paths = {row["path"] for row in asyncio.run(_artifacts(cfg))}
+    assert "clarify/family_1.html" in paths
+    assert "clarify/family_1.fragment.html" in paths
+    assert "clarify/clarifications.csv" in paths
+    assert result.csv_path == "s3://ccat2026/dev/clarify/clarifications.csv"
+    root = storage.artifact_root()
+    assert (root / "clarify/family_1.html").is_file()
+    assert (root / "clarify/clarifications.csv").is_file()
+    assert not (tmp_path / "artifacts").exists()
 
 
 def test_export_empty_table_writes_header(

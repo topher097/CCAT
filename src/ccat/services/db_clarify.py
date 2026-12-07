@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 
 import polars as pl
 
+from ccat import storage
 from ccat.audit.store import build_final_frame, eligible_output_rows
 from ccat.clarify.email_gen import (
     ClarifyEmail,
@@ -313,29 +314,31 @@ async def _write_draft_artifacts(
     """
     _subject, html = render_email(family, email, cfg, subject)
     fragment = render_email_fragment(family, email, cfg, subject)
-    out_dir = artifact_root(cfg) / "clarify"
-    out_dir.mkdir(parents=True, exist_ok=True)
     meta = {"family_id": family.family_id}
-    html_file = out_dir / f"family_{family.family_id}.html"
-    fragment_file = out_dir / f"family_{family.family_id}.fragment.html"
-    html_file.write_text(html, encoding="utf-8")
-    fragment_file.write_text(fragment, encoding="utf-8")
-    await register_file(
-        repo,
-        "clarify_draft",
-        html_file,
-        actor,
-        meta=meta,
-        root=artifact_root(cfg),
-    )
-    await register_file(
-        repo,
-        "clarify_draft_fragment",
-        fragment_file,
-        actor,
-        meta=meta,
-        root=artifact_root(cfg),
-    )
+    with storage.scratch(prefix="ccat-clarify-") as scratch:
+        root = scratch if storage.s3_mode() else artifact_root(cfg)
+        out_dir = root / "clarify"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        html_file = out_dir / f"family_{family.family_id}.html"
+        fragment_file = out_dir / f"family_{family.family_id}.fragment.html"
+        html_file.write_text(html, encoding="utf-8")
+        fragment_file.write_text(fragment, encoding="utf-8")
+        await register_file(
+            repo,
+            "clarify_draft",
+            html_file,
+            actor,
+            meta=meta,
+            root=root,
+        )
+        await register_file(
+            repo,
+            "clarify_draft_fragment",
+            fragment_file,
+            actor,
+            meta=meta,
+            root=root,
+        )
 
 
 async def generate_drafts(
@@ -626,49 +629,56 @@ async def export_csv(cfg: "Config", actor: str) -> ClarifyExportResult:
         CONTACTED_AT_COLUMN,
         REPLIED_COLUMN,
     )
-    out_dir = artifact_root(cfg) / "clarify"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    csv_path = out_dir / "clarifications.csv"
-    with csv_path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv_module.writer(handle)
-        writer.writerow(header)
-        for row in table_rows:
-            family_raw = row.get("family_id")
-            status = (
-                statuses.get(int(family_raw))
-                if family_raw is not None
-                else None
+    with storage.scratch(prefix="ccat-clarify-") as scratch:
+        root = scratch if storage.s3_mode() else artifact_root(cfg)
+        out_dir = root / "clarify"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        csv_path = out_dir / "clarifications.csv"
+        with csv_path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv_module.writer(handle)
+            writer.writerow(header)
+            for row in table_rows:
+                family_raw = row.get("family_id")
+                status = (
+                    statuses.get(int(family_raw))
+                    if family_raw is not None
+                    else None
+                )
+                artifact = (
+                    draft_by_family.get(int(family_raw))
+                    if family_raw is not None
+                    else None
+                )
+                values = [row.get(column) for column in OUTPUT_COLUMNS]
+                values.append(
+                    artifact.get("path") if artifact is not None else None
+                )
+                values.extend(
+                    [
+                        bool(status[CONTACTED_COLUMN]) if status else False,
+                        status.get(CONTACTED_AT_COLUMN) if status else None,
+                        bool(status[REPLIED_COLUMN]) if status else False,
+                    ]
+                )
+                writer.writerow([escape_csv_cell(value) for value in values])
+        async with _store(cfg, actor) as repo:
+            await register_file(
+                repo,
+                "clarify_export",
+                csv_path,
+                actor,
+                meta={"rows": len(table_rows)},
+                root=root,
             )
-            artifact = (
-                draft_by_family.get(int(family_raw))
-                if family_raw is not None
-                else None
-            )
-            values = [row.get(column) for column in OUTPUT_COLUMNS]
-            values.append(
-                artifact.get("path") if artifact is not None else None
-            )
-            values.extend(
-                [
-                    bool(status[CONTACTED_COLUMN]) if status else False,
-                    status.get(CONTACTED_AT_COLUMN) if status else None,
-                    bool(status[REPLIED_COLUMN]) if status else False,
-                ]
-            )
-            writer.writerow([escape_csv_cell(value) for value in values])
-    async with _store(cfg, actor) as repo:
-        await register_file(
-            repo,
-            "clarify_export",
-            csv_path,
-            actor,
-            meta={"rows": len(table_rows)},
-            root=artifact_root(cfg),
-        )
-    logger.info(
-        "wrote %d clarification row(s) to %s", len(table_rows), csv_path
+    stored_path = (
+        str(storage.resolve("clarify/clarifications.csv"))
+        if storage.s3_mode()
+        else str(csv_path)
     )
-    return ClarifyExportResult(csv_path=str(csv_path), rows=len(table_rows))
+    logger.info(
+        "wrote %d clarification row(s) to %s", len(table_rows), stored_path
+    )
+    return ClarifyExportResult(csv_path=stored_path, rows=len(table_rows))
 
 
 __all__ = [

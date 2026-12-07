@@ -5,12 +5,14 @@ migration head, and artifact-root writability — never external
 providers, and no internals leak into the body.
 """
 
+import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Request
 from sqlalchemy import text
 
+from ccat import storage
 from ccat.api.dto import HealthView
 from ccat.db.engine import ALEMBIC_DIR
 
@@ -35,14 +37,19 @@ def _alembic_head() -> str | None:
 
 
 def _artifact_root_writable(cfg: "Config") -> bool:
-    """Probe the artifact root with a create/remove touch.
+    """Probe artifact storage with a write/read/remove round trip.
+
+    S3 mode uses :func:`ccat.storage.probe` (bucket PUT/GET/DELETE, plan
+    §5.11); local mode keeps the historical create/remove touch.
 
     Args:
         cfg: Pipeline configuration (artifact root).
 
     Returns:
-        True when a probe file can be created and removed.
+        True when the probe object can be written and removed.
     """
+    if storage.s3_mode():
+        return storage.probe()
     try:
         root = Path(cfg.storage.artifact_root)
         root.mkdir(parents=True, exist_ok=True)
@@ -105,7 +112,9 @@ async def readyz(request: Request) -> dict[str, Any]:
         checks["migration_head"] = head is not None and stored == head
     except Exception:  # noqa: BLE001 - readiness probe
         checks["database"] = False
-    checks["artifact_root"] = _artifact_root_writable(cfg)
+    checks["artifact_root"] = await asyncio.to_thread(
+        _artifact_root_writable, cfg
+    )
     if all(checks.values()):
         return {"status": "ok", "checks": checks}
     return _not_ready(checks)

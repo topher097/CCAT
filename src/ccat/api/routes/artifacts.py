@@ -1,10 +1,12 @@
 """Artifact routes: metadata list + contained download (§6.3, §5.2)."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import FileResponse, RedirectResponse
 
+from ccat import storage
 from ccat.api.auth import AuthUser, current_user, record_event, require_csrf
 from ccat.api.deps import season_repo
 from ccat.api.dto import ArtifactView
@@ -14,6 +16,8 @@ from ccat.db.repositories import SeasonStoreRepository
 from ccat.api.errors import ApiError
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from ccat.config import Config
 
 router = APIRouter(tags=["artifacts"])
@@ -58,19 +62,26 @@ async def list_artifacts(
     return [ArtifactView(**row) for row in rows]
 
 
-@router.get("/artifacts/{artifact_id}/download")
+@router.get(
+    "/artifacts/{artifact_id}/download",
+    responses={
+        302: {"description": "Redirect to a presigned object-storage URL."}
+    },
+)
 async def download_artifact(
     artifact_id: int,
     request: Request,
     inline: bool = Query(False),
     _user: AuthUser = Depends(current_user),
     _csrf: None = Depends(require_csrf),
-) -> FileResponse:
+) -> Response:
     """Download one artifact (any authenticated role; no-store).
 
     The id resolves only to a path inside the canonical artifact root
     (:func:`ccat.db.artifacts.resolve_download`); sensitive kinds are
-    recorded in the security-audit events (§8).
+    recorded in the security-audit events (§8).  In S3 mode the response
+    is a presigned-GET redirect (plan §3.5) carrying the requested
+    disposition; local mode keeps the historical file response.
 
     Args:
         artifact_id: The artifact id.
@@ -80,7 +91,7 @@ async def download_artifact(
         _csrf: CSRF guard.
 
     Returns:
-        The file response.
+        The redirect or file response.
 
     Raises:
         ApiError: 404 unknown artifact/missing file; 403 path escape.
@@ -115,13 +126,24 @@ async def download_artifact(
         if inline and content_type == "application/pdf"
         else "attachment"
     )
+    headers = {"Cache-Control": "no-store"}
+    if storage.s3_mode():
+        return RedirectResponse(
+            storage.presigned_get(
+                path, filename=filename, disposition=disposition
+            ),
+            status_code=302,
+            headers=headers,
+        )
     return FileResponse(
-        path,
+        cast("Path", path),
         media_type=content_type,
         filename=filename,
-        headers={
-            "Cache-Control": "no-store",
-            "Content-Disposition": f'{disposition}; filename="{filename}"',
+        headers=headers
+        | {
+            "Content-Disposition": (
+                f'{disposition}; filename="{quote(filename)}"'
+            )
         },
     )
 

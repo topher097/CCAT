@@ -38,10 +38,19 @@ x-app-env: &app-env
   # Lane name surfaced to the SPA for the dev warning modal; production
   # leaves it unset (default: production).
   CCAT_ENVIRONMENT: ${CCAT_ENVIRONMENT:-}
+  # S3 artifact storage (docs/s3-storage-plan.md §3.6). CCAT_S3_BUCKET
+  # toggles S3 mode; unset keeps local volume mode. The env editor sets
+  # CCAT_S3_PREFIX=prod in production and =dev in development.
+  CCAT_S3_BUCKET: ${CCAT_S3_BUCKET:-}
+  CCAT_S3_PREFIX: ${CCAT_S3_PREFIX:-}
+  CCAT_S3_ENDPOINT: ${CCAT_S3_ENDPOINT:-}
+  CCAT_S3_ACCESS_KEY_ID: ${CCAT_S3_ACCESS_KEY_ID:-}
+  CCAT_S3_SECRET_ACCESS_KEY: ${CCAT_S3_SECRET_ACCESS_KEY:-}
+  CCAT_S3_REGION: ${CCAT_S3_REGION:-us-east-1}
+  CCAT_S3_MAX_WORKERS: ${CCAT_S3_MAX_WORKERS:-}
 
 # State lives on named volumes; the repo/seed config files are read-only.
 x-app-volumes: &app-volumes
-  - ccat-artifacts:/artifacts
   - ccat-logs:/logs
   # The live config is a regular file on a writable volume: the admin
   # Settings tab rewrites it (a rename onto a bind mount fails with EBUSY),
@@ -186,7 +195,6 @@ services:
     logging: *logging
 
 volumes:
-  ccat-artifacts:
   ccat-logs:
   ccat-config:
   opencode-data:

@@ -27,6 +27,7 @@ from ccat.db.errors import (
 from ccat.jobs.errors import JobConflictError, JobError, JobNotFound
 from ccat.screening import ScreeningError
 from ccat.services.db_clarify import StaleDraftError
+from ccat.storage import StorageError
 from ccat.zite import ZiteError
 
 logger = logging.getLogger("ccat.api")
@@ -192,6 +193,15 @@ def register_error_handlers(app: Any) -> None:
     ) -> JSONResponse:
         """Map upstream provider failures to 502 (§5.2)."""
         return _response(502, "upstream_error", "upstream provider failure", {})
+
+    @app.exception_handler(StorageError)
+    async def _storage_error(
+        request: Request, error: StorageError
+    ) -> JSONResponse:
+        """Map artifact storage failures to 503 (§5.2)."""
+        return _response(
+            503, "storage_unavailable", "artifact storage unavailable", {}
+        )
 
     @app.exception_handler(Exception)
     async def _unexpected(request: Request, error: Exception) -> JSONResponse:

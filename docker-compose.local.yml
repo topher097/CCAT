@@ -21,6 +21,13 @@ x-logging: &logging
     max-file: "5"
 
 services:
+  # Artifact storage. Default: local mode — with no CCAT_S3_* set the app
+  # writes /artifacts inside the container (lost when it is recreated).
+  # To use the shared rustfs bucket, set CCAT_S3_BUCKET/PREFIX/ENDPOINT/
+  # ACCESS_KEY_ID/SECRET_ACCESS_KEY in .envrc.private; the base file passes
+  # them through. The endpoint must be https: the dev page is https and a
+  # presigned http:// download is blocked as mixed content.
+  #
   # Same service key as deployed, local ergonomics: the repo source is
   # bind-mounted over the wheel and uvicorn hot-reloads it.
   api:

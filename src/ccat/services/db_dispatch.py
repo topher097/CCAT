@@ -38,11 +38,12 @@ import uuid
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from jinja2 import Environment
 from sqlalchemy.exc import IntegrityError
 
+from ccat import storage
 from ccat.audit.store import as_bool, eligible_output_rows
 from ccat.db.artifacts import artifact_root
 from ccat.db.errors import StaleRowVersionError
@@ -55,6 +56,7 @@ if TYPE_CHECKING:
     from ccat.config import Config
     from ccat.db.repositories import SeasonStoreRepository
     from ccat.services.ports import MailTransport
+    from ccat.storage import ArtifactPath
 
 
 #: Codes a :class:`DispatchError` may carry.  The routes map them to
@@ -132,7 +134,7 @@ def _int(value: Any) -> int | None:
         return None
 
 
-def _packet_dir(cfg: Config, sponsor_id: int) -> Path:
+def _packet_dir(cfg: Config, sponsor_id: int) -> ArtifactPath:
     """Return one sponsor's packet directory.
 
     Args:
@@ -140,13 +142,58 @@ def _packet_dir(cfg: Config, sponsor_id: int) -> Path:
         sponsor_id: The sponsor's key.
 
     Returns:
-        The packet directory path.
+        The packet directory path (local or S3).
     """
-    return artifact_root(cfg) / "sponsor_packets" / str(sponsor_id)
+    root = cast("ArtifactPath", artifact_root(cfg))
+    return root / "sponsor_packets" / str(sponsor_id)
+
+
+def _read_manifest_payload(path: ArtifactPath) -> dict[str, Any] | None:
+    """Parse one manifest file.
+
+    Args:
+        path: The manifest path.
+
+    Returns:
+        The manifest payload, or None when it is absent or unreadable.
+    """
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _manifest_sponsors(cfg: Config) -> set[int] | None:
+    """List the sponsor ids that have a packet manifest.
+
+    One paginated bucket listing replaces a HEAD plus a read per sponsor
+    (finding R3b).  Local mode has no bucket, so it returns None and the
+    per-sponsor read is kept.
+
+    Args:
+        cfg: Pipeline configuration.
+
+    Returns:
+        The sponsor ids with a manifest, or None in local mode.
+    """
+    if not storage.s3_mode():
+        return None
+    root = cast("Any", artifact_root(cfg))
+    sponsors: set[int] = set()
+    for path in (root / "sponsor_packets").glob("*/manifest.json"):
+        try:
+            sponsors.add(int(path.parent.name))
+        except ValueError:
+            continue
+    return sponsors
 
 
 def read_manifest(cfg: Config, sponsor_id: int) -> dict[str, Any] | None:
     """Read one sponsor's packet manifest.
+
+    The manifest is small, so it reads through the storage layer's normal
+    path (the cloudpathlib cache in S3 mode).
 
     Args:
         cfg: Pipeline configuration.
@@ -158,11 +205,7 @@ def read_manifest(cfg: Config, sponsor_id: int) -> dict[str, Any] | None:
     path = _packet_dir(cfg, sponsor_id) / "manifest.json"
     if not path.is_file():
         return None
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return payload if isinstance(payload, dict) else None
+    return _read_manifest_payload(path)
 
 
 def _render_body(
@@ -494,6 +537,7 @@ async def list_rows(repo: SeasonStoreRepository, cfg: Config) -> dict[str, Any]:
     grouped = _assigned_children(child_rows)
     artifacts = await repo.artifact_rows()
     packets = _packet_artifacts(artifacts)
+    known_manifests = await asyncio.to_thread(_manifest_sponsors, cfg)
     mail_configured = bool(cfg.dispatch.enabled and cfg.dispatch.sender_email)
 
     recipients: dict[str, list[int]] = {}
@@ -512,7 +556,14 @@ async def list_rows(repo: SeasonStoreRepository, cfg: Config) -> dict[str, Any]:
             continue
         sheet_children = _current_children(children)
         sheets_ready = sum(1 for child in sheet_children if child["generated"])
-        manifest = read_manifest(cfg, sponsor_id)
+        if known_manifests is None:
+            manifest = read_manifest(cfg, sponsor_id)
+        elif sponsor_id in known_manifests:
+            manifest = _read_manifest_payload(
+                _packet_dir(cfg, sponsor_id) / "manifest.json"
+            )
+        else:
+            manifest = None
         draft = await repo.sponsor_draft(sponsor_id)
         attempts = await repo.sponsor_send_attempts(sponsor_id, limit=1)
         attempt_state = attempts[0]["state"] if attempts else None
@@ -645,6 +696,42 @@ async def list_children(
     return {"rows": rows}
 
 
+def _download_sheet_members(
+    planned: list[tuple[str, ArtifactPath]],
+) -> list[tuple[str, bytes]]:
+    """Download sheet files into scratch and read their bytes.
+
+    Batches the transfers (plan §2.3) and gives files that share a
+    basename their own scratch subdirectory, since ``download_many``
+    flattens into one directory.
+
+    Args:
+        planned: (zip member name, storage path) pairs.
+
+    Returns:
+        One (member name, bytes) pair per input, in input order.
+    """
+    batches: dict[int, list[int]] = {}
+    seen: dict[str, int] = {}
+    for index, (_name, path) in enumerate(planned):
+        occurrence = seen.get(path.name, 0)
+        seen[path.name] = occurrence + 1
+        batches.setdefault(occurrence, []).append(index)
+    downloaded: dict[int, Path] = {}
+    with storage.scratch("ccat-sheets-") as directory:
+        for occurrence, indexes in batches.items():
+            local = storage.download_many(
+                [planned[index][1] for index in indexes],
+                directory / f"batch-{occurrence}",
+            )
+            for index, path in zip(indexes, local, strict=True):
+                downloaded[index] = path
+        return [
+            (name, downloaded[index].read_bytes())
+            for index, (name, _path) in enumerate(planned)
+        ]
+
+
 async def build_sheets_zip(
     repo: SeasonStoreRepository, cfg: Config, sponsor_id: int | None
 ) -> tuple[bytes, str]:
@@ -661,7 +748,7 @@ async def build_sheets_zip(
     Raises:
         DispatchError: When no matching sheet artifacts exist.
     """
-    root = artifact_root(cfg).resolve()
+    root = cast("ArtifactPath", artifact_root(cfg)).resolve()
     sheets = []
     for row in await repo.artifact_rows():
         if row.get("kind") != "child_sheet":
@@ -675,7 +762,7 @@ async def build_sheets_zip(
     if not sheets:
         raise DispatchError(NOT_FOUND, "no child information sheets found")
 
-    members: list[tuple[str, bytes]] = []
+    planned: list[tuple[str, ArtifactPath]] = []
     used_names: set[str] = set()
     for row in sorted(
         sheets,
@@ -686,8 +773,13 @@ async def build_sheets_zip(
             int(item.get("id") or 0),
         ),
     ):
-        target = (root / str(row.get("path") or "")).resolve()
-        if not target.is_relative_to(root) or not target.is_file():
+        relative = str(row.get("path") or "")
+        target = (root / relative).resolve()
+        if (
+            ".." in relative.split("/")
+            or not target.is_relative_to(cast("Any", root))
+            or not target.is_file()
+        ):
             logger.warning(
                 "skipping unavailable child sheet artifact %s", row.get("id")
             )
@@ -699,10 +791,20 @@ async def build_sheets_zip(
             meta = meta if isinstance(meta, dict) else {}
             member_name = f"{meta.get('sponsor_id')}_{filename}"
         used_names.add(member_name)
-        members.append((member_name, target.read_bytes()))
+        planned.append((member_name, target))
 
-    if not members:
+    if not planned:
         raise DispatchError(NOT_FOUND, "no child information sheets found")
+
+    try:
+        members = await asyncio.to_thread(_download_sheet_members, planned)
+    except storage.StorageError as error:
+        raise DispatchError(
+            CONFLICT,
+            "the child information sheets disappeared while the archive was"
+            " being built; try the download again",
+            blocker="packet_changed",
+        ) from error
 
     output = io.BytesIO()
     with zipfile.ZipFile(
@@ -1019,6 +1121,7 @@ async def _read_attachments(
 
     The bytes are read once and hashed; the send transmits exactly these
     bytes, so a file replaced in between cannot slip into the message.
+    The files are batched into one scratch download (plan §2.3).
 
     Args:
         cfg: Pipeline configuration.
@@ -1031,12 +1134,13 @@ async def _read_attachments(
         DispatchError: 409 when a file is missing or its bytes changed.
     """
     packet_dir = _packet_dir(cfg, int(manifest.get("sponsor_id") or 0))
-    attachments: list[tuple[str, Attachment]] = []
-    for item in manifest.get("items", []):
-        role = str(item.get("role") or "")
-        if role == "email_html":
-            continue
-        path = packet_dir / str(item.get("filename") or "")
+    items = [
+        item
+        for item in manifest.get("items", [])
+        if str(item.get("role") or "") != "email_html"
+    ]
+    paths = [packet_dir / str(item.get("filename") or "") for item in items]
+    for path in paths:
         if not path.is_file():
             raise DispatchError(
                 CONFLICT,
@@ -1044,30 +1148,43 @@ async def _read_attachments(
                 " again before sending",
                 blocker="packet_changed",
             )
-        payload = path.read_bytes()
-        digest = hashlib.sha256(payload).hexdigest()
-        if digest != str(item.get("sha256") or ""):
+    attachments: list[tuple[str, Attachment]] = []
+    with storage.scratch("ccat-packet-") as directory:
+        try:
+            local_files = storage.download_many(paths, directory)
+        except storage.StorageError as error:
             raise DispatchError(
                 CONFLICT,
-                f"the packet file {path.name} changed since it was built;"
+                "a packet file disappeared while the packet was being read;"
                 " build the packet again before sending",
                 blocker="packet_changed",
-            )
-        attachments.append(
-            (
-                role,
-                Attachment(
-                    filename=path.name,
-                    content_type=(
-                        "text/html"
-                        if role == "email_html"
-                        else "application/pdf"
+            ) from error
+        for item, path, local in zip(items, paths, local_files, strict=True):
+            role = str(item.get("role") or "")
+            payload = local.read_bytes()
+            digest = hashlib.sha256(payload).hexdigest()
+            if digest != str(item.get("sha256") or ""):
+                raise DispatchError(
+                    CONFLICT,
+                    f"the packet file {path.name} changed since it was built;"
+                    " build the packet again before sending",
+                    blocker="packet_changed",
+                )
+            attachments.append(
+                (
+                    role,
+                    Attachment(
+                        filename=path.name,
+                        content_type=(
+                            "text/html"
+                            if role == "email_html"
+                            else "application/pdf"
+                        ),
+                        payload=payload,
+                        sha256=digest,
                     ),
-                    payload=payload,
-                    sha256=digest,
-                ),
+                )
             )
-        )
     return attachments
 
 

@@ -146,7 +146,9 @@ export interface paths {
          *
          *     The id resolves only to a path inside the canonical artifact root
          *     (:func:`ccat.db.artifacts.resolve_download`); sensitive kinds are
-         *     recorded in the security-audit events (§8).
+         *     recorded in the security-audit events (§8).  In S3 mode the response
+         *     is a presigned-GET redirect (plan §3.5) carrying the requested
+         *     disposition; local mode keeps the historical file response.
          *
          *     Args:
          *         artifact_id: The artifact id.
@@ -156,7 +158,7 @@ export interface paths {
          *         _csrf: CSRF guard.
          *
          *     Returns:
-         *         The file response.
+         *         The redirect or file response.
          *
          *     Raises:
          *         ApiError: 404 unknown artifact/missing file; 403 path escape.
@@ -5667,6 +5669,13 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Redirect to a presigned object-storage URL. */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

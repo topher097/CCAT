@@ -34,12 +34,14 @@ from ccat.db.engine import (
 from ccat.db.migration_io import (
     ExportError,
     ImportError as DbImportError,
+    _artifact_key,
     run as db_import,
     workbook_export_run,
 )
 from ccat.db.models import Season
 from ccat.db.repositories import SeasonStoreRepository, ensure_season_row
 from ccat.db.uow import UnitOfWork
+from ccat.storage import StorageError
 from ccat.acquire import DOB_CONFLICT_LOG_SCHEMA
 from ccat.audit.store import as_bool, build_final_frame
 from ccat.io import list_sheets, read_sheet, write_sheets
@@ -808,6 +810,16 @@ def test_refusals(tmp_path: Path) -> None:
         db_import(cfg, str(source), force=True, backup_path=str(backup_dir))
 
 
+def test_import_refuses_s3_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """db-import scans local files; S3 mode fails fast with a clear message."""
+    monkeypatch.setenv("CCAT_S3_BUCKET", "ccat2026")
+    cfg = _import_cfg(tmp_path)
+    with pytest.raises(StorageError, match="unset CCAT_S3_BUCKET"):
+        db_import(cfg, str(tmp_path / "wb.xlsx"))
+
+
 def test_failed_import_is_atomic(tmp_path: Path) -> None:
     """A corrupted source fails with a failed batch and an empty DB."""
     cfg = _import_cfg(tmp_path)
@@ -1039,6 +1051,25 @@ def test_cli_db_import_and_export_dispatch(
         ccat._db_import_cmd()
     with pytest.raises(SystemExit, match="requires --output"):
         ccat._workbook_export_cmd()
+
+
+def test_artifact_inventory_keys_are_root_relative(tmp_path: Path) -> None:
+    """Inventory rows carry root-relative keys under the artifact root."""
+    base = _import_cfg(tmp_path)
+    cfg = base.model_copy(
+        update={
+            "storage": base.storage.model_copy(
+                update={"artifact_root": str(tmp_path / "artifacts")}
+            )
+        }
+    )
+    inside = (
+        tmp_path / "artifacts" / "child_sheets" / "hancock" / "AT2026_1A.pdf"
+    )
+    assert _artifact_key(inside, cfg) == "child_sheets/hancock/AT2026_1A.pdf"
+    # Files outside the artifact root keep their absolute legacy path.
+    outside = tmp_path / "child_info_sheets" / "hancock" / "AT2026_1A.pdf"
+    assert _artifact_key(outside, cfg) == str(outside.resolve())
 
 
 def test_import_batches_migration_round_trip(tmp_path: Path) -> None:

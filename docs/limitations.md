@@ -102,8 +102,12 @@ decision before public deployment.
   database equivalents are the jobs behind `ccat serve` and `ccat worker`.
   `ccat db-import` and `ccat workbook-export` stay the supported way to move
   data between the workbook and the database.
-- **Generated artifacts are local files.** Artifacts live under
-  `storage.artifact_root` on local disk; there is no object store.
+- **Generated artifacts live in the S3 bucket.** With `CCAT_S3_BUCKET` set,
+  artifacts are objects under `s3://<bucket>/<CCAT_S3_PREFIX>/` and the
+  bucket is the system of record; there is no artifact volume. Without it,
+  local mode writes under `storage.artifact_root` inside the container, so
+  those files are lost when the container is recreated. `ccat db-import`
+  refuses S3 mode: it imports local workbook and artifact files only.
 - **The admin database console bypasses the domain rules.** A statement it
   runs does not update `row_version`, does not pass repository validation,
   and can write schema changes that belong in an Alembic revision. It is

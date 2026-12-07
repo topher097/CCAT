@@ -35,6 +35,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 from jinja2 import Environment
 
+from ccat import storage
 from ccat import stats as stats_module
 from ccat.audit.store import (
     as_bool,
@@ -801,47 +802,58 @@ async def stats(
     )
     cancel()
     progress("render")
-    root = artifact_root(cfg)
-    out_dir = root / "reports"
-    out_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{cfg.report.filename_prefix}_{today.isoformat()}"
-    html_path = out_dir / f"{stem}.html"
-    pdf_path = out_dir / f"{stem}.pdf"
-    html_path.write_text(html, encoding="utf-8")
-    logger.info("wrote report %s", html_path)
-    html_ok = True
-    pdf_ok = False
-    cancel()
-    try:
-        await asyncio.to_thread(stats_module._render_pdf, html, pdf_path)
-        pdf_ok = True
-        logger.info("wrote report %s", pdf_path)
-    except Exception as error:  # noqa: BLE001 - explicit partial state
-        # §9.6: the HTML was written first and stays; the artifacts
-        # record the partial state instead of deleting the report.
-        logger.error("stats PDF rendering failed; HTML kept: %s", error)
-    complete = html_ok and pdf_ok
-    async with _store(cfg, actor) as repo:
-        await register_file(
-            repo,
-            "stats_report",
-            html_path,
-            actor,
-            meta={"complete": complete, "mode": "raw" if raw else "final"},
-            root=root,
-        )
-        if pdf_ok:
+    html_key = f"reports/{stem}.html"
+    pdf_key = f"reports/{stem}.pdf"
+    with storage.scratch(prefix="ccat-stats-") as scratch:
+        root = scratch if storage.s3_mode() else artifact_root(cfg)
+        out_dir = root / "reports"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        html_path = out_dir / f"{stem}.html"
+        pdf_path = out_dir / f"{stem}.pdf"
+        html_path.write_text(html, encoding="utf-8")
+        logger.info("wrote report %s", html_path)
+        html_ok = True
+        pdf_ok = False
+        cancel()
+        try:
+            await asyncio.to_thread(stats_module._render_pdf, html, pdf_path)
+            pdf_ok = True
+            logger.info("wrote report %s", pdf_path)
+        except Exception as error:  # noqa: BLE001 - explicit partial state
+            # §9.6: the HTML was written first and stays; the artifacts
+            # record the partial state instead of deleting the report.
+            logger.error("stats PDF rendering failed; HTML kept: %s", error)
+        complete = html_ok and pdf_ok
+        async with _store(cfg, actor) as repo:
             await register_file(
                 repo,
                 "stats_report",
-                pdf_path,
+                html_path,
                 actor,
-                meta={"complete": True},
+                meta={
+                    "complete": complete,
+                    "mode": "raw" if raw else "final",
+                },
                 root=root,
             )
+            if pdf_ok:
+                await register_file(
+                    repo,
+                    "stats_report",
+                    pdf_path,
+                    actor,
+                    meta={"complete": True},
+                    root=root,
+                )
+    export = storage.s3_mode()
     return StatsResult(
-        html_path=str(html_path),
-        pdf_path=str(pdf_path) if pdf_ok else None,
+        html_path=str(storage.resolve(html_key)) if export else str(html_path),
+        pdf_path=(
+            (str(storage.resolve(pdf_key)) if export else str(pdf_path))
+            if pdf_ok
+            else None
+        ),
         html_written=html_ok,
         pdf_written=pdf_ok,
     )

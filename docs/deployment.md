@@ -43,7 +43,7 @@ Runtime paths (all config paths are absolute — no CWD dependence):
 | Path | Source | Writable |
 |---|---|---|
 | `/data` | volume `ccat-db` (`ccat.sqlite3`, WAL files) | yes |
-| `/artifacts` | volume `ccat-artifacts` (PDFs, packets, reports, exports) | yes |
+| `/artifacts` | local mode only: container layer (PDFs, packets, reports, exports) | yes |
 | `/logs` | volume `ccat-logs` (`ccat.log`) | yes |
 | `/app/config/ccat_docker.json` | volume `ccat-config` (live config) | yes |
 | `/app/config/ccat_google_gmail_token.json` | volume `ccat-config` (live, refreshed Gmail token) | yes |
@@ -51,6 +51,12 @@ Runtime paths (all config paths are absolute — no CWD dependence):
 | `/app/config-seed/ccat_google_credentials.json` | bind mount of the OAuth client, read-only | no |
 | `/app/config-seed/ccat_google_gmail_token.json` | bind mount of the initial Gmail token, read-only | no |
 | `/app/data` | bind mount, read-only | no |
+
+Artifacts are not on a volume. With `CCAT_S3_BUCKET` set they live as
+objects under `s3://<bucket>/<CCAT_S3_PREFIX>/` and `/artifacts` is unused.
+Without it (local mode) writes land in the container layer, so they are
+lost when the container is recreated; the API logs a warning at startup
+when local mode still has artifact rows.
 
 > **Settings tab:** the admin Settings tab rewrites the live configuration
 > file (`/app/config/ccat_docker.json`). That file is a regular file on the
@@ -114,6 +120,15 @@ Logs: `docker compose --profile dev logs -f api-dev worker`.
 $EDITOR .envrc.private
 python -c "import secrets; print(secrets.token_urlsafe(48))"   # session secret
 direnv allow
+
+# 1b. Set the artifact bucket before the first deploy: CCAT_S3_BUCKET,
+#     CCAT_S3_PREFIX, CCAT_S3_ENDPOINT, CCAT_S3_ACCESS_KEY_ID,
+#     CCAT_S3_SECRET_ACCESS_KEY (region defaults to us-east-1). On Dokploy
+#     these go in the environment's env editor; locally in .envrc.private.
+#     Without them the app boots in local mode and writes artifacts into
+#     the container layer. If the lane already has artifacts on the old
+#     volume, copy them into s3://<bucket>/<prefix>/ before deploying
+#     (see §9).
 
 # 2. Build immutable assets + image
 (cd frontend && npm ci && npm run build)
@@ -315,7 +330,9 @@ multiple replicas.
 ## 6. Backup and restore
 
 **Never copy a live SQLite file.** Use the online backup API so WAL content is
-consistent, and copy artifacts as a separate tree:
+consistent. Artifacts are backed up in the bucket, not with the database:
+enable versioning, lifecycle rules or replication on the object store and
+keep the retention schedule in decision D9.
 
 ```sh
 # database (online backup, safe while api/worker run)
@@ -325,9 +342,8 @@ dst=sqlite3.connect('/tmp/backup.sqlite3'); src.backup(dst); dst.close()" \
   && docker compose --profile prod cp worker:/tmp/backup.sqlite3 \
        ./backups/ccat-$(date +%Y%m%d-%H%M).sqlite3
 
-# artifacts (PDFs, packets, reports) and logs
-docker compose --profile prod cp worker:/artifacts ./backups/artifacts-$(date +%Y%m%d-%H%M)
-docker compose --profile prod cp worker:/logs      ./backups/logs-$(date +%Y%m%d-%H%M)
+# logs
+docker compose --profile prod cp worker:/logs ./backups/logs-$(date +%Y%m%d-%H%M)
 
 # live configuration (the Settings tab writes it; the repo file is only
 # the seed)
@@ -335,8 +351,11 @@ docker compose --profile prod cp worker:/app/config/ccat_docker.json \
   ./backups/config-$(date +%Y%m%d-%H%M).json
 ```
 
-A database dump alone is insufficient: packets/PDFs are not in SQLite.
-Encrypt backups at rest and restrict access — they contain minors' data.
+A database dump alone is insufficient: packets/PDFs are not in SQLite, and
+the artifact rows point at objects under `s3://<bucket>/<prefix>/` that must
+survive too. Enable bucket encryption and restrict access — the objects
+contain minors' data. In local mode (no `CCAT_S3_*`) artifacts are only in
+the container layer, so copy `/artifacts` out before any redeploy.
 
 Restore:
 
@@ -345,12 +364,15 @@ docker compose --profile prod stop api worker
 docker compose --profile prod run --rm --entrypoint sh db-upgrade -c \
   "rm -f /data/ccat.sqlite3 /data/ccat.sqlite3-wal /data/ccat.sqlite3-shm"
 docker compose --profile prod cp ./backups/ccat-YYYYmmdd-HHMM.sqlite3 db-upgrade:/data/ccat.sqlite3
-docker compose --profile prod cp ./backups/artifacts-YYYYmmdd-HHMM/. db-upgrade:/artifacts
 docker compose --profile prod cp ./backups/config-YYYYmmdd-HHMM.json worker:/app/config/ccat_docker.json
 docker compose --profile prod run --rm db-upgrade       # schema at head
 docker compose --profile prod up -d api worker
 curl -fsS https://$CCAT_DOMAIN/api/v1/readyz
 ```
+
+Artifacts are restored bucket-side: roll the bucket back to the chosen
+version, or sync a replication target / the cold pre-cutover volume copy
+into `s3://<bucket>/<prefix>/`.
 
 ## 7. Upgrade and rollback
 
@@ -371,49 +393,53 @@ workbook, which is only a snapshot. See `cutover.md` §7.
 ## 8. Health checks and observability
 
 - `GET /api/v1/healthz` — liveness only (used by the compose healthcheck).
-- `GET /api/v1/readyz` — database reachable, migration at head, artifact root
-  writable; 503 with check names (no internals) when not ready.
+- `GET /api/v1/readyz` — database reachable, migration at head, artifact
+  storage writable (a bucket probe in S3 mode, the root directory in local
+  mode); 503 with check names (no internals) when not ready.
 - Logs rotate via the json-file driver (10 MB × 5 per service). Request logs
   carry `request_id`, method, path, status, duration, user/roles — no payloads.
 - The `opencode` healthcheck asks `GET /api/info` inside the container:
   `401` = up with basic auth, `200` = up without auth.
 - Watch: queue age/failures/heartbeat (`job` table), disk space on
-  `ccat-db`/`ccat-artifacts`, `database is locked` errors, LibreOffice
+  `ccat-db`, bucket errors/usage, `database is locked` errors, LibreOffice
   conversion failures, worker restarts.
 - `ccat.log` on the `ccat-logs` volume mirrors stderr for pipeline detail.
 
-## 9. The artifacts volume must be writable by the runtime user
+## 9. Artifact storage: bucket or container layer
 
-The runtime user is uid 10001. `/artifacts`, `/data` and `/logs` are
-named volumes seeded from the image, so a fresh volume already belongs to
-that user.
+In S3 mode (`CCAT_S3_BUCKET` set) artifacts are objects under
+`s3://<bucket>/<CCAT_S3_PREFIX>/`; no volume is involved and `/artifacts`
+is unused. `/readyz` checks the bucket and writes, reads and removes one
+probe object, so a wrong endpoint, credential or bucket permission fails
+it before the lane serves traffic.
 
-A volume that was populated by a container running as another user (an
-older image without the non-root `USER`, or a manual `docker exec -u
-root`) keeps directories the runtime user cannot write. The symptom is
-a job that fails mid-run with a permission error on a path under
-`/artifacts` — for example building a packet for one sponsor:
+In local mode writes land under `/artifacts` in the container layer: they
+survive a restart but not a redeploy that recreates the container. Copy
+them out first, or set the bucket variables.
 
+Downloads redirect to `CCAT_S3_ENDPOINT`, so it must be https: the SPA is
+served over https and browsers block an `http://` download as mixed
+content. The endpoint host must also be reachable from users' browsers.
+
+Before the first S3 deploy, set the variables in §4 and copy any existing
+artifacts into the bucket. From the old volume on the host:
+
+```sh
+docker run --rm -v ccat-heuolz_ccat-artifacts:/src:ro \
+  -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY amazon/aws-cli \
+  s3 sync /src s3://ccat2026/prod/ \
+  --endpoint-url https://s3-rustfs-45a6f4-179-66-158-201.sslip.io
 ```
-PermissionError: [Errno 13] Permission denied:
-'/artifacts/sponsor_packets/3/sponsor_packet_3.manual.html'
-```
 
-`/readyz` only probes the artifact **root**, so it stays green while an
-older subdirectory is still unwritable. Fix the ownership:
+`/logs` is still a docker volume. If it was populated by a container
+running as another user, restore the runtime user's ownership:
 
 ```sh
 docker compose --profile prod stop api worker
 docker compose --profile prod run --rm --no-deps --user root --entrypoint sh api \
-  -c 'chown -R 10001:10001 /artifacts /logs'
+  -c 'chown -R 10001:10001 /logs'
 docker compose --profile prod up -d api worker
-curl -fsS https://$CCAT_DOMAIN/api/v1/readyz
 ```
-
-Nothing in the volumes is lost by the `chown`; it only restores the
-ownership the image sets. If a packet directory cannot be written, the
-packet build names the directory in its error instead of failing with a
-bare `PermissionError`.
 
 ## 10. The database is at a revision this build does not contain
 

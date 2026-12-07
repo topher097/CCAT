@@ -12,10 +12,12 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from cloudpathlib.local import LocalS3Client
 
 from conftest import load_test_cfg
 from test_db_pipeline import child_row, family_row, sponsor_row
 from ccat import stats as stats_module
+from ccat import storage
 from ccat.config import Config, StorageSpec
 from ccat.db.engine import create_async_engine, run_migrations
 from ccat.db.uow import UnitOfWork
@@ -687,6 +689,37 @@ def test_artifacts_registered_complete(tmp_path: Path) -> None:
         {"complete": True},
     ]
     assert (tmp_path / "artifacts" / "reports").is_dir()
+
+
+def test_s3_mode_writes_report_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S3 mode uploads both reports under the reports/ prefix."""
+    cfg = _prepare(tmp_path)
+    children = [_stats_child("c1", "2026-02-01T09:00:00Z")]
+    families = [family_row(1)]
+    asyncio.run(_seed(cfg, children=children, families=families))
+    monkeypatch.setenv("CCAT_S3_BUCKET", "ccat2026")
+    monkeypatch.setenv("CCAT_S3_PREFIX", "dev")
+    monkeypatch.setattr(
+        storage,
+        "_client",
+        LocalS3Client(local_storage_dir=tmp_path / "bucket"),
+    )
+
+    result = _run(cfg, {})
+
+    stem = f"report_{db_stats._report_today(cfg).isoformat()}"
+    artifacts = asyncio.run(_artifacts(cfg))
+    assert [artifact["path"] for artifact in artifacts] == [
+        f"reports/{stem}.html",
+        f"reports/{stem}.pdf",
+    ]
+    root = storage.artifact_root()
+    assert (root / f"reports/{stem}.html").is_file()
+    assert (root / f"reports/{stem}.pdf").is_file()
+    assert result.html_path == f"s3://ccat2026/dev/reports/{stem}.html"
+    assert not (tmp_path / "artifacts").exists()
 
 
 async def _artifacts(cfg: Config) -> list[dict[str, Any]]:

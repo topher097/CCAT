@@ -46,7 +46,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from itertools import zip_longest
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -54,6 +54,7 @@ import polars as pl
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ccat import storage
 from ccat.acquire import DOB_CONFLICT_LOG_SCHEMA
 from ccat.audit.store import (
     ENTITY_SPECS,
@@ -902,6 +903,29 @@ def _guess_content_type(path: Path) -> str:
     }.get(path.suffix.lower(), "application/octet-stream")
 
 
+def _artifact_key(path: Path, cfg: Config) -> str:
+    """Return one artifact's root-relative key (plan §4.6).
+
+    Files under ``storage.artifact_root`` map to the same root-relative
+    key the S3 bucket uses; legacy files outside it keep their absolute
+    path so a local-only import still registers them unchanged.
+
+    Args:
+        path: The artifact file.
+        cfg: Pipeline configuration (artifact root).
+
+    Returns:
+        The root-relative POSIX key, or the absolute path when outside.
+    """
+    root = Path(cfg.storage.artifact_root).resolve()
+    try:
+        return path.resolve().relative_to(root).as_posix()
+    except ValueError:
+        # shortcut: outside-root legacy files stay absolute; db-import
+        # refuses S3 mode, so this path only runs locally.
+        return path.resolve().as_posix()
+
+
 async def _inventory_artifacts(
     repo: SeasonStoreRepository,
     cfg: Config,
@@ -968,7 +992,7 @@ async def _inventory_artifacts(
         stage(
             {
                 "kind": "child_sheet",
-                "path": str(pdf),
+                "path": _artifact_key(pdf, cfg),
                 "filename": pdf.name,
                 "content_type": "application/pdf",
                 "meta": {
@@ -982,12 +1006,12 @@ async def _inventory_artifacts(
     info_root = Path(cfg.info_sheet.output_dir)
     if info_root.is_dir():
         for pdf in info_root.rglob("AT*.pdf"):
-            if str(pdf) in claimed:
+            if _artifact_key(pdf, cfg) in claimed:
                 continue
             stage(
                 {
                     "kind": "orphan",
-                    "path": str(pdf),
+                    "path": _artifact_key(pdf, cfg),
                     "filename": pdf.name,
                     "content_type": "application/pdf",
                     "meta": {"reason": "no matching child angel"},
@@ -1016,7 +1040,7 @@ async def _inventory_artifacts(
                         "kind": (
                             "orphan" if unknown_sponsor else "sponsor_packet"
                         ),
-                        "path": str(file),
+                        "path": _artifact_key(file, cfg),
                         "filename": file.name,
                         "content_type": _guess_content_type(file),
                         "meta": {
@@ -1044,7 +1068,7 @@ async def _inventory_artifacts(
                 stage(
                     {
                         "kind": "stats_report",
-                        "path": str(file),
+                        "path": _artifact_key(file, cfg),
                         "filename": file.name,
                         "content_type": _guess_content_type(file),
                         "meta": {},
@@ -1065,7 +1089,7 @@ async def _inventory_artifacts(
             stage(
                 {
                     "kind": "other",
-                    "path": str(file),
+                    "path": _artifact_key(file, cfg),
                     "filename": file.name,
                     "content_type": _guess_content_type(file),
                     "meta": {},
@@ -1077,14 +1101,20 @@ async def _inventory_artifacts(
     for artifact in [*linked, *orphans]:
         if artifact["path"] in registered:
             continue
-        file = Path(artifact["path"])
+        stored = cast(
+            "Path",
+            storage.resolve(
+                artifact["path"],
+                local_root=cfg.storage.artifact_root,
+            ),
+        )
         await repo.register_artifact(
             kind=artifact["kind"],
             path=artifact["path"],
             filename=artifact["filename"],
             content_type=artifact["content_type"],
-            size_bytes=file.stat().st_size,
-            sha256=_file_sha256(file),
+            size_bytes=stored.stat().st_size,
+            sha256=_file_sha256(stored),
             actor="migration",
             meta=artifact["meta"],
         )
@@ -1621,7 +1651,14 @@ def run(
 
     Raises:
         ImportError: On any guard, parse, hash, or validation failure.
+        storage.StorageError: When S3 mode is configured; the import
+            scans and registers local files only.
     """
+    if storage.s3_mode():
+        raise storage.StorageError(
+            "ccat db-import works on local files only; unset"
+            " CCAT_S3_BUCKET to import"
+        )
     if db_url:
         cfg = cfg.model_copy(
             update={

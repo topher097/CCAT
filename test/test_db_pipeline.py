@@ -18,8 +18,10 @@ from typing import Any
 
 import polars as pl
 import pytest
+from cloudpathlib.local import LocalS3Client
 
 from conftest import load_test_cfg
+from ccat import storage
 from ccat.audit.store import ENTITY_SPECS
 from ccat.config import (
     AIScreeningSpec,
@@ -2163,6 +2165,43 @@ def test_match_db_assigns_and_records_artifact(tmp_path: Path) -> None:
             assert children["c2"]["assignment_source"] == "auto"
         finally:
             await uow.engine.dispose()
+
+    asyncio.run(main())
+
+
+def test_match_s3_mode_records_root_relative_csv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The match CSV registers root-relative and lands in the bucket."""
+    cfg = _match_cfg(tmp_path)
+    monkeypatch.setenv("CCAT_S3_BUCKET", "ccat2026")
+    monkeypatch.setenv("CCAT_S3_PREFIX", "dev")
+    monkeypatch.setattr(
+        storage,
+        "_client",
+        LocalS3Client(local_storage_dir=tmp_path / "bucket"),
+    )
+
+    async def main() -> None:
+        uow = UnitOfWork(create_async_engine(cfg.storage.database_url))
+        try:
+            async with uow.store(cfg, "migration") as repo:
+                await _seed_stores(repo, **_MATCH_FINALS)
+            result = await db_pipeline.match(
+                cfg, "topher", {}, lambda *a, **k: None, lambda: None
+            )
+            async with uow.store(cfg, "topher") as repo:
+                artifacts = await repo.artifact_rows("csv_export")
+        finally:
+            await uow.engine.dispose()
+
+        assert result.csv_export_ok is True
+        assert len(artifacts) == 1
+        key = artifacts[0]["path"]
+        assert key == f"match/match_report_{result.run_id}.csv"
+        assert result.csv_path.startswith("s3://")
+        assert (storage.artifact_root() / key).is_file()
+        assert not (tmp_path / "artifacts").exists()
 
     asyncio.run(main())
 
