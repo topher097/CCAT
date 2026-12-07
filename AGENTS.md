@@ -98,6 +98,29 @@ A file for [guiding coding agents](https://agents.md/).
      alone: no ordering assumptions, no shared files or state between
      tests, and every file a test writes goes under `tmp_path`.
 
+## Workflow
+
+- **Pre-commit skip**: run pre-commit hooks only when the commit touches files
+  the hooks cover (Python, config). Pure non-code commits (docs, generated
+  codemaps) skip pre-commit to save time. Always run it before pushing or
+  opening a PR.
+- **Codemap updates**: before every commit, update `codemap.md` (root) and the
+  touched folder's `codemap.md` when the changes affect architecture,
+  directories, module responsibilities or data flow. Skip for trivial diffs
+  that change none of these.
+- **Lane review (subagents)**: run the `ponytail-review` skill on every
+  subagent lane's work before reconciling. Re-delegate found fixes to the
+  same lane session — never a fresh lane.
+- **Final review (sessions)**: run the `caveman-review` skill on the finished
+  overall implementation before declaring done.
+- **Subagent code edits**: every subagent touching code uses the `ponytail`
+  skill; name it in the delegation prompt.
+- **Implementation plans**: plans live in `docs/` as markdown, short kebab-case
+  name reflecting content, written to track step progress and structured with
+  subagent lanes in mind (one section per lane, its scope and validation
+  owner). After writing, overview the plan with the `verification-planning`
+  skill and apply its updates before delegating work.
+
 ## Repository Map
 
 A full codemap is available at `codemap.md` in the project root.
