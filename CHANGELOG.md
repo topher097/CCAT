@@ -1,5 +1,29 @@
 # Changelog
 
+## v1.5.0 - 2026-12-07
+
+### Major
+
+- feat(storage): cloudpathlib S3 artifact storage module + seam
+- feat(storage): port worker write paths to S3 seam (phase 2)
+- feat(storage): port read/serve paths to S3 seam (phase 3)
+- feat(artifacts): stage packet uploads concurrently, commit rows serially
+
+### Minor
+
+- fix(storage): review findings R1-R7 across S3 lanes
+- fix(storage): harden S3 lanes per review
+
+### Misc
+
+- chore(compose): pass CCAT_S3_* env vars through to app services
+- chore(compose): drop ccat-artifacts volume (phase 4 cutover)
+- chore(compose): keep local /artifacts persistent after S3 cutover
+- chore(compose): point local lanes at rustfs under the local/ prefix
+- docs: S3 cutover in ops docs and local compose
+- docs(agents): add workflow rules for lane reviews and plans
+- docs(codemap): sync maps with s3/roles/dispatch work
+
 ## v1.4.2 - 2026-12-06
 
 ### Major
