@@ -69,7 +69,13 @@ from ccat.child_info_generate import (
     _sheet_stem,
     _terminate,
 )
-from ccat.db.artifacts import artifact_root, register_file
+from ccat.db.artifacts import (
+    StagedFile,
+    artifact_root,
+    commit_staged,
+    register_file,
+    stage_file,
+)
 from ccat.jobs.errors import JobCancelRequested
 from ccat.match import canonical_location
 from ccat.services.db_assignments import child_sponsor
@@ -1523,10 +1529,32 @@ async def generate(
                     len(packets) - packets_skipped - len(packets_failed)
                 )
                 cancel()
-                for path, kind, meta in files:
-                    await register_file(
-                        repo, kind, path, actor, meta=meta, root=root
-                    )
+                semaphore = asyncio.Semaphore(storage.default_workers())
+
+                async def _stage(
+                    item: tuple[Path, str, dict[str, Any]],
+                ) -> StagedFile:
+                    path, kind, meta = item
+                    async with semaphore:
+                        return await stage_file(
+                            repo, kind, path, actor, meta=meta, root=root
+                        )
+
+                results = await asyncio.gather(
+                    *(_stage(item) for item in files),
+                    return_exceptions=True,
+                )
+                # Staging failures surface only after every file was
+                # attempted (storage.download_many semantics).
+                for result in results:
+                    if isinstance(result, BaseException):
+                        raise result
+                for staged in (
+                    item
+                    for item in results
+                    if not isinstance(item, BaseException)
+                ):
+                    await commit_staged(repo, staged)
                 progress(
                     "packets",
                     completed=packets_built,

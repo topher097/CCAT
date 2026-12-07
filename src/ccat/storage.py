@@ -293,6 +293,17 @@ def _max_workers(workers: int | None) -> int:
         return _DEFAULT_WORKERS
 
 
+def default_workers() -> int:
+    """Return the default batch pool size.
+
+    Reads ``CCAT_S3_MAX_WORKERS`` (default 8).
+
+    Returns:
+        A positive worker count.
+    """
+    return _max_workers(None)
+
+
 def _raise_failures(
     failures: list[tuple[ArtifactPath, BaseException]],
 ) -> None:
@@ -445,6 +456,7 @@ __all__ = [
     "StorageError",
     "UploadResult",
     "artifact_root",
+    "default_workers",
     "download_many",
     "get_client",
     "presigned_get",

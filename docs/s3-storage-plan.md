@@ -247,6 +247,20 @@ environments, different `CCAT_S3_PREFIX`. Config JSON unchanged (§2.1 rule does
 the mapping). `/readyz` gains an S3 check (§5.11) so a bad endpoint fails the
 deploy instead of serving.
 
+### 3.7 Parallel artifact registration (packets)
+
+After `_build_packets` completes, staging/uploads of the built files run
+concurrently (`asyncio.gather` bounded by `CCAT_S3_MAX_WORKERS`, default 8);
+DB registration stays serial because the repository shares one
+`AsyncSession`. Measured on dev: 560 objects upload at ~42 obj/s serial
+(latency-bound PUTs); 8-way concurrency scales ~4x on rustfs, cutting the
+upload phase from ~13 s to ~2 s. A producer-consumer queue overlapping upload
+with generation was evaluated and rejected: it saves only the residual ~2 s
+and adds cross-thread backpressure/error/cancel plumbing. The info-sheet path
+already overlaps generation and registration via its executor pool. On
+staging failure, all files are attempted before the first error propagates
+(same semantics as `storage.download_many`).
+
 ---
 
 ## 4. What changes, file by file

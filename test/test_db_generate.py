@@ -11,6 +11,7 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -1443,3 +1444,114 @@ def test_packet_merges_reuse_listing_and_cap_workers(
             f"Sponsor {sponsor_id} - Child Information {cfg.season}.pdf"
         )
         assert PdfReader(BytesIO(pdf.read_bytes())).pages
+
+
+def _seed_ready_packets(
+    cfg: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Seed two sponsors with pre-generated sheets so only packets build."""
+    children = [
+        _angel_child(
+            "c1", "1A", assigned_sponsor_id=7, generated_info_sheet=True
+        ),
+        _angel_child(
+            "c2", "1B", assigned_sponsor_id=8, generated_info_sheet=True
+        ),
+    ]
+    asyncio.run(
+        _seed(
+            cfg,
+            children=children,
+            families=[family_row(1, assigned_sponsor_id=None)],
+            sponsors=[
+                _assigned_sponsor(7, assigned_angel_ids="1A"),
+                _assigned_sponsor(8, assigned_angel_ids="1B"),
+            ],
+        )
+    )
+    _use_local_s3(tmp_path, monkeypatch)
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    buffer = BytesIO()
+    writer.write(buffer)
+    for angel_id in ("1A", "1B"):
+        target = storage.resolve(
+            f"child_sheets/hancock/AT{cfg.season}_{angel_id}.pdf"
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(buffer.getvalue())
+
+
+def test_packet_staging_uploads_concurrently(
+    tmp_path: Path,
+    packets_cfg: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Packet files upload in parallel, bounded, and all rows are inserted."""
+    cfg = packets_cfg(_prepare(tmp_path))
+    _seed_ready_packets(cfg, tmp_path, monkeypatch)
+
+    real_upload = storage.upload_atomic
+    lock = threading.Lock()
+    in_flight = 0
+    peak = 0
+
+    def counting_upload(local: Path, dest: Any) -> Any:
+        nonlocal in_flight, peak
+        with lock:
+            in_flight += 1
+            peak = max(peak, in_flight)
+        try:
+            time.sleep(0.03)
+            return real_upload(local, dest)
+        finally:
+            with lock:
+                in_flight -= 1
+
+    monkeypatch.setattr(storage, "upload_atomic", counting_upload)
+
+    result = _run(cfg, {})
+
+    assert result.packets_built == 2
+    assert 1 < peak <= storage.default_workers()
+    assert (
+        len(_sql(cfg, "select id from artifacts")) == 4 * result.packets_built
+    )
+
+
+def test_packet_staging_failure_attempts_all_files(
+    tmp_path: Path,
+    packets_cfg: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A middle upload failure raises after all files, registering nothing."""
+    cfg = packets_cfg(_prepare(tmp_path))
+    _seed_ready_packets(cfg, tmp_path, monkeypatch)
+
+    real_upload = storage.upload_atomic
+    failure = OSError("upload exploded")
+    attempted: list[str] = []
+
+    def failing_upload(local: Path, dest: Any) -> Any:
+        attempted.append(local.name)
+        if local.name == "sponsor_packet_8.html":
+            raise failure
+        return real_upload(local, dest)
+
+    monkeypatch.setattr(storage, "upload_atomic", failing_upload)
+
+    with pytest.raises(OSError) as caught:
+        _run(cfg, {})
+
+    assert caught.value is failure
+    assert len(attempted) == 8
+    assert attempted.count("sponsor_packet_8.html") == 1
+    assert (
+        _sql(
+            cfg,
+            "select id from artifacts where filename = ?",
+            ("sponsor_packet_8.html",),
+        )
+        == []
+    )
+    assert _sql(cfg, "select id from artifacts") == []
