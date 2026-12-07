@@ -6,7 +6,7 @@ Ordered schema (and data) migration revisions. Single linear chain — each revi
 
 ## Design
 
-Naming: `YYYYMMDD_NNNN_purpose.py`. Some revisions embed data migrations (reconstructing rows) and are written to be re-runnable after a stamp (deploy may re-take the revision, noted in their docstrings).
+Naming: `YYYYMMDD_NNNN_purpose.py`. Some revisions embed data migrations (reconstructing or backfilling rows) and are written to be re-runnable after a stamp (deploy may re-take the revision, noted in their docstrings). Column additions often guard on an inspect of the live table (`_COLUMNS`/`_raw_columns()` helpers) so a partial or repeated run is safe. SQLite FK/column changes go through `batch_alter_table` (table copy).
 
 ## Flow
 
@@ -27,7 +27,12 @@ Revision chain:
 13. `20261129_0013` — phone caller name / line status (re-stampable)
 14. `20261129_0014` — reconcile send outcomes
 15. `20261130_0015` — OTP email login
-16. `20261201_0016` — drop user display name (head)
+16. `20261201_0016` — drop user display name
+17. `20261202_0017` — settings + settings_history tables, seed singleton from `CCAT_CONFIG`
+18. `20261203_0018` — durable `user_id` FK beside every username attribution snapshot (backfilled)
+19. `20261203_0019` — gift-tracking family/child/call tables
+20. `20261204_0020` — nullable `users.theme`
+21. `20261204_0021` — `raw_sponsor` flags `elevated_budget` / `physical_packet` (nullable bools, guarded) — **head**
 
 ## Integration
 

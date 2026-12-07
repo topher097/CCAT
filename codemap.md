@@ -18,6 +18,7 @@ Christmas angel-sponsorship registry: acquire data, screen it, match children to
 
 - **Layering**: `domain/` (pure primitives) → `db/` (models, repos, UoW) → `services/` (use cases) → `api/` (FastAPI routes) + `jobs/` (durable worker) → `frontend/` (SPA). Engines (`engines/`) are external-service adapters behind ports.
 - **Single active store**: SQLite (Postgres-capable). Workbook is import/export only (`ccat db-import`, `ccat workbook-export`). Entity rows carry `row_version` for optimistic concurrency.
+- **Artifact storage**: `ccat.storage` seam — S3 (`CCAT_S3_*`) or local `artifact_root`; API serves artifacts via presigned GET or local redirect.
 - **Schema changes**: Alembic revisions only — never hand-edit a live database.
 
 ## Repository Directory Map
@@ -25,7 +26,7 @@ Christmas angel-sponsorship registry: acquire data, screen it, match children to
 | Directory | Responsibility | Link |
 |-----------|----------------|------|
 | `src/` | Python package root (`ccat`) | [View Map](src/codemap.md) |
-| `src/ccat/` | Top-level modules: CLI dispatch, acquire ETL, Drive/zite utilities | [View Map](src/ccat/codemap.md) |
+| `src/ccat/` | Top-level modules: CLI dispatch, config, storage seam, screening, stats, acquire ETL, Drive/zite | [View Map](src/ccat/codemap.md) |
 | `src/ccat/domain/` | Pure primitives: cleaning, phone/age, sorting | [View Map](src/ccat/domain/codemap.md) |
 | `src/ccat/db/` | ORM models, repositories, UoW, engine, workbook import/export | [View Map](src/ccat/db/codemap.md) |
 | `src/ccat/services/` | Use-case orchestration shared by CLI + API | [View Map](src/ccat/services/codemap.md) |
@@ -36,7 +37,7 @@ Christmas angel-sponsorship registry: acquire data, screen it, match children to
 | `src/ccat/api/` | FastAPI app, auth adapters, DTOs, error mapping | [View Map](src/ccat/api/codemap.md) |
 | `src/ccat/api/routes/` | HTTP route modules per feature area | [View Map](src/ccat/api/routes/codemap.md) |
 | `alembic/` | Migration environment (sync engine) | [View Map](alembic/codemap.md) |
-| `alembic/versions/` | Linear revision chain (0001 → 0016) | [View Map](alembic/versions/codemap.md) |
+| `alembic/versions/` | Linear revision chain, head `20261204_0021` | [View Map](alembic/versions/codemap.md) |
 | `scripts/` | Standalone utilities and one-off tools | [View Map](scripts/codemap.md) |
 | `frontend/` | Vue 3 SPA served by the API | [View Map](frontend/codemap.md) |
 | `frontend/src/` | SPA source layout | [View Map](frontend/src/codemap.md) |
@@ -55,7 +56,7 @@ Christmas angel-sponsorship registry: acquire data, screen it, match children to
 
 - **Season pipeline**: acquire → screen → match (`services/db_pipeline.py`, jobs handlers).
 - **Registry audit**: row status + duplications + manual match (`services/db_audit.py`, `db_duplications.py`, `db_manual_match.py`).
-- **Dispatch**: sponsor packets → mail (`services/db_dispatch.py`, `routes/dispatch.py`).
+- **Dispatch**: sponsor packets → email/manifests → mail (`services/db_dispatch.py`, `routes/dispatch.py`).
 - **Generation**: sponsor sheets/PDFs with atomic writes (`services/db_generate.py`).
 - **Clarify**: ambiguous rows → emails → status (`clarify/`, `services/db_clarify.py`).
 - **API contract**: DTOs (`api/dto.py`) → `export_openapi.py` → `frontend/openapi.json` → `npm run gen:api`.

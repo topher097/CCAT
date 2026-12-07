@@ -2,7 +2,7 @@
 
 ## Responsibility
 
-Vue 3 SPA served by the FastAPI backend (`_mount_frontend` in `ccat.api`). Talkes to the API through a generated typed client. See `src/codemap.md` for the source layout and sub-maps.
+Vue 3 SPA served by the FastAPI backend (`_mount_frontend` in `ccat.api`). Talks to the API through a generated typed client. See `src/codemap.md` for the source layout and sub-maps.
 
 ## Design
 
