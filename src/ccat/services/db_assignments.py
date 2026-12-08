@@ -369,6 +369,11 @@ def apply_sponsor_summary(
 def assignment_state(children: list[dict[str, Any]]) -> str:
     """Classify one family's assignment state (plan D11).
 
+    ``split`` is reserved for fully placed families whose children span
+    two or more sponsors; a family with any unplaced child is always
+    ``partial`` (or ``unassigned``), no matter how its placed children
+    are spread.
+
     Args:
         children: The family's non-ignored children.
 
@@ -378,11 +383,9 @@ def assignment_state(children: list[dict[str, Any]]) -> str:
     assigned = [child for child in children if child_sponsor(child) is not None]
     if not assigned:
         return STATE_UNASSIGNED
-    sponsors = {child_sponsor(child) for child in assigned}
-    if len(sponsors) > 1:
-        return STATE_SPLIT
     if len(assigned) == len(children):
-        return STATE_ASSIGNED
+        sponsors = {child_sponsor(child) for child in assigned}
+        return STATE_SPLIT if len(sponsors) > 1 else STATE_ASSIGNED
     return STATE_PARTIAL
 
 

@@ -32,10 +32,10 @@ const STATE_LABELS: Record<string, string> = {
   assigned: 'Assigned',
 }
 
-/** Angel id as letter + number ("B10"): letter first, then the number, so B2 < B10. */
-function angelKey(id: string | null | undefined): [string, number] | null {
-  const match = /^\s*([A-Za-z]*)\s*(\d*)/.exec(id ?? '')
-  return id && match ? [match[1]!.toUpperCase(), Number(match[2] || 0)] : null
+/** Angel id as family number + letters ("1B"): number first, then letters, so 1A < 1B < 2A. */
+function angelKey(id: string | null | undefined): [number, string] | null {
+  const match = /^\s*(\d+)\s*([A-Za-z]*)$/.exec(id ?? '')
+  return match ? [Number(match[1]!), match[2]!.toUpperCase()] : null
 }
 
 // Sorted copy ordered by angel id; children without one go last (sort is stable).
@@ -44,7 +44,7 @@ const children = computed(() =>
     const ka = angelKey(a.angel_id)
     const kb = angelKey(b.angel_id)
     if (!ka || !kb) return ka ? -1 : kb ? 1 : 0
-    return ka[0].localeCompare(kb[0]) || ka[1] - kb[1]
+    return ka[0] - kb[0] || (ka[1] < kb[1] ? -1 : ka[1] > kb[1] ? 1 : 0)
   }),
 )
 const selectable = computed(() => children.value.filter((child) => child.selectable))

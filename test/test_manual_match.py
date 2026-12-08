@@ -533,7 +533,7 @@ async def test_pool_filters_are_existential_and_paged(
 
 
 async def test_pool_assignment_states(app: Any, client: Client) -> None:
-    """The four states are distinguished; split is not assigned."""
+    """The four states are distinguished; any unplaced child is partial."""
     await _seed(
         app,
         children=[
@@ -544,8 +544,12 @@ async def test_pool_assignment_states(app: Any, client: Client) -> None:
             child("3B", family_id=3, assigned_sponsor_id=2),
             child("4A", family_id=4, assigned_sponsor_id=1),
             child("4B", family_id=4, assigned_sponsor_id=1),
+            # Split across sponsors but one child unplaced: still partial.
+            child("5A", family_id=5, assigned_sponsor_id=1),
+            child("5B", family_id=5, assigned_sponsor_id=2),
+            child("5C", family_id=5),
         ],
-        families=[family(1), family(2), family(3), family(4)],
+        families=[family(1), family(2), family(3), family(4), family(5)],
         sponsors=[sponsor(1), sponsor(2)],
     )
 
@@ -556,13 +560,42 @@ async def test_pool_assignment_states(app: Any, client: Client) -> None:
         return [item["family_id"] for item in response.json()["items"]]
 
     assert await ids("unassigned") == [1]
-    assert await ids("partial") == [2]
+    assert await ids("partial") == [2, 5]
     assert await ids("split") == [3]
     assert await ids("assigned") == [4]
     response = await client.client.get(
         f"{BASE}/pool", params={"assignment": "split"}
     )
     assert response.json()["items"][0]["assignment_state"] == "split"
+
+
+async def test_pool_dispatched_child_is_frozen(
+    app: Any, client: Client
+) -> None:
+    """A placed child of a dispatched sponsor is unselectable, with a reason."""
+    await _seed(
+        app,
+        children=[
+            child("1A", family_id=1, assigned_sponsor_id=1),
+            child("1B", family_id=1),
+        ],
+        families=[family(1)],
+        sponsors=[
+            sponsor(1, packets_dispatched_at="2026-12-01T10:00:00Z"),
+            sponsor(2),
+        ],
+    )
+    response = await client.client.get(
+        f"{BASE}/pool", params={"assignment": "any"}
+    )
+    assert response.status_code == 200, response.text
+    lines = {
+        line["angel_id"]: line
+        for line in response.json()["items"][0]["children"]
+    }
+    assert lines["1A"]["selectable"] is False
+    assert lines["1A"]["unselectable_reason"] == "sponsor packets dispatched"
+    assert lines["1B"]["selectable"] is True
 
 
 async def test_pool_card_payload_and_sponsor_fit(
