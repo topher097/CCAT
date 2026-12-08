@@ -428,7 +428,7 @@ artifacts into the bucket. From the old volume on the host:
 docker run --rm -v ccat-heuolz_ccat-artifacts:/src:ro \
   -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY amazon/aws-cli \
   s3 sync /src s3://ccat2026/prod/ \
-  --endpoint-url https://s3-rustfs-45a6f4-179-66-158-201.sslip.io
+  --endpoint-url https://s3.ccat2026.com
 ```
 
 `/logs` is still a docker volume. If it was populated by a container

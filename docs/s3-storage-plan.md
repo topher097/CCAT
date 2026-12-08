@@ -17,7 +17,7 @@ verbatim under `prod/` (production) and `dev/` (development). Access uses
 
 | Decision | Choice |
 |---|---|
-| Endpoint | Public TLS domain `https://s3-rustfs-45a6f4-179-66-158-201.sslip.io` (rustfs S3 API, port 9000 behind Traefik; same value the existing Dokploy backup destination uses) |
+| Endpoint | Public TLS domain `https://s3.ccat2026.com` (rustfs S3 API behind Traefik; same value the existing Dokploy backup destination uses) |
 | Bucket / region | `ccat2026` / `us-east-1` (bucket and `prod/`, `dev/` prefixes already exist) |
 | Credentials | `rustfsadmin` + its secret, delivered as env vars (`.envrc.private` locally, Dokploy env editor per environment) — never in the repo |
 | Lane prefix | `prod/` in the production environment, `dev/` in the development environment — explicit env var, not inferred from `CCAT_ENVIRONMENT` |
@@ -236,7 +236,7 @@ cached reads.
 |---|---|---|
 | `CCAT_S3_BUCKET` | `ccat2026` | **presence toggles S3 mode**; unset ⇒ local mode (tests, local dev) |
 | `CCAT_S3_PREFIX` | `prod` / `dev` | lane prefix; one of the two, no trailing slash |
-| `CCAT_S3_ENDPOINT` | `https://s3-rustfs-45a6f4-179-66-158-201.sslip.io` | |
+| `CCAT_S3_ENDPOINT` | `https://s3.ccat2026.com` | |
 | `CCAT_S3_ACCESS_KEY_ID` | `rustfsadmin` | Dokploy env editor / `.envrc.private` |
 | `CCAT_S3_SECRET_ACCESS_KEY` | (secret) | |
 | `CCAT_S3_REGION` | `us-east-1` | |
@@ -387,7 +387,7 @@ Each phase lands on `main` green (dev environment auto-deploys; prod tracks
 
    ```
    docker run --rm -v ccat-heuolz_ccat-artifacts:/src:ro -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY amazon/aws-cli \
-     s3 sync /src s3://ccat2026/prod/ --endpoint-url https://s3-rustfs-45a6f4-179-66-158-201.sslip.io
+     s3 sync /src s3://ccat2026/prod/ --endpoint-url https://s3.ccat2026.com
    ```
 
    Verify counts (`s3 sync` prints its tally; compare `find /src -type f | wc -l`
