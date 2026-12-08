@@ -51,12 +51,33 @@ const auditClass = computed(() =>
     ? `status-${props.child.status.replace(/_/g, '-')}`
     : 'audit-unset',
 )
+
+/** Frozen: placed with a sponsor whose packets were dispatched. */
+const dispatched = computed(
+  () =>
+    props.child.assigned_sponsor_id !== null &&
+    props.child.assigned_sponsor_id !== undefined &&
+    !props.child.selectable &&
+    props.child.unselectable_reason === 'sponsor packets dispatched',
+)
+
+/** Matched but not yet dispatched: placed, still reassignable. */
+const matched = computed(
+  () =>
+    props.child.assigned_sponsor_id !== null &&
+    props.child.assigned_sponsor_id !== undefined &&
+    props.child.selectable,
+)
 </script>
 
 <template>
   <li
     class="child-summary"
-    :class="{ unselectable: !child.selectable }"
+    :class="{
+      unselectable: !child.selectable && !dispatched,
+      dispatched,
+      matched,
+    }"
     :data-child-id="child.zite_record_id"
   >
     <div class="child-head">
@@ -146,7 +167,17 @@ const auditClass = computed(() =>
   padding: 0.5rem 0;
 }
 
-/* A frozen child (dispatched sponsor, duplicate, no angel id) reads as done. */
+/* A dispatched child is frozen: transparent green reads as done, not broken. */
+.child-summary.dispatched {
+  background: color-mix(in srgb, var(--ok-bg) 90%, transparent);
+}
+
+/* Matched but not dispatched: yellow tint; the child stays reassignable. */
+.child-summary.matched {
+  background: color-mix(in srgb, var(--warn-bg) 70%, transparent);
+}
+
+/* Unselectable for another reason (duplicate, no angel id) reads as blocked. */
 .child-summary.unselectable {
   opacity: 0.55;
 }
