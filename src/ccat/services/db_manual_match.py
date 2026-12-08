@@ -269,7 +269,9 @@ def _sizes(child: dict[str, Any]) -> dict[str, str | None]:
 
 
 def _child_card(
-    child: dict[str, Any], resolved_duplicates: set[str] | None = None
+    child: dict[str, Any],
+    resolved_duplicates: set[str] | None = None,
+    dispatched_sponsors: set[int] | None = None,
 ) -> ManualMatchChildCard:
     """Build one child's card line.
 
@@ -277,6 +279,8 @@ def _child_card(
         child: One final child row.
         resolved_duplicates: Child record ids with no open duplicate
             group, so their stale flag no longer blocks.
+        dispatched_sponsors: Sponsor ids whose packets were dispatched;
+            their placed children are frozen.
 
     Returns:
         The card line.
@@ -290,6 +294,8 @@ def _child_card(
         reason = "pending duplicate group"
     elif angel_id is None:
         reason = "no angel id"
+    elif child_sponsor(child) in (dispatched_sponsors or set()):
+        reason = "sponsor packets dispatched"
     return ManualMatchChildCard(
         zite_record_id=str(child.get("zite_record_id") or ""),
         angel_id=angel_id,
@@ -450,6 +456,7 @@ def _family_card(
     hold: dict[str, Any] | None,
     conflicts: set[Any],
     resolved_duplicates: set[str] | None = None,
+    dispatched_sponsors: set[int] | None = None,
 ) -> ManualMatchFamilyCard:
     """Build one family card from rows already in memory.
 
@@ -460,11 +467,16 @@ def _family_card(
         conflicts: Family ids carrying a sibling DOB conflict.
         resolved_duplicates: Child record ids with no open duplicate
             group.
+        dispatched_sponsors: Sponsor ids whose packets were dispatched;
+            their placed children are frozen.
 
     Returns:
         The card.
     """
-    cards = [_child_card(child, resolved_duplicates) for child in children]
+    cards = [
+        _child_card(child, resolved_duplicates, dispatched_sponsors)
+        for child in children
+    ]
     assigned = [child for child in children if child_sponsor(child) is not None]
     warnings: list[str] = []
     if not any(card.selectable for card in cards):
@@ -686,6 +698,12 @@ async def pool(
     holds = await repo.family_holds(
         [int(family.get("family_id") or 0) for _, family, _ in page_items]
     )
+    dispatched = {
+        sponsor_id
+        for row in sponsor_rows
+        if _text(row.get("packets_dispatched_at"))
+        and (sponsor_id := _int(row.get("sponsor_id"))) is not None
+    }
     cards: list[ManualMatchFamilyCard] = []
     for _, family, children in page_items:
         card = _family_card(
@@ -694,6 +712,7 @@ async def pool(
             holds.get(int(family.get("family_id") or 0)),
             conflicts,
             resolved["child"],
+            dispatched,
         )
         if sponsor_plan is not None:
             card.fit_score = scores.get(family.get("family_id"))

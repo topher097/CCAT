@@ -54,7 +54,11 @@ const auditClass = computed(() =>
 </script>
 
 <template>
-  <li class="child-summary" :data-child-id="child.zite_record_id">
+  <li
+    class="child-summary"
+    :class="{ unselectable: !child.selectable }"
+    :data-child-id="child.zite_record_id"
+  >
     <div class="child-head">
       <input
         :id="`select-${child.zite_record_id}`"
@@ -140,6 +144,11 @@ const auditClass = computed(() =>
 .child-summary {
   border-top: 1px solid var(--border);
   padding: 0.5rem 0;
+}
+
+/* A frozen child (dispatched sponsor, duplicate, no angel id) reads as done. */
+.child-summary.unselectable {
+  opacity: 0.55;
 }
 
 .child-head {
