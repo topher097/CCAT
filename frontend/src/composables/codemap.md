@@ -13,6 +13,11 @@ Reusable composition functions shared across views/components.
   opens it in the job popup; exposes `autoRunning`, `autoError`, `autoJobId`,
   `autoFlags`. On a 409 it surfaces the colliding job id. Takes a
   `seasonName` getter; button carries no settings of its own.
+- `useChildUnmatch.ts` — unmatch-a-child flow shared by `ChildDetailView` and
+  `FamilyDetailView`: fetches the child's fresh `row_version` at dialog open,
+  calls `release` with `confirm: true, nullify_sheets: true` on confirm,
+  holds `dialogOpen/busy/error/notice`; server errors surface, dialog stays
+  open.
 - `useDirtyGuard.ts` — unsaved-changes guard (confirm before leaving with dirty editor state).
 - `useJobPopup.ts` — job progress popup wiring against the jobs API/polling.
 - `useSelection.ts` — manual matcher selection bookkeeping: `selection` (child

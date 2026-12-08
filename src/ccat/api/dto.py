@@ -1085,6 +1085,8 @@ class ManualReleaseRequest(StrictModel):
         expected_versions: The caller's expected row versions.
         confirm: Required; releasing is destructive.
         note: Free text recorded in the audit event.
+        nullify_sheets: Also clear the released children's info-sheet flags
+            and rescind their sponsors' dispatch stamps (``unmatch``).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1094,6 +1096,7 @@ class ManualReleaseRequest(StrictModel):
     expected_versions: dict[str, int] = Field(default_factory=dict)
     confirm: bool = False
     note: str | None = None
+    nullify_sheets: bool = False
 
 
 class ManualDispatchRequest(StrictModel):

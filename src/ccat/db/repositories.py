@@ -185,7 +185,13 @@ ALLOWED_CHANGES: dict[str, dict[str, frozenset[str] | None]] = {
     # own assignment columns and the derived family/sponsor summaries;
     # nothing else.
     "manual_match": {
-        "child": frozenset(CHILD_ASSIGNMENT_COLUMNS),
+        "child": frozenset(
+            (
+                *CHILD_ASSIGNMENT_COLUMNS,
+                # An unmatch also nullifies the child's generated info sheet.
+                "generated_info_sheet",
+            )
+        ),
         "family": frozenset(
             (
                 "assigned_sponsor_id",

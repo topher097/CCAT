@@ -5084,6 +5084,8 @@ export interface components {
          *         expected_versions: The caller's expected row versions.
          *         confirm: Required; releasing is destructive.
          *         note: Free text recorded in the audit event.
+         *         nullify_sheets: Also clear the released children's info-sheet flags
+         *             and rescind their sponsors' dispatch stamps (``unmatch``).
          */
         ManualReleaseRequest: {
             /** Child Ids */
@@ -5101,6 +5103,11 @@ export interface components {
             family_ids?: number[];
             /** Note */
             note?: string | null;
+            /**
+             * Nullify Sheets
+             * @default false
+             */
+            nullify_sheets: boolean;
         };
         /**
          * MePatch

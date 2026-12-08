@@ -702,6 +702,7 @@ async function submitRelease(): Promise<void> {
       expected_versions: versions,
       confirm: true,
       note: null,
+      nullify_sheets: false,
     })
     resultWarnings.value = result.warnings ?? []
     notice.value = `Released ${(result.released ?? []).length} assignments.`

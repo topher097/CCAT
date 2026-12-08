@@ -4773,7 +4773,7 @@
       },
       "ManualReleaseRequest": {
         "additionalProperties": false,
-        "description": "Release assignments.\n\nAttributes:\n    child_ids: Individual children to release.\n    family_ids: Families whose assigned children are all released.\n    expected_versions: The caller's expected row versions.\n    confirm: Required; releasing is destructive.\n    note: Free text recorded in the audit event.",
+        "description": "Release assignments.\n\nAttributes:\n    child_ids: Individual children to release.\n    family_ids: Families whose assigned children are all released.\n    expected_versions: The caller's expected row versions.\n    confirm: Required; releasing is destructive.\n    note: Free text recorded in the audit event.\n    nullify_sheets: Also clear the released children's info-sheet flags\n        and rescind their sponsors' dispatch stamps (``unmatch``).",
         "properties": {
           "child_ids": {
             "items": {
@@ -4811,6 +4811,11 @@
               }
             ],
             "title": "Note"
+          },
+          "nullify_sheets": {
+            "default": false,
+            "title": "Nullify Sheets",
+            "type": "boolean"
           }
         },
         "title": "ManualReleaseRequest",
