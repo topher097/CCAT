@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.6.0 - 2026-12-08
+
+### Major
+
+- feat(scripts): export family/sponsor contacts workbook to Excel
+- feat: unmatch child from sponsor
+- feat(match): colour-code matched children by dispatch state
+
+### Minor
+
+- fix(match): reserve split for fully placed families; freeze dispatched children
+
+### Misc
+
+- docs: rustfs endpoint domain s3.ccat2026.com
+
 ## v1.5.0 - 2026-12-07
 
 ### Major
