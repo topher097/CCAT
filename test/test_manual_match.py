@@ -401,6 +401,21 @@ async def _insert_send_attempt(app: Any, sponsor_id: int, state: str) -> str:
         await engine.dispose()
 
 
+async def _send_attempts(app: Any) -> list[SponsorSendAttempt]:
+    """Read every sponsor send-attempt row, oldest first."""
+    cfg = app.state.cfg
+    engine = create_async_engine(cfg.storage.database_url)
+    factory = async_session_factory(engine)
+    try:
+        async with factory() as session:
+            result = await session.scalars(
+                select(SponsorSendAttempt).order_by(SponsorSendAttempt.id)
+            )
+            return list(result)
+    finally:
+        await engine.dispose()
+
+
 async def _versions(app: Any, record_ids: list[str], sponsor_id: int) -> dict:
     """Build an expected_versions map from the live stores."""
     children = {row["zite_record_id"]: row for row in await _read(app, "child")}
@@ -1988,4 +2003,217 @@ async def test_undispatch_is_admin_only(app: Any, client: Client) -> None:
     assert response.status_code == 403
     stored = await _store(app, "sponsor", "sponsor_id", 1)
     assert stored["packets_dispatched_at"] == DISPATCHED_AT
+    assert await _manual_events(app) == []
+
+
+# ---------------------------------------------------------------------------
+# Unmatch (release with nullify_sheets).
+# ---------------------------------------------------------------------------
+
+
+async def test_unmatch_clears_sheet_and_summaries(
+    app: Any, client: Client
+) -> None:
+    """Unmatch clears the assignment, sheet flag and sponsor summary."""
+    await _seed(
+        app,
+        children=[
+            child(
+                "1A",
+                family_id=1,
+                assigned_sponsor_id=1,
+                generated_info_sheet=True,
+            )
+        ],
+        families=[family(1)],
+        sponsors=[sponsor(1, num_children=1)],
+    )
+    response = await client.client.post(
+        f"{BASE}/release",
+        json={
+            "child_ids": ["1A"],
+            "confirm": True,
+            "nullify_sheets": True,
+            "expected_versions": await _versions(app, ["1A"], 1),
+        },
+        headers=client.headers(),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["released"][0]["from_sponsor_id"] == 1
+    assert body["sponsors"] == [
+        {"sponsor_id": 1, "assigned_count": 0, "remaining": 1}
+    ]
+    stored = await _store(app, "child", "zite_record_id", "1A")
+    assert stored["assigned_sponsor_id"] is None
+    assert stored["generated_info_sheet"] is False
+    sponsor_row = await _store(app, "sponsor", "sponsor_id", 1)
+    assert sponsor_row["assigned_angel_ids"] is None
+    assert sponsor_row["num_angels_assigned"] == 0
+    assert [event.action for event in await _manual_events(app)] == [
+        "manual_release"
+    ]
+
+
+async def test_unmatch_clears_the_dispatch_stamp_and_keeps_send_history(
+    app: Any, client: Client
+) -> None:
+    """Unmatch rescinds a dispatched sponsor; send attempts stay immutable."""
+    await _seed(
+        app,
+        children=[
+            child(
+                "1A",
+                family_id=1,
+                assigned_sponsor_id=1,
+                generated_info_sheet=True,
+            )
+        ],
+        families=[family(1)],
+        sponsors=[
+            sponsor(1, num_children=1, packets_dispatched_at=DISPATCHED_AT)
+        ],
+    )
+    await _insert_send_attempt(app, 1, "failed")
+    response = await client.client.post(
+        f"{BASE}/release",
+        json={
+            "child_ids": ["1A"],
+            "confirm": True,
+            "nullify_sheets": True,
+            "expected_versions": await _versions(app, ["1A"], 1),
+        },
+        headers=client.headers(),
+    )
+    assert response.status_code == 200, response.text
+    assert (await _store(app, "child", "zite_record_id", "1A"))[
+        "generated_info_sheet"
+    ] is False
+    sponsor_row = await _store(app, "sponsor", "sponsor_id", 1)
+    assert sponsor_row["packets_dispatched_at"] is None
+    assert [attempt.state for attempt in await _send_attempts(app)] == [
+        "failed"
+    ]
+    events = await _manual_events(app)
+    assert [event.action for event in events] == [
+        "manual_release",
+        "manual_undispatch",
+    ]
+    assert events[1].object_type == "sponsor"
+    assert events[1].object_id == "1"
+    details = events[1].details or {}
+    assert details["actor"] == "unmatch"
+    assert details["sponsor_id"] == 1
+    assert details["previous_dispatched_at"] == DISPATCHED_AT
+
+
+async def test_unmatch_refuses_a_send_in_flight(
+    app: Any, client: Client
+) -> None:
+    """A sending attempt blocks the unmatch and writes nothing."""
+    await _seed(
+        app,
+        children=[
+            child(
+                "1A",
+                family_id=1,
+                assigned_sponsor_id=1,
+                generated_info_sheet=True,
+            )
+        ],
+        families=[family(1)],
+        sponsors=[
+            sponsor(1, num_children=1, packets_dispatched_at=DISPATCHED_AT)
+        ],
+    )
+    await _insert_send_attempt(app, 1, "sending")
+    response = await client.client.post(
+        f"{BASE}/release",
+        json={
+            "child_ids": ["1A"],
+            "confirm": True,
+            "nullify_sheets": True,
+            "expected_versions": await _versions(app, ["1A"], 1),
+        },
+        headers=client.headers(),
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "send_in_flight"
+    assert response.json()["detail"]["sponsor_id"] == 1
+    stored = await _store(app, "child", "zite_record_id", "1A")
+    assert stored["assigned_sponsor_id"] == 1
+    assert stored["generated_info_sheet"] is True
+    assert (await _store(app, "sponsor", "sponsor_id", 1))[
+        "packets_dispatched_at"
+    ] == DISPATCHED_AT
+    assert await _manual_events(app) == []
+
+
+async def test_plain_release_keeps_the_sheet_flag(
+    app: Any, client: Client
+) -> None:
+    """Release without the flag leaves the generated info sheet untouched."""
+    await _seed(
+        app,
+        children=[
+            child(
+                "1A",
+                family_id=1,
+                assigned_sponsor_id=1,
+                generated_info_sheet=True,
+            )
+        ],
+        families=[family(1)],
+        sponsors=[sponsor(1, num_children=1)],
+    )
+    response = await client.client.post(
+        f"{BASE}/release",
+        json={"child_ids": ["1A"], "confirm": True},
+        headers=client.headers(),
+    )
+    assert response.status_code == 200, response.text
+    stored = await _store(app, "child", "zite_record_id", "1A")
+    assert stored["assigned_sponsor_id"] is None
+    assert stored["generated_info_sheet"] is True
+
+
+async def test_unmatch_requires_confirm_and_fresh_versions(
+    app: Any, client: Client
+) -> None:
+    """Without confirm is 422; a stale child version is 412 and writes none."""
+    await _seed(
+        app,
+        children=[
+            child(
+                "1A",
+                family_id=1,
+                assigned_sponsor_id=1,
+                generated_info_sheet=True,
+            )
+        ],
+        families=[family(1)],
+        sponsors=[sponsor(1, num_children=1)],
+    )
+    unconfirmed = await client.client.post(
+        f"{BASE}/release",
+        json={"child_ids": ["1A"], "nullify_sheets": True},
+        headers=client.headers(),
+    )
+    assert unconfirmed.status_code == 422
+    stale = await client.client.post(
+        f"{BASE}/release",
+        json={
+            "child_ids": ["1A"],
+            "confirm": True,
+            "nullify_sheets": True,
+            "expected_versions": {"child:1A": 99},
+        },
+        headers=client.headers(),
+    )
+    assert stale.status_code == 412, stale.text
+    assert stale.json()["detail"]["code"] == "stale_version"
+    assert stale.json()["detail"]["entity"] == "child"
+    stored = await _store(app, "child", "zite_record_id", "1A")
+    assert stored["assigned_sponsor_id"] == 1
+    assert stored["generated_info_sheet"] is True
     assert await _manual_events(app) == []

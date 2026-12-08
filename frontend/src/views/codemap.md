@@ -11,7 +11,7 @@ One component per named route in `router/index.ts`.
 - `HomeView` — season overview: entity count cards, diagnostics, dispatch artifacts, gift drop-off/pickup, stats charts.
 - `LoginView` — credentials form.
 - `AuditLandingView` — registry landing: cross-entity search (status, location, size, sponsored, ignore) + per-entity nav cards, embeds `PipelineRunForm`.
-- `AuditListView` — shared list for sponsors/families/children; `SponsorDetailView`, `FamilyDetailView`, `ChildDetailView` wrap it for one entity.
+- `AuditListView` — shared list for sponsors/families/children; `SponsorDetailView`, `FamilyDetailView`, `ChildDetailView` wrap it for one entity. `ChildDetailView` also shows a sponsor card; `ChildDetailView`/`FamilyDetailView` offer a role-gated "Unmatch from sponsor" action (`useChildUnmatch`) with a dangerous `ConfirmDialog`.
 - `DuplicationListView`/`DuplicationDetailView` — pending/audited duplication groups; detail compares submissions per field, picks survivors, two-mode resolve (keep vs drop values), contested-angel handling, mark audited/resolved.
 - `MatchView` — manual family→sponsor placement: filtered pool (assignment, hold, gender, age, needs, location, info sheet), sponsor picker, reassign/release/hold dialogs; also runs the automatic matcher and shows its last report.
 - `DispatchView` — packet dispatch board: generation bar, sponsor table, rescind/undispatch, per-sponsor email modal with draft edit/regenerate/send.

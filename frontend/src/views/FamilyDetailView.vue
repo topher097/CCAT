@@ -4,18 +4,33 @@ import { RouterLink, useRoute } from 'vue-router'
 
 import { listEntities } from '../api/audit'
 import { useAuditNav } from '../composables/useAuditNav'
+import { useChildUnmatch, UNMATCH_MESSAGE, UNMATCH_TITLE } from '../composables/useChildUnmatch'
 import { useSessionStore } from '../stores/session'
 import EntityEditor from '../components/EntityEditor.vue'
 import AuditBackLink from '../components/AuditBackLink.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 
 const route = useRoute()
 const session = useSessionStore()
 const key = computed(() => String(route.params.id ?? ''))
+const editorKey = ref(0)
 const children = ref<Record<string, unknown>[]>([])
 const childrenError = ref<string | null>(null)
+const {
+  dialogOpen,
+  busy,
+  error: unmatchError,
+  notice: unmatchNotice,
+  openUnmatch,
+  confirmUnmatch,
+  cancel: cancelUnmatch,
+} = useChildUnmatch()
 /** The back button returns to the families list this family came from. */
 const { listUrl } = useAuditNav('/registry/families')
+
+/** Only a coordinator or admin may release assignments (the API's rule). */
+const canUnmatch = computed(() => session.hasRole('coordinator', 'admin'))
 
 async function loadChildren(): Promise<void> {
   const season = session.season?.name
@@ -36,11 +51,18 @@ async function loadChildren(): Promise<void> {
 
 watch(key, () => void loadChildren())
 onMounted(() => void loadChildren())
+
+/** A successful unmatch refreshes the table and the family summary row. */
+async function confirmUnmatchChild(): Promise<void> {
+  if (!(await confirmUnmatch())) return
+  editorKey.value += 1
+  await loadChildren()
+}
 </script>
 
 <template>
   <section>
-    <EntityEditor entity="family" :entity-key="key">
+    <EntityEditor :key="editorKey" entity="family" :entity-key="key">
       <template #back>
         <AuditBackLink :to="listUrl" label="All families" />
       </template>
@@ -90,6 +112,15 @@ onMounted(() => void loadChildren())
                 >
                   {{ child.assigned_sponsor_name ?? `Sponsor ${child.assigned_sponsor_id}` }}
                 </RouterLink>
+                <button
+                  v-if="canUnmatch"
+                  type="button"
+                  :disabled="busy"
+                  data-testid="unmatch-child"
+                  @click="openUnmatch(String(child.zite_record_id))"
+                >
+                  Unmatch
+                </button>
               </template>
               <span v-else class="badge check-unchecked" data-testid="family-child-sponsored">
                 unmatched
@@ -99,6 +130,27 @@ onMounted(() => void loadChildren())
           </tr>
         </tbody>
       </table>
+      <p
+        v-if="unmatchError"
+        class="error-text"
+        role="alert"
+        data-testid="unmatch-error"
+      >
+        {{ unmatchError }}
+      </p>
+      <p v-if="unmatchNotice" class="notice" role="status" data-testid="unmatch-notice">
+        {{ unmatchNotice }}
+      </p>
     </section>
+
+    <ConfirmDialog
+      :open="dialogOpen"
+      :title="UNMATCH_TITLE"
+      :message="UNMATCH_MESSAGE"
+      confirm-label="Unmatch"
+      dangerous
+      @confirm="confirmUnmatchChild"
+      @cancel="cancelUnmatch"
+    />
   </section>
 </template>

@@ -1602,9 +1602,11 @@ async def release(
             selected.append(child)
     if not selected:
         raise ManualMatchError(INVALID_INPUT, "the selection is empty")
-    _guard_not_dispatched(
-        sponsor_rows, [child_sponsor(child) for child in selected]
-    )
+    unmatch = request.nullify_sheets
+    if not unmatch:
+        _guard_not_dispatched(
+            sponsor_rows, [child_sponsor(child) for child in selected]
+        )
     _check_expected_versions(
         request.expected_versions, child_rows, family_rows, sponsor_rows
     )
@@ -1622,6 +1624,8 @@ async def release(
             family_ids.add(int(child["family_id"]))
         child["assigned_sponsor_id"] = None
         child["assignment_source"] = None
+        if unmatch:
+            child["generated_info_sheet"] = False
     apply_family_summary(family_rows, child_rows)
     apply_sponsor_summary(sponsor_rows, child_rows)
     details = {
@@ -1641,6 +1645,45 @@ async def release(
         "warnings": [],
     }
     object_id = str(selected[0].get("zite_record_id") or "")
+    events = [
+        _audit_event("manual_release", object_id, user_id, cfg.season, details)
+    ]
+    if unmatch:
+        sponsor_index = _row_index(sponsor_rows, "sponsor_id")
+        dispatched: list[tuple[int, Any]] = []
+        for sponsor_id in sorted(old_sponsors):
+            sponsor_row = sponsor_index.get(sponsor_id)
+            previous = (
+                sponsor_row.get("packets_dispatched_at")
+                if sponsor_row is not None
+                else None
+            )
+            if sponsor_row is not None and _text(previous):
+                dispatched.append((sponsor_id, previous))
+        # Refuse before clearing anything: the send path re-stamps on confirm.
+        for sponsor_id, _previous in dispatched:
+            attempts = await repo.sponsor_send_attempts(sponsor_id, limit=1)
+            if attempts and attempts[0]["state"] == "sending":
+                raise ManualMatchError(
+                    SEND_IN_FLIGHT,
+                    f"sponsor {sponsor_id} has a send in flight; wait for it",
+                    sponsor_id=sponsor_id,
+                )
+        for sponsor_id, previous in dispatched:
+            sponsor_index[sponsor_id]["packets_dispatched_at"] = None
+            event = _audit_event(
+                "manual_undispatch",
+                str(sponsor_id),
+                user_id,
+                cfg.season,
+                {
+                    "actor": "unmatch",
+                    "sponsor_id": sponsor_id,
+                    "previous_dispatched_at": previous,
+                },
+            )
+            event["object_type"] = "sponsor"
+            events.append(event)
     await repo.commit_assignments(
         "manual_match",
         child_rows,
@@ -1648,11 +1691,7 @@ async def release(
         sponsor_rows,
         actor,
         request.expected_versions,
-        [
-            _audit_event(
-                "manual_release", object_id, user_id, cfg.season, details
-            )
-        ],
+        events,
     )
     return await _result(
         repo,
